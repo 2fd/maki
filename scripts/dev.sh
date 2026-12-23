@@ -141,6 +141,12 @@ case "${1:-}" in
     for script in signing app; do
       if "scripts/$script-tests.sh" >"$OUT/logs/$script.log" 2>&1; then echo "ok    $script.sh"; else echo "FAIL  $script.sh ($OUT/logs/$script.log)"; failed=1; fi
     done
+    # The app has the files, and the pictures of the tests draw the icon again: only here can an old file be seen.
+    for channel in prod nightly; do
+      "$OUT/uisnap" --icon "$channel" "$OUT/logs/$channel.icns" 2>/dev/null
+      if cmp -s "$OUT/logs/$channel.icns" "Resources/AppIcon-$channel.icns"; then echo "ok    icon $channel"
+      else echo "FAIL  icon $channel is old. Run: scripts/dev.sh run uisnap --icon $channel Resources/AppIcon-$channel.icns"; failed=1; fi
+    done
     exit $failed ;;
   test-signing) exec scripts/signing-tests.sh ;;
   embed-skill)
