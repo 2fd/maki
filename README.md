@@ -9,11 +9,14 @@ No usa dependencias de terceros. El detalle de cada función está en [docs/SPEC
 Hace falta Xcode 26 o posterior y un certificado de Apple. Alcanza con uno gratuito: Xcode > Settings > Accounts > Manage Certificates > + > Apple Development.
 
 ```sh
-scripts/build-app.sh prod       # dist/prod/Maki.app
-scripts/build-app.sh nightly    # dist/nightly/Maki Nightly.app, separada de la otra
+make build      # compila Maki Nightly en dist/nightly
+make open       # la instala en ~/Applications y la abre, o la trae al frente si ya está abierta
+make restart    # compila, cierra la que esté abierta y abre la nueva (también: make reset)
 ```
 
-Después copiá la app a `/Applications`. Con un certificado, macOS reconoce cada versión nueva y no vuelve a pedir el password del Keychain. Sin certificado, el script se detiene. Con `--adhoc` compila igual, pero macOS vuelve a pedir el password después de cada build. Si tenés certificados de varios equipos y ninguna app instalada, elegí uno con `CODESIGN_IDENTITY`.
+Con `CHANNEL=prod` hacen lo mismo con Maki, que es una app separada. `restart` la cierra como ⌘Q: si hay cambios sin guardar te pregunta, y si no la dejás cerrar no reemplaza nada. Si la compilación falla, la app abierta queda como estaba. También están `make quit`, `make test` y `make clean`.
+
+Con un certificado, macOS reconoce cada versión nueva y no vuelve a pedir el password del Keychain. Sin certificado, el script se detiene. Con `ADHOC=1` compila igual, pero macOS vuelve a pedir el password después de cada build. Si tenés certificados de varios equipos y ninguna app instalada, elegí uno con `CODESIGN_IDENTITY`.
 
 ## Conexiones
 

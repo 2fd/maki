@@ -138,7 +138,9 @@ case "${1:-}" in
       if [[ $code -eq 0 && "$summary" == *passed* ]]; then echo "ok    $2: ${summary#*with }"
       else echo "FAIL  $2: ${summary:-no summary, exit $code} ($log)"; exit 1; fi
     ' "$ROOT/scripts/dev.sh" "$OUT/logs" || failed=1
-    if scripts/signing-tests.sh >"$OUT/logs/signing.log" 2>&1; then echo "ok    signing"; else echo "FAIL  signing ($OUT/logs/signing.log)"; failed=1; fi
+    for script in signing app; do
+      if "scripts/$script-tests.sh" >"$OUT/logs/$script.log" 2>&1; then echo "ok    $script.sh"; else echo "FAIL  $script.sh ($OUT/logs/$script.log)"; failed=1; fi
+    done
     exit $failed ;;
   test-signing) exec scripts/signing-tests.sh ;;
   embed-skill)

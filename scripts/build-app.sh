@@ -35,7 +35,7 @@ COMMIT="$(git rev-parse --short HEAD)"; [[ -z "$(git status --porcelain)" ]] || 
 # Resolve the identity first: failing after a long build would be a waste.
 IDENTITY="-"; TEAM=""; PREVIOUS_TEAM=""
 if [[ $ADHOC -eq 0 ]]; then
-  for app in "/Applications/$NAME.app" "dist/$CHANNEL/$NAME.app"; do
+  for app in "$HOME/Applications/$NAME.app" "/Applications/$NAME.app" "dist/$CHANNEL/$NAME.app"; do
     [[ -n "$PREVIOUS_TEAM" ]] || PREVIOUS_TEAM="$(team_of_app "$app" "$BUNDLE_ID")"
   done
   IDENTITY="${CODESIGN_IDENTITY:-}"
