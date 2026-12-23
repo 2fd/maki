@@ -5,14 +5,16 @@ import SwiftUI
 /// The toolbar of the window (WIN-2). Its pieces are views, so that they can be drawn without a window.
 struct WorkspaceToolbar: ToolbarContent {
     let workspace: WorkspaceModel
+    /// For the address, which is the only piece that can be cut.
+    let addressWidth: CGFloat
 
     var body: some ToolbarContent {
-        // The environment is a label and not a button, so it does not get the glass of one.
-        ToolbarItem(placement: .navigation) { EnvironmentBadge(workspace.connection.environment).fixedSize() }.sharedBackgroundVisibility(.hidden)
-        // Not in the middle: the address is what tells one server from another, and there it would only get half of the free space.
+        // It is text and not a button, so it does not get the glass of one.
+        ToolbarItem(placement: .navigation) { ConnectionHeading(addressWidth: addressWidth) }.sharedBackgroundVisibility(.hidden)
+        // The title of the window would push the rest to the end, but the heading takes its place. A flexible ToolbarSpacer does not grow here.
+        ToolbarItem(placement: .principal) { Spacer() }.sharedBackgroundVisibility(.hidden)
         // Without a connection there is nothing to choose, and the item would be an empty piece of glass.
         if workspace.canChooseDatabase || workspace.catalog.schema != nil { ToolbarItem(placement: .primaryAction) { LocationMenus() } }
-        ToolbarItem(placement: .primaryAction) { ConnectionStatusMenu() }.sharedBackgroundVisibility(.hidden)
         ToolbarItemGroup(placement: .primaryAction) {
             CommandButton(.newQuery)
             ReloadButton()
@@ -20,6 +22,35 @@ struct WorkspaceToolbar: ToolbarContent {
             SaveButton()
         }
         ToolbarItem(placement: .primaryAction) { CommandButton(.toggleInspector) }
+    }
+}
+
+/// Which connection this is, in place of the title of the window: name and environment, the address below, and the state at the end.
+struct ConnectionHeading: View {
+    @Environment(WorkspaceModel.self) private var workspace
+    let addressWidth: CGFloat
+
+    /// What is left of the window after the other pieces of the toolbar.
+    nonisolated static func addressWidth(inWindowOf width: CGFloat) -> CGFloat { min(max(width - 860, 150), 420) }
+
+    var body: some View {
+        let connection = workspace.connection, address = connection.windowSubtitle
+        HStack(spacing: Spacing.medium) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: Spacing.small) {
+                    Text(connection.name).font(.headline).lineLimit(1)
+                    EnvironmentBadge(connection.environment)
+                }
+                .fixedSize()
+                if !address.isEmpty {
+                    // The end of a name says the region and the provider, and its start says which server.
+                    Text(address).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        .frame(maxWidth: addressWidth, alignment: .leading).help(address)
+                }
+            }
+            ConnectionStatusMenu()
+        }
+        .padding(.horizontal, Spacing.xSmall)
     }
 }
 

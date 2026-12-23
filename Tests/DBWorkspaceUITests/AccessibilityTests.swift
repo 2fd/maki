@@ -145,9 +145,11 @@ extension WindowTests {
             fixture.workspace.update(connection)
             try await fixture.start()
             let hidden = HiddenWindow(WorkspaceView(workspace: fixture.workspace), size: CGSize(width: 1280, height: 800))
-            try await Task.sleep(for: .milliseconds(400))
-            let subtitle = try #require(hidden.window.contentView?.superview?.views(NSTextField.self).first { $0.stringValue == connection.hosts[0].host })
-            #expect(subtitle.frame.width >= subtitle.intrinsicContentSize.width - 1)
+            _ = try await elements(of: hidden.window)
+            let address = connection.hosts[0].host, frame = try #require(hidden.window.contentView?.superview)
+            #expect(elements(in: frame).contains { $0.value == address })
+            let needed = (address as NSString).size(withAttributes: [.font: NSFont.preferredFont(forTextStyle: .subheadline)]).width
+            #expect(needed <= ConnectionHeading.addressWidth(inWindowOf: 1280))
         }
 
         private let controls: Set = ["AXButton", "AXPopUpButton", "AXMenuButton", "AXTextField", "AXTextArea", "AXCheckBox", "AXRadioGroup", "AXRadioButton", "AXTable", "AXOutline"]
@@ -209,7 +211,9 @@ extension WindowTests {
             let hidden = HiddenWindow(WorkspaceView(workspace: fixture.workspace), size: CGSize(width: 1200, height: 800))
             _ = try await elements(of: hidden.window)
             let frame = try #require(hidden.window.contentView?.superview)
-            let labels = Set(elements(in: frame).map(\.label))
+            let found = elements(in: frame), labels = Set(found.map(\.label))
+            // The heading takes the place of the title, which other apps and the Window menu still need.
+            #expect(found.contains { $0.value == fixture.workspace.connection.name } && hidden.window.title == fixture.workspace.connection.name)
             for name in ["Environment: Local", "Database", "Schema", "Connection: Connected", "Refresh", "New query", "Save 1", "Inspector"] { #expect(labels.contains(name), "\(name) is missing in \(labels.sorted())") }
         }
     }

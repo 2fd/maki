@@ -206,7 +206,7 @@ struct ConnectionPasteServerTests {
         }
         // Nobody waits for a text that is made to keep the app busy.
         let long = "postgresql:///shop?host=" + repeatElement("/a", count: 9_000).joined(separator: ",") + (0..<4_000).map { "&k\($0)=1" }.joined()
-        #expect(ContinuousClock().measure { _ = try? ConnectionStringParser.parse(long) } < .seconds(5))
+        #expect(processorTime { _ = try? ConnectionStringParser.parse(long) } < .seconds(5))
     }
 
     /// Its server is in a file that is not read, so this Mac would be the wrong one.

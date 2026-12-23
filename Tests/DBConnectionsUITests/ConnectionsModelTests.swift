@@ -66,6 +66,37 @@ struct ConnectionsModelTests {
         #expect(fixture.repository.all.count == 2)
     }
 
+    /// SEC-2
+    @Test func theMenuGivesAgentsMoreAccessOnlyWithTheUser() async throws {
+        let fixture = try await Fixture([makeConnection("Shop", access: .readOnly), makeConnection("Blog")])
+        let id = try fixture.id("Shop"), others = fixture.repository.all.filter { $0.id != id }
+        fixture.confirms = false
+        await fixture.model.setAgentAccess(.readWrite, of: id)
+        #expect(fixture.repository.connection(id)?.agentAccess == .readOnly && fixture.authorizations.count == 1)
+        #expect(fixture.model.failure == nil && fixture.model.notice == "Shop was not changed")
+        fixture.confirms = true
+        await fixture.model.setAgentAccess(.readWrite, of: id)
+        #expect(fixture.repository.connection(id)?.agentAccess == .readWrite && fixture.authorizations.count == 2)
+        // Less access, or the same, asks nothing.
+        await fixture.model.setAgentAccess(.readWrite, of: id)
+        await fixture.model.setAgentAccess(.off, of: id)
+        #expect(fixture.repository.connection(id)?.agentAccess == .off && fixture.authorizations.count == 2)
+        #expect(fixture.repository.all.filter { $0.id != id } == others)
+    }
+
+    @Test func theMenuChangesTheSafeMode() async throws {
+        let fixture = try await Fixture([makeConnection("Shop")])
+        let id = try fixture.id("Shop"), before = try #require(fixture.repository.connection(id))
+        await fixture.model.setSafeMode(.readOnly, of: id)
+        var expected = before
+        expected.safeMode = .readOnly
+        #expect(fixture.repository.connection(id) == expected && fixture.authorizations.isEmpty)
+        await fixture.model.setSafeMode(.off, of: UUID())
+        fixture.vault.error.withLock { $0 = .accessDenied }
+        await fixture.model.setSafeMode(.off, of: id)
+        #expect(fixture.repository.connection(id)?.safeMode == .readOnly && fixture.model.failure == VaultError.accessDenied.localizedDescription)
+    }
+
     @Test func deletingAsksFirst() async throws {
         let fixture = try await fixture()
         let id = try fixture.id("Loose")

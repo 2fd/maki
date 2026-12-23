@@ -110,10 +110,9 @@ struct ConnectionPasteHostileTests {
         "d1_databases ", "a=b;", "=;", "type: bigquery\n", " type: bigquery\n", "\\\n", "readPreferenceTags=a&", "<a>", "}", ">", "Authorization: ", "a:us-east1:", "%2F", "*", "Data Source=/a;", "database_id{",
     ])
     func longTextIsFast(_ piece: String) {
-        let clock = ContinuousClock()
         for prefix in ["", "psql ", "mongodb://h/?", "jdbc:bigquery://;", "libsql://a.turso.io/?", "{\"type\":\"database_id\",", "TURSO_DATABASE_URL="] {
             let text = prefix + String(repeating: piece, count: 60_000 / piece.utf8.count)
-            let elapsed = clock.measure { _ = ConnectionStringParser.canParse(text) }
+            let elapsed = processorTime { _ = ConnectionStringParser.canParse(text) }
             #expect(elapsed < .seconds(3), "\(prefix)\(piece) took \(elapsed)")
         }
     }

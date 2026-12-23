@@ -79,12 +79,24 @@ private struct ConnectionMenu: View {
         Button("Edit", systemImage: "pencil") { model.edit(connection.id) }
         Button("Duplicate", systemImage: "plus.square.on.square") { Task { await model.duplicate(connection.id) } }
         Divider()
+        choice("Agent access", systemImage: "person.badge.key", AgentAccess.allCases, of: connection.agentAccess, name: \.displayName, set: model.setAgentAccess)
+        choice("Safe mode", systemImage: "shield", SafeMode.allCases, of: connection.safeMode, name: \.displayName, set: model.setSafeMode)
+        Divider()
         Button("Copy connection string", systemImage: "doc.on.doc") { model.copyConnectionString(connection.id) }
         if connection.hasSecrets {
             Button("Copy with \(connection.serviceKind.secretName)…", systemImage: "key") { model.copyConnectionStringWithPassword(connection.id) }
         }
         Divider()
         Button("Delete…", systemImage: "trash", role: .destructive) { model.delete(connection.id) }
+    }
+
+    /// A submenu with a mark in the current value.
+    private func choice<Value: Hashable & Sendable>(_ title: String, systemImage: String, _ options: [Value], of current: Value, name: KeyPath<Value, String>,
+                                         set: @escaping @MainActor (Value, ConnectionConfig.ID) async -> Void) -> some View {
+        Picker(title, systemImage: systemImage, selection: Binding { current } set: { new in Task { await set(new, connection.id) } }) {
+            ForEach(options, id: \.self) { Text($0[keyPath: name]).tag($0) }
+        }
+        .pickerStyle(.menu)
     }
 }
 

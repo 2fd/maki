@@ -131,7 +131,12 @@ extension WindowTests {
             // The first row is the title of the section.
             let menu = harness.contextMenu(row: 1, in: table)
             #expect(menu?.items.filter { !$0.isSeparatorItem }.map(\.title)
-                == ["Open", "Edit", "Duplicate", "Copy connection string", "Copy with password…", "Delete…"])
+                == ["Open", "Edit", "Duplicate", "Agent access", "Safe mode", "Copy connection string", "Copy with password…", "Delete…"])
+            for (title, options, current) in [("Agent access", ["Off", "Read-only", "Read & write"], "Read-only"), ("Safe mode", SafeMode.allCases.map(\.displayName), SafeMode.off.displayName)] {
+                let submenu = menu?.items.first { $0.title == title }?.submenu
+                submenu.map { $0.delegate?.menuNeedsUpdate?($0) }
+                #expect(submenu?.items.map(\.title) == options && submenu?.items.filter { $0.state == .on }.map(\.title) == [current])
+            }
         }
 
         @Test func pastedPasswordsAreNeverOnScreen() async throws {

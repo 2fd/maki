@@ -125,7 +125,7 @@ Este documento es la guía de construcción. Cada feature tiene un ID; el códig
 - **CON-4** Traduce parámetros conocidos (`sslmode`, `ssl-mode`, `useSSL`, `tls`, `authSource`, `replicaSet`, número de DB de Redis). Los desconocidos se conservan y se muestran.
 - **CON-5** Formulario editable: nombre, motor, host, puerto, usuario, password, base, TLS, SSH, entorno (`Local`, `Development`, `Staging`, `Production`), color, grupo, alias para el CLI, acceso de agentes y modo seguro.
 - **CON-6** Botón Test con el error real del servidor y la versión detectada.
-- **CON-7** Lista con buscador, grupos, duplicar, borrar y copiar como connection string (el password se copia solo si se pide de forma explícita).
+- **CON-7** Lista con buscador, grupos, duplicar, borrar y copiar como connection string (el password se copia solo si se pide de forma explícita). El menú contextual cambia también el acceso de agentes y el modo seguro.
 - **CON-8** `mongodb+srv` resuelve SRV y TXT con el resolver del sistema. Con varios hosts, encuentra el primario.
 - **CON-9** Un password nunca aparece en logs, errores, historial, descripciones ni respuestas del CLI.
 
@@ -134,7 +134,7 @@ Este documento es la guía de construcción. Cada feature tiene un ID; el códig
 Disposición: barra lateral a la izquierda, tabs y contenido al centro, inspector a la derecha y barra de estado abajo.
 
 - **WIN-1** Una ventana por conexión. El entorno tiñe la barra: rojo en `Production`, con el texto del entorno (no solo color).
-- **WIN-2** Toolbar: selector de base/esquema, estado de conexión, refrescar, nueva query, filtros, ejecutar/detener, guardar cambios con contador, inspector.
+- **WIN-2** Toolbar: selector de base/esquema, estado de conexión, refrescar, nueva query, filtros, ejecutar/detener, guardar cambios con contador, inspector. A la izquierda, en lugar del título: nombre y entorno, la dirección debajo, y el estado de la conexión al final.
 - **WIN-3** Barra lateral con tres navegadores: **Objetos** (tablas, vistas, colecciones o claves), **Queries** guardadas e **Historial**. Con filtro.
 - **WIN-4** Tabs reutilizables: un clic abre en un tab de vista previa y doble clic lo fija. ⌘T, ⌘W, ⌘1…9.
 - **WIN-5** Open Quickly (⌘⇧O): búsqueda difusa de tablas, vistas, bases y queries guardadas. ⌘K cambia de base.

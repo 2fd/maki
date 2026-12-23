@@ -101,11 +101,10 @@ struct ConnectionStringAmbiguityTests {
             let text = (0..<Int.random(in: 1...25, using: &generator)).map { _ in pieces.randomElement(using: &generator) ?? "" }.joined()
             _ = ConnectionStringParser.canParse(text)
         }
-        let clock = ContinuousClock()
         for piece in ["@", "@a/", "@a?k=v", "a&b=", "://", "postgres://", "%", ",", "[", "'", "\n", "a.", "a=b\n", "::", "host=a "] {
             for prefix in ["postgres://", "", "host=", "'"] {
                 let text = prefix + String(repeating: piece, count: 60_000 / piece.utf8.count)
-                let elapsed = clock.measure { _ = ConnectionStringParser.canParse(text) }
+                let elapsed = processorTime { _ = ConnectionStringParser.canParse(text) }
                 #expect(elapsed < .seconds(3), "\(prefix)\(piece)")
             }
         }

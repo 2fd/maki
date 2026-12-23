@@ -114,6 +114,12 @@ public final class ConnectionsModel {
         await perform { selection = try await repository.duplicate(id).id }
     }
 
+    /// The repository confirms with biometrics when agents get more access (SEC-2).
+    public func setAgentAccess(_ access: AgentAccess, of id: ConnectionConfig.ID) async { await change(id) { $0.agentAccess = access } }
+
+    /// An open window of the connection follows it at once.
+    public func setSafeMode(_ mode: SafeMode, of id: ConnectionConfig.ID) async { await change(id) { $0.safeMode = mode } }
+
     /// Asks the user first.
     public func delete(_ id: ConnectionConfig.ID) { question = repository.connection(id).map(Question.delete) }
 
@@ -190,6 +196,22 @@ public final class ConnectionsModel {
         }
         self.form = form
         return form
+    }
+
+    /// Changes one setting and leaves the rest as it is stored.
+    private func change(_ id: ConnectionConfig.ID, _ edit: (inout ConnectionConfig) -> Void) async {
+        guard let stored = repository.connection(id) else { return }
+        var connection = stored
+        edit(&connection)
+        guard connection != stored else { return }
+        do {
+            try await repository.update(connection)
+        } catch ConnectionRepositoryError.accessNotAuthorized {
+            // The user has just said no, so an alert would only be in the way.
+            show(notice: "\(stored.name) was not changed")
+        } catch {
+            failure = displayable(error.localizedDescription, limit: 1000)
+        }
     }
 
     private func perform(_ action: () async throws -> Void) async {

@@ -10,6 +10,7 @@ import SwiftUI
 public struct WorkspaceView: View {
     @Bindable private var workspace: WorkspaceModel
     @Environment(\.undoManager) private var undoManager
+    @State private var addressWidth = ConnectionHeading.addressWidth(inWindowOf: 0)
 
     public init(workspace: WorkspaceModel) { self.workspace = workspace }
 
@@ -21,7 +22,10 @@ public struct WorkspaceView: View {
             WorkspaceDetail().frame(minWidth: 420, minHeight: 280)
         }
         .inspector(isPresented: $workspace.isInspectorVisible) { InspectorPane().inspectorColumnWidth(min: 220, ideal: 280, max: 520) }
-        .toolbar { WorkspaceToolbar(workspace: workspace) }
+        .toolbar { WorkspaceToolbar(workspace: workspace, addressWidth: addressWidth) }
+        // The heading of the toolbar says it. The title stays for the Window menu and Mission Control.
+        .toolbar(removing: .title)
+        .onGeometryChange(for: CGFloat.self) { ConnectionHeading.addressWidth(inWindowOf: $0.size.width) } action: { addressWidth = $0 }
         .toolbarBackground(EnvironmentStyle(workspace.connection.environment).color.tint, for: .windowToolbar)
         .toolbarBackgroundVisibility(workspace.connection.environment == .local ? .automatic : .visible, for: .windowToolbar)
         .navigationTitle(workspace.connection.name)
@@ -42,10 +46,6 @@ struct WorkspaceDetail: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // A local database has nothing to warn about (WIN-1).
-            if workspace.connection.environment != .local {
-                Rectangle().fill(EnvironmentStyle(workspace.connection.environment).color).frame(height: 3).accessibilityHidden(true)
-            }
             if !workspace.tabs.isEmpty { TabBar() }
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
             TransferBar()
