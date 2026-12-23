@@ -35,7 +35,10 @@ private actor SQLiteWorker {
     private nonisolated let thread = SQLiteThread()
     nonisolated var unownedExecutor: UnownedSerialExecutor { thread.asUnownedSerialExecutor() }
 
-    func run<Value: Sendable>(_ body: @Sendable () throws -> Value) throws -> Value { try body() }
+    func run<Value: Sendable>(_ body: @Sendable () throws -> Value) throws -> Value {
+        SQLiteLibrary.limitMemory(to: SQLiteLibrary.memoryOfCopies)
+        return try body()
+    }
 }
 
 /// The private copy of a file that somebody gave, open.
@@ -57,6 +60,7 @@ struct RestoredFile {
         }
         handle = try SQLiteHandle(path: path, role: .ownFile, interruption: interruption)
         try handle.checkFile()
+        try handle.limitCache()
     }
 
     private var usesLog: Bool { header[18] == 2 || header[19] == 2 }

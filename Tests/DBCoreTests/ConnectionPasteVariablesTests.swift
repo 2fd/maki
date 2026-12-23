@@ -46,6 +46,53 @@ struct ConnectionPasteVariablesTests {
     @Test(arguments: ["SMTP_HOST=mail.acme.io\nSMTP_PORT=25\nSMTP_PASSWORD=x", "DB_HOST=db.acme.io", "host: a\nname: b", "PGUSER=ana\nPGPASSWORD=x", "title: x\nhost: https://acme.io\nport: 1\nuser: a"])
     func otherVariablesAreNotAConnection(_ text: String) { #expect(!ConnectionStringParser.canParse(text)) }
 
+    // MARK: TLS
+
+    /// What the block asks for its safety is applied.
+    @Test(arguments: [
+        ("REDIS_HOST=db.acme.io\nREDIS_PORT=6379\nREDIS_PASSWORD=hunter2\nREDIS_SCHEME=tls", .verifyFull, nil), ("REDIS_HOST=db.acme.io\nREDIS_PORT=6379\nREDIS_TLS=false\nREDIS_SCHEME=rediss", .verifyFull, nil),
+        ("REDIS_HOST=db.acme.io\nREDIS_PORT=6379\nREDIS_SSL_CERT_REQS=required", .verifyFull, nil), ("REDIS_HOST=db.acme.io\nREDIS_PORT=6379\nREDIS_SSL_CERT_REQS=none", .require, nil),
+        ("REDIS_HOST=db.acme.io\nREDIS_PORT=6379\nREDIS_TLS_ENABLED=true", .verifyFull, nil), ("REDIS_HOST=db.acme.io\nREDIS_PORT=6379\nREDIS_USE_SSL=true", .verifyFull, nil),
+        ("REDIS_HOST=db.acme.io\nREDIS_PORT=6379\nREDIS_TLS_CA_FILE=/a/ca.pem", .verifyFull, "/a/ca.pem"), ("REDIS_HOST=db.acme.io\nREDIS_PORT=6379\nREDIS_SSL=false\nREDIS_SSL_CIPHERS=x", .disable, nil),
+        ("MYSQL_HOST=db.acme.io\nMYSQL_USER=ana\nMYSQL_SSL_CA=/etc/ssl/cert.pem\nMYSQL_SSL_VERIFY_IDENTITY=true", .verifyFull, nil), ("MYSQL_HOST=db.acme.io\nMYSQL_USER=ana\nMYSQL_SSL_CA=/a/ca.pem", .verifyCA, "/a/ca.pem"),
+        ("DB_HOST=db.acme.io\nDB_USER=ana\nDB_PORT=3306\nDB_SSL_CA=/etc/ssl/cert.pem", .verifyFull, nil), ("DB_HOST=db.acme.io\nDB_USER=ana\nDB_PORT=5432\nDB_CA_CERT=/a/ca.pem", .verifyCA, "/a/ca.pem"),
+        ("POSTGRES_HOST=db.acme.io\nPOSTGRES_USER=ana\nPOSTGRES_SSL_REJECT_UNAUTHORIZED=true\nPOSTGRES_SSL_ROOT_CERT=/a/ca.pem", .verifyFull, "/a/ca.pem"),
+        ("DB_CONNECTION=mysql\nDB_HOST=db.acme.io\nDB_USERNAME=ana\nMYSQL_ATTR_SSL_VERIFY_SERVER_CERT=true", .verifyFull, nil), ("DB_CONNECTION=mysql\nDB_HOST=db.acme.io\nDB_USERNAME=ana\nDB_SSLMODE=require\nMYSQL_ATTR_SSL_CA=/a/ca.pem", .verifyFull, "/a/ca.pem"),
+        ("DB_CONNECTION=pgsql\nDB_HOST=db.acme.io\nDB_USERNAME=ana\nPGSSLMODE=verify-full", .verifyFull, nil), ("PGHOST=db.acme.io\nPGUSER=ana\nPGREQUIRESSL=1", .require, nil), ("DB_HOST=db.acme.io\nDB_USER=ana\nDB_SSL_REQUIRED=true", .require, nil),
+        ("host: db.acme.io\nport: 5432\nuser: ana\nssl_ca: /a/ca.pem\nsslmode: require", .verifyCA, "/a/ca.pem"),
+        // Next to an address.
+        ("REDIS_URL=redis://:hunter2@db.acme.io:6379\nREDIS_TLS=true", .verifyFull, nil), ("DATABASE_URL=\"mysql://ana:pw@db.acme.io/shop\"\nDATABASE_SSL_CA=/a/ca.pem\nDATABASE_SSL_VERIFY_IDENTITY=true", .verifyFull, "/a/ca.pem"),
+        ("DATABASE_URL=postgres://ana:pw@db.acme.io/shop\nPGSSLMODE=verify-full", .verifyFull, nil), ("DATABASE_URL=postgres://ana:pw@db.acme.io/shop?sslmode=require\nPGSSLMODE=verify-full", .require, nil),
+        // Of something else.
+        ("DB_HOST=db.acme.io\nDB_USER=ana\nSMTP_TLS=true\nREDIS_TLS_VERIFY=true\nNODE_TLS_REJECT_UNAUTHORIZED=1", .prefer, nil), ("host: db.acme.io\nport: 5432\nuser: ana\nSMTP_TLS_VERIFY: true", .prefer, nil),
+        ("REDIS_URL=redis://db.acme.io:6379\nREDIS_TLS_URL=rediss://:hunter2@other.acme.io:6380", .disable, nil),
+    ] as [(String, TLSMode, String?)])
+    func whatABlockSaysAboutTLS(_ text: String, _ mode: TLSMode, _ authority: String?) throws {
+        let parsed = try ConnectionStringParser.parse(text), config = parsed.config
+        #expect(config.primaryHost?.host == "db.acme.io" && config.tls == TLSConfig(mode: mode, caCertificatePath: authority))
+        #expect(config.parameterProblems.isEmpty && !config.options.values.joined().contains("hunter2"))
+    }
+
+    /// What nobody applies stops the connection.
+    @Test(arguments: [
+        ("DB_HOST=db.acme.io\nDB_USER=ana\nDB_SSLMODE=require\nDB_SSL_VERIFY=true", "ssl_verify"), ("DB_HOST=db.acme.io\nDB_USER=ana\nDB_VERIFY_SERVER_CERT=true", "verify_server_cert"),
+        ("DB_HOST=db.acme.io\nDB_USER=ana\nDB_SSL_CA_BUNDLE=/a", "ssl_ca_bundle"), ("DB_HOST=db.acme.io\nDB_USER=ana\nDB_CA_DATA=TUlJ", "ssl_ca_data"), ("DB_HOST=db.acme.io\nDB_USER=ana\nDB_SSL_CRL=/a.crl", "ssl_crl"),
+        ("REDIS_HOST=db.acme.io\nREDIS_PORT=6379\nREDIS_SSL=false\nREDIS_SSL_CERT_REQS=required", "ssl_cert_reqs"), ("REDIS_HOST=db.acme.io\nREDIS_PORT=6379\nREDIS_TLS_CERT=/a.pem\nREDIS_TLS_KEY=/a.key", "tls_cert"),
+    ])
+    func whatIsNotAppliedStopsTheConnection(_ text: String, _ parameter: String) throws {
+        let parsed = try ConnectionStringParser.parse(text)
+        #expect(parsed.config.parameterProblems.map(\.parameter) == [parameter] && parsed.notes.contains(parsed.config.parameterProblems[0].message))
+    }
+
+    /// A key does not go to the parameters, which everybody can see.
+    @Test(arguments: ["\"-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\"", "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0t"])
+    func theContentsOfACertificateAreNotAPath(_ contents: String) throws {
+        let parsed = try ConnectionStringParser.parse("DB_HOST=db.acme.io\nDB_USER=ana\nDB_SSL_CA=\(contents)\nDB_SSL_KEY=\(contents)\nDB_SSL_KEY_PASSWORD=hunter2")
+        #expect(parsed.missing == [.caCertificate, .clientCertificate] && note(parsed, contains: "Save it in a file"))
+        #expect(parsed.config.tls.mode == .verifyCA && parsed.config.options == ["ssl_key": "certificate.pem"])
+        #expect(!"\(parsed)".contains("MIIB") && !parsed.notes.joined().contains("LS0t"))
+    }
+
     // MARK: Placeholders
 
     @Test(arguments: [

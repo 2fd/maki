@@ -9,7 +9,8 @@ struct RunCost: Sendable, Equatable {
     /// A longer script would take too long to ask about.
     static let maximumStatements = 40
 
-    /// One for each statement. `nil` when the service could not say it, as when it uses a table that an earlier statement makes.
+    /// One for each statement. `nil` when the service could not say it, as when it uses a table that an earlier statement makes. Then nobody knows what it costs: the
+    /// limit is of what it reads, and not of what a view can spend in a model.
     let estimates: [QueryEstimate?]
     /// Of the connection, for each statement.
     let limit: Int64
@@ -21,7 +22,7 @@ struct RunCost: Sendable, Equatable {
                              "Read fewer columns or partitions, or change the limit in the connection settings. A LIMIT does not make it read less."])
         }
         let doubts = estimates.compactMap(\.self).filter(\.isWithoutLimit)
-        guard mostBytes > Self.unquestioned || !doubts.isEmpty else { return .allowed }
+        guard mostBytes > Self.unquestioned || !doubts.isEmpty || estimates.contains(nil) else { return .allowed }
         return .needsConfirmation([summary] + doubts.flatMap(\.cautions).reduce(into: []) { if !$0.contains($1) { $0.append($1) } })
     }
 
@@ -64,11 +65,11 @@ struct RunCost: Sendable, Equatable {
 private extension QueryEstimate {
     var cautions: [String] { warnings.filter { $0.severity != .info }.map(\.message) }
 
-    /// It reads outside of BigQuery, or runs something whose cost nobody can tell. A change of the schema always comes with such a warning, and it reads nothing.
+    /// It reads outside of BigQuery, or runs something whose cost nobody can tell.
     /// A view that sends its rows to a model says how much it reads, and only the cost is missing.
     var isWithoutLimit: Bool {
         if case .atMost = scan, cost != nil { return false }
-        return !cautions.isEmpty && kind != .schemaChange
+        return !cautions.isEmpty
     }
 }
 
@@ -99,6 +100,18 @@ extension CheckedRun {
     }
 }
 
+private extension DBError {
+    /// The service does not accept the statement: it costs nothing, and it says why when it runs. Any other failure is of the trial, such as too many requests,
+    /// and says nothing about the statement. https://docs.cloud.google.com/bigquery/docs/error-messages
+    var isRefusalOfStatement: Bool {
+        switch self {
+        case .syntax, .unsupported: true
+        case .server(let error): ["invalidQuery", "invalid", "notFound", "accessDenied"].contains(error.code)
+        default: false
+        }
+    }
+}
+
 extension SessionLink {
     /// What the statements read and cost, without running them.
     func cost(of statements: [QueryStatement], limit: Int64, in scope: Scope) async -> RunCost {
@@ -111,8 +124,8 @@ extension SessionLink {
                 do { estimates.append(try await session.estimate(text)) } catch {
                     switch error {
                     case DBError.connection: throw error
-                    // What the service does not accept costs nothing, and it says why when it runs. The ones after it may need what an earlier one makes.
-                    case DBError.server, DBError.syntax, DBError.unsupported: estimates.append(estimates.isEmpty ? QueryEstimate(scan: .atMost(0)) : nil)
+                    // The ones after the first may need what an earlier one makes.
+                    case let error as DBError where error.isRefusalOfStatement && estimates.isEmpty: estimates.append(QueryEstimate(scan: .atMost(0)))
                     default: estimates.append(nil)
                     }
                     try Task.checkCancellation()

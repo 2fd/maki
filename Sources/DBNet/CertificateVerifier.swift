@@ -29,22 +29,27 @@ struct CertificateVerifier: Sendable {
         self.serverName = config.mode == .verifyFull ? serverName : nil
         if config.mode == .verifyFull, serverName.isEmpty { throw .tls("A host name is required to verify the server certificate.") }
         let path = config.caCertificatePath ?? ""
-        // Anybody can get a certificate of a public authority: without the name, it says nothing. libpq refuses it too.
-        guard config.mode == .verifyFull || path != Self.systemAuthorities && (config.mode != .verifyCA || !KnownAuthority.isSystem(path)) else {
-            throw .tls("The CA certificates of the system only protect with the TLS mode verify-full.")
-        }
         if path == Self.systemAuthorities {
+            guard config.mode == .verifyFull else { throw Self.needsName }
             authorities = .system
         } else if checksChain, !path.isEmpty {
-            authorities = .file(try PEMCertificates.load(path: path))
+            let certificates = try PEMCertificates.load(path: path)
+            // By what the file has, because each system and each tool has a copy of these somewhere.
+            if config.mode == .verifyCA, try PublicAuthorities.include(anyOf: certificates) { throw Self.needsName }
+            authorities = .file(certificates)
+        } else if checksChain, AmazonDatabaseHost.isCovered(serverName) {
+            authorities = .amazon(amazonAuthorities)
         } else {
-            // Any public certificate would be enough, and the ones of these servers are private.
-            guard config.mode != .verifyCA || !AmazonDatabaseHost.needsOwnAuthority(serverName) else {
-                throw .tls("The certificates of Amazon for this region do not come with the app. Choose their CA certificate file.")
+            guard config.mode != .verifyCA else {
+                throw AmazonDatabaseHost.needsOwnAuthority(serverName)
+                    ? .tls("The certificates of Amazon for this region do not come with the app. Choose their CA certificate file.") : Self.needsName
             }
-            authorities = checksChain && AmazonDatabaseHost.isCovered(serverName) ? .amazon(amazonAuthorities) : .system
+            authorities = .system
         }
     }
+
+    /// Anybody can get a certificate of a public authority: without the name, it says nothing. The clients of PostgreSQL and MySQL refuse it too.
+    static let needsName = DBError.tls("The CA certificates of the system only protect with the TLS mode verify-full. For verify-ca, choose the CA certificate of the server.")
 
     /// `nil` when the certificate is acceptable.
     func problem(with trust: SecTrust) -> DBError? {

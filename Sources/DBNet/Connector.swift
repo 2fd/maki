@@ -45,7 +45,7 @@ struct Connector: Sendable {
         guard !endpoint.host.isEmpty else { throw DBError.connection("The host is empty.") }
         guard (1...65535).contains(endpoint.port) else { throw DBError.connection("\(endpoint.port) is not a valid port.") }
         guard tls.mode == .verifyFull || tls.caCertificatePath != CertificateVerifier.systemAuthorities else {
-            throw DBError.tls("The CA certificates of the system only protect with the TLS mode verify-full.")
+            throw CertificateVerifier.needsName
         }
         // Without the negotiation, nothing says whether the server refused TLS or somebody in the middle did.
         guard applicationProtocol == nil || prelude != nil || tls.mode != .prefer && tls.mode != .disable else {

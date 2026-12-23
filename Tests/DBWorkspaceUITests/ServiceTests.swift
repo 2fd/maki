@@ -94,7 +94,7 @@ struct RunCostTests {
     /// It has the reason and the place, and costs nothing.
     @Test func aStatementThatTheServiceRefusesRunsToSayWhy() async throws {
         let fixture = try fixture()
-        fixture.server.fail(.estimate, .server(ServerError(message: "Unrecognized name: nope")))
+        fixture.server.fail(.estimate, .server(ServerError(message: "Unrecognized name: nope", code: "invalidQuery")))
         let query = try await fixture.query("SELECT * FROM nope")
         try await fixture.run(query)
         guard case .failed(let failure)? = query.results.first?.outcome else { throw Failure("It failed.") }
@@ -108,6 +108,27 @@ struct RunCostTests {
         query.runAll()
         try await until { query.confirmation != nil }
         #expect(query.confirmation?.reasons == ["It reads up to 100 GiB, cost unknown."])
+    }
+
+    /// Too many requests, or a service that is down, say nothing about the statement. The usual limit is not enough either: it does not cover what a view spends in a model.
+    @Test(arguments: ["backendError", "rateLimitExceeded", "quotaExceeded", "tableUnavailable", "somethingNew", nil], [nil, QueryLimits(bytesPerQuery: 1 << 40)])
+    func aTrialThatTheServiceCouldNotDoIsNotFree(_ code: String?, _ limits: QueryLimits?) async throws {
+        let fixture = try fixture(limits: limits)
+        fixture.server.fail(.estimate, .server(ServerError(message: "Exceeded rate limits", code: code)))
+        let query = try await fixture.query("SELECT * FROM users")
+        query.runAll()
+        try await until { query.confirmation != nil }
+        #expect(query.confirmation?.reasons == ["It reads up to \(limits == nil ? "1 GiB" : "1 TiB"), cost unknown."] && fixture.server.calls(.execute) == 0)
+    }
+
+    /// It may need what the first one makes, so nobody knows what it does.
+    @Test func aLaterStatementThatIsRefusedIsNotFree() async throws {
+        let fixture = try fixture(limits: nil), refusal = DBError.server(ServerError(message: "Not found: Table t", code: "notFound"))
+        fixture.server.fail(.estimate, refusal, refusal)
+        let query = try await fixture.query("SELECT 1; SELECT * FROM t")
+        query.runAll()
+        try await until { query.confirmation != nil }
+        #expect(query.confirmation?.reasons == ["Together they read up to 1 GiB, cost unknown."] && fixture.server.calls(.execute) == 0)
     }
 
     @Test func stoppingTheTrialRunsNothing() async throws {
@@ -154,15 +175,18 @@ struct RunCostTests {
         func cost(_ estimates: QueryEstimate?..., limit: Int64 = 100 << 30) -> SafeModeGate { RunCost(estimates: estimates, limit: limit).decision }
         // `SELECT 1`, and a table that is only created, whose warning says nothing about its cost.
         #expect(cost(Self.estimate(.unknown)) == .allowed)
-        #expect(cost(Self.estimate(.unknown, kind: .schemaChange, cautions: "BigQuery cannot tell in advance everything that this reads and does.")) == .allowed)
+        #expect(cost(QueryEstimate(scan: .unknown, kind: .schemaChange, warnings: [StatementWarning(severity: .info, message: "BigQuery cannot tell in advance everything that this reads and does.")])) == .allowed)
+        // One that is made from a view that calls a model.
+        #expect(cost(Self.estimate(.atMost(5 << 20), kind: .schemaChange, cautions: "The view “a.b.c” calls AI.GENERATE(), which sends data to a model.")) != .allowed)
         #expect(cost(Self.estimate(.unknown, cautions: "It reads data that is not in BigQuery."))
             == .needsConfirmation(["Nobody knows how much it reads, cost unknown, billed to “acme-billing” in US.", "It reads data that is not in BigQuery."]))
         // A view that sends its rows to a model: how much it reads says nothing about what that costs.
         #expect(cost(Self.estimate(.atMost(5 << 20), cautions: "The view “a.b.c” calls AI.GENERATE(), which sends data to a model."))
             == .needsConfirmation(["It reads up to 5 MiB, cost unknown, billed to “acme-billing” in US.", "The view “a.b.c” calls AI.GENERATE(), which sends data to a model."]))
         #expect(cost(Self.estimate(.atMost(5 << 20))) == .allowed, "a region without a known price is not a doubt")
-        // With the usual limit, nothing that the service did not say can cost much.
-        #expect(cost(nil, limit: 1 << 30) == .allowed)
+        // The limit is not of what a view spends in a model.
+        #expect(cost(nil, limit: 1 << 30) == .needsConfirmation(["It reads up to 1 GiB, cost unknown."]))
+        #expect(cost(Self.estimate(.atLeast(1 << 20)), limit: 1 << 30) == .allowed && cost(Self.estimate(.atLeast(1 << 20))) == .needsConfirmation(["It reads up to 100 GiB, cost unknown, billed to “acme-billing” in US."]))
         #expect(cost(nil) == .needsConfirmation(["It reads up to 100 GiB, cost unknown."]))
         #expect(cost(Self.estimate(.atMost(700 << 20), cost: 0.004), Self.estimate(.atMost(700 << 20), cost: 0.004))
             == .needsConfirmation(["Together they read up to 1.4 GiB, less than one cent, billed to “acme-billing” in US."]))

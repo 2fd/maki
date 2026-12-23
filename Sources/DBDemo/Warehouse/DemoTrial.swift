@@ -79,7 +79,8 @@ extension DemoTrial {
         func warn(_ severity: StatementWarning.Severity, _ message: String) { estimate.warnings.append(StatementWarning(severity: severity, message: message)) }
         guard isPlain else {
             estimate.scan = bytes.map(QueryEstimate.Scan.atLeast) ?? .unknown
-            warn(.caution, "BigQuery cannot tell in advance everything that this reads and does.")
+            // A change of the schema reads nothing.
+            warn(kind == .schemaChange ? .info : .caution, "BigQuery cannot tell in advance everything that this reads and does.")
             return estimate
         }
         guard let bytes else { return estimate }

@@ -329,7 +329,7 @@ final class QueryTabModel {
         work = Task {
             var run = await check([result.statement])
             // It pays for the whole statement again.
-            if run.gate == .allowed, let cost = await cost(of: run, in: database) { run = run.priced(cost) }
+            if let cost = await cost(of: run, in: database) { run = run.priced(cost) }
             guard !Task.isCancelled else { return phase = .idle }
             switch run.gate {
             case .allowed: runAgain(result, limit: limit)

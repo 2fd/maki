@@ -71,7 +71,7 @@ import Testing
 
     // MARK: They stop
 
-    /// Each of these takes minutes or hours.
+    /// Each of these takes minutes or hours. Most of their values are longer than the ones of an agent.
     private static let slow = [
         "SELECT instr(zeroblob(60000000), CAST(zeroblob(30000000) || 'x' AS BLOB))",
         "SELECT instr(replace(hex(zeroblob(8000000)), '0', 'a'), replace(hex(zeroblob(4000000)), '0', 'a') || 'b')",
@@ -82,7 +82,7 @@ import Testing
     ]
 
     @Test(arguments: slow) func stopInTime(_ sql: String) async throws {
-        let session = try await open(path, .agent(readOnly: true)), clock = ContinuousClock()
+        let session = try await open(path, .interactive(readOnly: true)), clock = ContinuousClock()
         let time = await clock.measure {
             await #expect(throws: DBError.timeout("The statement took too long and was stopped.")) { try await session.one(sql, timeout: .milliseconds(200)) }
         }

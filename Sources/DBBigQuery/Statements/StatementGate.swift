@@ -63,8 +63,11 @@ struct StatementGate: Sendable {
             let trial = try await attempt(place)
             place = place ?? trial.location
             return trial
-        } catch let error as DBError where error.reason == ServiceFailure.Reason.notFound && place != nil && place == location && runner.service.place.location == nil {
-            guard let trial = try? await attempt(nil), let found = trial.location else { throw error }
+        } catch let first as DBError where first.reason == ServiceFailure.Reason.notFound && place != nil && place == location && runner.service.place.location == nil {
+            let trial: Trial
+            // One that could not be done says nothing about the statement, and the first answer was only about the region.
+            do { trial = try await attempt(nil) } catch let other as DBError where !other.isAboutTheStatement { throw other } catch { throw first }
+            guard let found = trial.location else { throw first }
             place = found
             return trial
         }
@@ -83,21 +86,28 @@ extension CheckedStatement {
     /// - Parameter byteLimit: of the connection.
     func estimate(payer: String, byteLimit: Int64) -> QueryEstimate {
         var estimate = QueryEstimate(scan: findings?.otherRegions.isEmpty == false ? .unknown : trial.scan, billingProject: payer, region: location, kind: trial.kind, statementType: trial.statementType)
-        var warnings = (findings?.concerns ?? []).map { StatementWarning(severity: .caution, message: $0) }
+        // A view that calls a model costs when somebody reads it, and not when it is made.
+        let doubt: StatementWarning.Severity = trial.changesOnlyTheSchema ? .info : .caution
+        var warnings = (findings?.concerns ?? []).map { StatementWarning(severity: doubt, message: $0) }
         func warn(_ severity: StatementWarning.Severity, _ message: String) { warnings.append(StatementWarning(severity: severity, message: message)) }
 
-        let isPlain = trial.kind == .read || trial.isChangeOfRows
-        if findings?.readsOutside == true { warn(.caution, "It reads data that is not in BigQuery, so nobody knows how much it costs.") }
-        if !isPlain { warn(.caution, "BigQuery cannot tell in advance everything that this reads and does.") }
+        if findings?.readsOutside == true { warn(doubt, "It reads data that is not in BigQuery, so nobody knows how much it costs.") }
+        if !trial.isPriced { warn(doubt, "BigQuery cannot tell in advance everything that this reads and does.") } else if trial.hidesItsScan, findings?.readsOutside != true {
+            warn(.caution, "BigQuery does not say how much this reads.")
+        }
         switch trial.scan {
-        case .atMost(let bytes) where isPlain && findings?.readsOutside != true && findings?.concerns.isEmpty != false:
+        case .atMost(let bytes) where trial.isPriced && findings?.readsOutside != true && findings?.concerns.isEmpty != false:
             let cost = OnDemandPrice.cost(of: bytes, tables: trial.tables.count)
             if OnDemandPrice.covers(location) { estimate.cost = cost } else {
                 warn(.info, "This app does not know the price of \(location). In the United States it would be \(OnDemandPrice.text(cost)).")
             }
         case .atMost, .atLeast, .unknown: break
         }
-        if case .atMost(let bytes) = trial.scan, bytes > byteLimit { warn(.caution, "It can read more than the limit of this connection, which is \(ByteText.size(byteLimit)). BigQuery refuses it then.") }
+        switch trial.scan {
+        case .atMost(let bytes) where bytes > byteLimit, .atLeast(let bytes) where bytes > byteLimit:
+            warn(.caution, "It can read more than the limit of this connection, which is \(ByteText.size(byteLimit)). BigQuery refuses it then.")
+        case .atMost, .atLeast, .unknown: break
+        }
         estimate.warnings = warnings
         return estimate
     }

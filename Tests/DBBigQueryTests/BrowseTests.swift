@@ -102,6 +102,23 @@ import Testing
         #expect(await message { try await desk.connect().browse(request) }.contains("AI.GENERATE(), which sends data to a model"))
     }
 
+    /// The yes was for the first offer, and what it said is not true any more.
+    @Test func aNewDoubtIsANewOffer() async throws {
+        let desk = try desk(), session = try await desk.connect(), request = BrowseRequest(object: Self.report)
+        #expect(await message { try await session.browse(request) }.contains("needs a query"))
+        desk.server.change { $0.tables["acme.sales.report"] = view("SELECT AI.GENERATE('x')") }
+        #expect(await message { try await session.browse(request) }.contains("AI.GENERATE()") && desk.server.jobIDs.isEmpty)
+        #expect(await failure { try await session.browse(request) } == nil && desk.server.jobIDs.count == 1)
+    }
+
+    /// “At most” and “or more” are not the same offer.
+    @Test func anOfferWithoutALimitIsANewOffer() async throws {
+        let desk = try desk(), session = try await desk.connect(), request = BrowseRequest(object: Self.report)
+        #expect(await message { try await session.browse(request) }.contains("at most"))
+        desk.server.change { for name in $0.statements.keys { $0.statements[name]?.accuracy = "UNKNOWN" } }
+        #expect(await message { try await session.browse(request) }.contains("or more") && desk.server.jobIDs.isEmpty)
+    }
+
     @Test func agentsSendTheirQueries() async throws {
         let session = try await desk().connect(agent)
         for _ in 0..<3 { #expect(await message { try await session.browse(BrowseRequest(object: Self.report)) }.contains("Send the query itself")) }

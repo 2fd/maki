@@ -35,6 +35,8 @@ struct CodeInspector: Sendable {
         case table(TableResource), routine(RoutineResource), region(String?)
         case missing
         case refused
+        /// BigQuery could not say it now.
+        case unanswered(DBError)
     }
 
     let service: BigQueryService
@@ -46,7 +48,8 @@ struct CodeInspector: Sendable {
 
     /// - Parameters:
     ///   - region: Where the statement will run.
-    ///   - isThorough: goes on after the first reason, to have all of them.
+    ///   - isThorough: goes on after the first reason, to have all of them, and what BigQuery could not answer is one more.
+    /// - Throws: what BigQuery could not answer, unless it is thorough.
     func inspect(_ statement: CodeReading, _ trial: Trial, in region: String, isThorough: Bool) async throws -> Findings {
         var findings = Findings()
         var seen: Set<Item> = [], pending: [Item: Certainty] = [:]
@@ -85,7 +88,9 @@ struct CodeInspector: Sendable {
         }
         for routine in trial.routines { add(.routine(routine), .full) }
         note(statement, "The statement", in: nil)
-        while !pending.isEmpty, isThorough || findings.concerns.isEmpty {
+        // One is enough to say that nobody knows what the statement costs, and the next questions would most likely fail too.
+        var isUnanswered = false
+        while !pending.isEmpty, isThorough || findings.concerns.isEmpty, !isUnanswered {
             let items = pending
             guard seen.count + items.count <= limit else {
                 findings.concerns.append("The statement uses more than \(limit) tables, views and functions, which are too many to check.")
@@ -93,7 +98,7 @@ struct CodeInspector: Sendable {
             }
             seen.formUnion(items.keys)
             pending = [:]
-            for (item, answer) in try await look(at: Array(items.keys)) {
+            for (item, answer) in try await look(at: Array(items.keys), keepsFailures: isThorough) {
                 let name = switch item { case .table(let path), .routine(let path), .dataset(let path): "“\(path)”" }
                 switch answer {
                 case .region(let place): compare(place, name)
@@ -101,6 +106,10 @@ struct CodeInspector: Sendable {
                 case .missing where item.isDataset, .refused where item.isDataset: break
                 case .missing: if items[item] == .full { findings.concerns.append("\(name) could not be checked, because BigQuery does not find it.") }
                 case .refused: if items[item] != .low { findings.concerns.append("\(name) could not be checked, because this account cannot read its definition.") }
+                case .unanswered(let error):
+                    guard !isUnanswered else { break }
+                    isUnanswered = true
+                    findings.concerns.append("\(name) could not be checked, because BigQuery did not answer: \(error.localizedDescription.prefix(300))")
                 case .table(let table):
                     if items[item] == .written || items[item] == .full { compare(table.location, name) }
                     if table.isExternal { findings.readsOutside = true }
@@ -148,14 +157,21 @@ struct CodeInspector: Sendable {
 
     // MARK: Asking
 
-    private func look(at items: [Item]) async throws -> [(Item, Answer)] {
-        try await withThrowingTaskGroup(of: (Item, Answer).self) { group in
+    private func look(at items: [Item], keepsFailures: Bool) async throws -> [(Item, Answer)] {
+        func answer(_ item: Item) async throws -> (Item, Answer) {
+            do { return (item, try await look(at: item)) } catch let error as DBError where keepsFailures && error != .cancelled {
+                try Task.checkCancellation()
+                return (item, .unanswered(error))
+            }
+        }
+        return try await withThrowingTaskGroup(of: (Item, Answer).self) { group in
             var rest = items[...], answers: [(Item, Answer)] = []
-            for item in rest.prefix(Self.parallel) { group.addTask { (item, try await look(at: item)) } }
+            for item in rest.prefix(Self.parallel) { group.addTask { try await answer(item) } }
             rest = rest.dropFirst(Self.parallel)
-            while let answer = try await group.next() {
-                answers.append(answer)
-                if let item = rest.popFirst() { group.addTask { (item, try await look(at: item)) } }
+            while let found = try await group.next() {
+                answers.append(found)
+                if case .unanswered = found.1 { rest = [] }
+                if let item = rest.popFirst() { group.addTask { try await answer(item) } }
             }
             return answers
         }

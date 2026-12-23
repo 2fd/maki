@@ -47,6 +47,9 @@ struct ConnectionParameters {
 
     func contains(_ names: String...) -> Bool { names.contains { spellings[$0] != nil } }
 
+    /// The values that are not empty, of all the ways to write `name` (normalized).
+    func values(of name: String) -> [String] { (spellings[name] ?? []).compactMap { remaining[$0] }.filter { !$0.isEmpty } }
+
     /// Removes the parameters and returns the first one that has a value, in the order of `names` (normalized).
     mutating func take(_ names: String...) -> String? { takeAll(names).first }
 

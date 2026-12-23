@@ -22,6 +22,14 @@ sqlite3_destructor_type csqlite_transient(void);
  * unhex never ask: they fail when their arguments would take more than about a second. Both `must_stop` and `context` must live as long as the connection. */
 int csqlite_replace_functions(sqlite3 *db, int (*must_stop)(void *), void *context);
 
+/* Bytes that the connections of this thread can have together, and 0 for no limit. Over it, the statement ends with SQLITE_NOMEM and gives them back. The other
+ * threads go on as they were. Returns 0 if SQLite does not let this program count its memory, and then there is no limit. */
+int csqlite_memory_limit(sqlite3_int64 most);
+/* Bytes that they have now. */
+sqlite3_int64 csqlite_memory_used(void);
+/* Whether the last SQLITE_NOMEM of this thread happened here. It is forgotten after this. */
+int csqlite_memory_refusal(void);
+
 /* The system of files (VFS) of one connection, which limits its temporary files: SQLite itself has no limit for them. For one thread at a time, as the
  * connection. */
 typedef struct csqlite_files csqlite_files;

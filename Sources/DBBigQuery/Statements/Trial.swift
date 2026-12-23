@@ -28,6 +28,13 @@ struct Trial: Sendable {
     var kind: StatementKind { Self.kind(statementType) }
     var isChangeOfRows: Bool { Self.changesOfRows.contains(statementType ?? "") }
 
+    /// It costs what it reads, as a query does. The others can also pay for something else, such as the training of a model.
+    var isPriced: Bool { kind == .read || isChangeOfRows || statementType == "CREATE_TABLE_AS_SELECT" }
+    /// It reads no data, so there is nothing to charge for.
+    var changesOnlyTheSchema: Bool {
+        kind == .schemaChange && bytes ?? 0 == 0 && !["CREATE_TABLE_AS_SELECT", "CREATE_MODEL", "CREATE_MATERIALIZED_VIEW"].contains(statementType)
+    }
+
     private static let changesOfRows: Set = ["INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE_TABLE"]
 
     static func kind(_ type: String?) -> StatementKind {
@@ -42,12 +49,13 @@ struct Trial: Sendable {
     /// Zero can mean that BigQuery cannot tell, as with the tables of other services.
     var scan: QueryEstimate.Scan {
         guard let bytes, bytes > 0 else { return .unknown }
-        return switch accuracy {
-        case "PRECISE", "UPPER_BOUND": .atMost(bytes)
-        case "LOWER_BOUND": .atLeast(bytes)
-        default: .unknown
-        }
+        // `LOWER_BOUND`, and also `UNKNOWN` or no word about it: it is the least that somebody has to know.
+        return isTheMost ? .atMost(bytes) : .atLeast(bytes)
     }
+
+    private var isTheMost: Bool { accuracy == "PRECISE" || accuracy == "UPPER_BOUND" }
+    /// It has tables to read, and BigQuery does not say that it reads nothing of them.
+    var hidesItsScan: Bool { !tables.isEmpty && scan == .unknown && !isTheMost }
 }
 
 /// https://cloud.google.com/bigquery/pricing

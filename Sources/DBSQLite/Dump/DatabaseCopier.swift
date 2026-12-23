@@ -67,6 +67,7 @@ struct DatabaseCopier {
     private func vacuum(_ source: String, role: SQLiteHandle.Role, isImmutable: Bool, into name: String, check: (SQLiteHandle) throws -> Void = { _ in }) throws -> String {
         let handle = try SQLiteHandle(path: source, role: role, isImmutable: isImmutable, interruption: interruption)
         try check(handle)
+        try handle.limitCache()
         let pages = Int64(try handle.text("PRAGMA page_count") ?? "") ?? 0, free = Int64(try handle.text("PRAGMA freelist_count") ?? "") ?? 0
         try folder.check(space: max(0, pages - free).multipliedReportingOverflow(by: Int64(try handle.text("PRAGMA page_size") ?? "") ?? 0).partialValue)
         let target = folder.path(name)

@@ -78,7 +78,9 @@ struct ConnectionParameterProblemTests {
         ("mysql://db.acme.io/x?ssl_capath=/etc/ssl/certs", "ssl_capath"), ("mysql://db.acme.io/x?ssl-mode=VERIFY_CA&ssl-capath=/a", "ssl-capath"), ("mysql -h db.acme.io --ssl-capath=/a", "ssl-capath"),
         ("redis-cli --tls --insecure -h cache.acme.io --cacertdir /a", "ssl_ca_path"), ("jdbc:mariadb://db.acme.io/x?ssl-fp=AB:CD", "ssl-fp"),
         ("postgres://db.acme.io/x?sslcertmode=require", "sslcertmode"), ("redis://cache.acme.io?ssl_min_version=TLSv1_3", "ssl_min_version"), ("rediss://cache.acme.io?ssl_min_version=TLSVersion.TLSv1_3", "ssl_min_version"),
-        ("mysql://db.acme.io/x?tls_versions=TLSv1.3", "tls_versions"), ("mysql://db.acme.io/x?sslProtocol=TLSv1.3", "sslProtocol"),
+        ("mysql://db.acme.io/x?tls_versions=TLSv1.3", "tls_versions"), ("redis://cache.acme.io?ssl=false&ssl_cert_reqs=required", "ssl_cert_reqs"),
+        ("mysql://db.acme.io/x?ssl=false&rejectUnauthorized=true", "rejectUnauthorized"), ("jdbc:mysql://db.acme.io/x?useSSL=false&verifyServerCertificate=true", "verifyServerCertificate"),
+        ("mysql://db.acme.io/x?ssl=false&ssl_check_hostname=true", "ssl_check_hostname"), ("mysql://db.acme.io/x?ssl_ca_bundle=/a.pem", "ssl_ca_bundle"), ("mysql://db.acme.io/x?sslProtocol=TLSv1.3", "sslProtocol"),
     ])
     func aCheckThatIsNotDoneStopsTheConnection(_ text: String, _ parameter: String) throws { #expect(try problems(text) == [parameter]) }
 

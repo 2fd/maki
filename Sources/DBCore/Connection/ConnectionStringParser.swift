@@ -103,7 +103,7 @@ public enum ConnectionStringParser {
         case .d1: try D1Address.parse(match)
         case .bigQuery: try BigQueryAddress.parse(match)
         case .web: try D1Address.isAddress(match.bodies[0]) ? D1Address.parsePage(match, in: text) : LibSQLAddress.parse(match, in: text)
-        case nil: try parseServer(match)
+        case nil: try parseServer(match) { try ServerVariables.completeTLS(of: &$0, at: match.whole, in: text) }
         }
     }
 

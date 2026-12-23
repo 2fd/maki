@@ -1,3 +1,4 @@
+import CSQLiteShim
 import DBCore
 import SQLite3
 
@@ -18,4 +19,12 @@ enum SQLiteLibrary {
 
     /// Without any mutex, not even two connections in two threads are safe.
     static let isThreadSafe = sqlite3_threadsafe() != 0
+
+    /// A row is whole in memory before anybody can look at it, and a view of a few bytes can make one of a terabyte. The limit is of the connections of this thread
+    /// together, for everything that comes after.
+    /// - Returns: Whether there is one.
+    @discardableResult
+    static func limitMemory(to bytes: Int64) -> Bool { csqlite_memory_limit(bytes) != 0 }
+    /// For a copy or a restore, whose values can be longer than the ones that somebody looks at.
+    static let memoryOfCopies: Int64 = 4 << 30
 }

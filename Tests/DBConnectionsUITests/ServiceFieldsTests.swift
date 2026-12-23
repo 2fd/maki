@@ -57,6 +57,19 @@ import Testing
         #expect(fields.apply(to: makeConnection("shop"))?.password == "hunter2")
     }
 
+    /// With the ones that macOS trusts and without the name, anybody could be the server.
+    @Test func checkingOnlyTheCertificateNeedsItsAuthority() {
+        var fields = ServerFields(makeConnection("shop"))
+        fields.tlsMode = .verifyCA
+        #expect(fields.problems[.caCertificate]?.contains("Choose the CA certificate of the server") == true)
+        fields.host = "shop.c7tj4example.us-east-1.rds.amazonaws.com"
+        #expect(fields.problems[.caCertificate] == nil, "the ones of Amazon come with the app")
+        (fields.host, fields.caCertificatePath) = ("db.example.com", "/ca.pem")
+        #expect(fields.problems[.caCertificate] == nil)
+        (fields.tlsMode, fields.caCertificatePath) = (.verifyFull, "")
+        #expect(fields.problems[.caCertificate] == nil)
+    }
+
     @Test func aLoginWithIAMNeedsAServerThatProvesWhoItIs() {
         var fields = ServerFields(makeConnection("shop"))
         for method in [LoginFields.Method.awsIAM, .googleIAM] {

@@ -168,13 +168,10 @@ private func failure(_ operation: () async throws -> Any) async -> DBError? {
 
     @Test func theAuthoritiesOfTheSystemNeedTheName() async throws {
         let server = try await server()
-        for mode in [TLSMode.disable, .prefer, .require, .verifyCA] {
-            #expect(await failure { try await connect(server, mode, authority: "system") }
-                == .tls("The CA certificates of the system only protect with the TLS mode verify-full."))
-        }
-        // The same ones, by the path of their file on a Mac.
-        #expect(await failure { try await connect(server, .verifyCA, authority: "/etc/ssl/cert.pem") }
-            == .tls("The CA certificates of the system only protect with the TLS mode verify-full."))
+        let refusal = DBError.tls("The CA certificates of the system only protect with the TLS mode verify-full. For verify-ca, choose the CA certificate of the server.")
+        for mode in [TLSMode.disable, .prefer, .require, .verifyCA] { #expect(await failure { try await connect(server, mode, authority: "system") } == refusal) }
+        // The same ones, by the path of their file on a Mac, or because there is no other.
+        for path in ["/etc/ssl/cert.pem", nil] { #expect(await failure { try await connect(server, .verifyCA, authority: path) } == refusal) }
         #expect(server.connectionCount == 0)
         #expect(await failure { try await connect(server, .verifyFull, authority: "system") }
             == .tls("The server certificate is not signed by an authority that this Mac trusts. Choose its CA certificate file."))

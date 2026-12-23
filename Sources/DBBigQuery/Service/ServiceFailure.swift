@@ -39,6 +39,8 @@ struct ServiceFailure: Error {
         static let stopped = "stopped"
         static let bytesLimit = "bytesBilledLimitExceeded"
         static let tooLarge = "responseTooLarge"
+        /// It would say the same to the statement when it runs.
+        static let refusals: Set = ["invalidQuery", "invalid", notFound, "accessDenied"]
         /// Asking again can work. For a statement they say nothing about whether it ran.
         static let passing: Set = [backend, rateLimit, "internalError", "jobInternalError", "jobRateLimitExceeded", "jobBackendError", "tableUnavailable"]
     }
@@ -57,6 +59,8 @@ struct ServiceFailure: Error {
 extension DBError {
     /// The reason that BigQuery gave.
     var reason: String? { if case .server(let error) = self { error.code } else { nil } }
+
+    var isAboutTheStatement: Bool { reason.map(ServiceFailure.Reason.refusals.contains) ?? false }
 
     /// It says nothing about the statement, and the next try can work.
     var isPassing: Bool {

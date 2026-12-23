@@ -84,7 +84,7 @@ import Testing
 
     @Test func doesNotUseThemForOtherHosts() throws {
         #expect(try problem(.valid, .verifyFull, host: TestCertificates.host)?.localizedDescription.contains("an authority that this Mac trusts") == true)
-        #expect(try problem(.valid, .verifyCA, host: TestCertificates.host) != nil)
+        #expect(throws: CertificateVerifier.needsName) { try problem(.valid, .verifyCA, host: TestCertificates.host) }
     }
 
     /// Anybody can get a certificate of a public authority, so with `verify-ca` those do not count.

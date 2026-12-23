@@ -114,10 +114,40 @@ struct ConnectionStringTLSTests {
         #expect(config.tls.mode == mode && config.options.isEmpty && config.parameterProblems.isEmpty)
     }
 
+    /// Two parameters, and the first one is not the one that asks for the checks. Prisma and Node write theirs next to the one of the panel.
+    @Test(arguments: [
+        ("postgresql://u:p@db.acme.io:5432/app?sslmode=require&sslaccept=strict", .verifyFull), ("postgresql://db.acme.io/app?sslaccept=strict&sslmode=require", .verifyFull),
+        ("mysql://db.acme.io/app?sslmode=REQUIRED&sslaccept=strict", .verifyFull), ("mysql://db.acme.io/app?ssl-mode=REQUIRED&ssl={\"rejectUnauthorized\":true}", .verifyFull),
+        ("postgres://db.acme.io/app?sslmode=prefer&ssl=verify-full", .verifyFull), ("postgres://db.acme.io/app?sslmode=allow&sslaccept=strict", .verifyFull),
+        ("postgres://db.acme.io/app?sslmode=disable&sslaccept=strict", .verifyFull), ("postgres://db.acme.io/app?sslmode=verify-ca&ssl=verify-full&sslrootcert=/a/ca.pem", .verifyFull),
+        ("postgres://db.acme.io/app?sslmode=require&ssl=verify-ca&sslrootcert=/a/ca.pem", .verifyCA), ("mysql://db.acme.io/app?sslMode=REQUIRED&ssl-mode=VERIFY_IDENTITY", .verifyFull),
+        ("mysql://db.acme.io/app?ssl_verify_identity=false&sslVerifyIdentity=true", .verifyFull),
+        // Without TLS, nothing of it is checked.
+        ("mongodb://db.acme.io/?ssl=false&tls=true", .verifyFull), ("jdbc:mysql://db.acme.io/app?useSSL=false&requireSSL=true", .require), ("postgres://db.acme.io/app?sslmode=prefer&requiressl=1", .require),
+    ] as [(String, TLSMode)])
+    func ofTwoTheOneThatProtects(_ text: String, _ mode: TLSMode) throws {
+        let parsed = try ConnectionStringParser.parse(text)
+        #expect(parsed.config.tls.mode == mode && parsed.config.options.isEmpty && parsed.config.parameterProblems.isEmpty)
+        #expect(note(parsed, contains: "The one that protects more is used.") || text.contains("erify"))
+    }
+
+    @Test(arguments: [
+        ("postgres://db.acme.io/app?sslmode=require&ssl=true&tls=1", .require), ("postgres://db.acme.io/app?sslmode=require&sslaccept=accept_invalid_certs", .require),
+        ("postgres://db.acme.io/app?sslmode=disable&sslaccept=accept_invalid_certs", .disable), ("mysql://db.acme.io/app?ssl-mode=REQUIRED&ssl={\"rejectUnauthorized\":false}", .require),
+        ("postgres://db.acme.io/app?sslmode=verify-full&sslaccept=accept_invalid_certs", .verifyFull), ("jdbc:mysql://db.acme.io/app?useSSL=false&requireSSL=false&verifyServerCertificate=false", .disable),
+    ] as [(String, TLSMode)])
+    func aFlagSaysLessThanAMode(_ text: String, _ mode: TLSMode) throws {
+        let parsed = try ConnectionStringParser.parse(text)
+        #expect(parsed.config.tls.mode == mode && parsed.config.options.isEmpty && !note(parsed, contains: "protects more"))
+    }
+
+    /// For a client, Python does the same with both.
+    @Test func optionalChecksAreChecks() throws { #expect(try ConnectionStringParser.parse("rediss://cache.acme.io?ssl_cert_reqs=optional").config.tls.mode == .verifyFull) }
+
     /// The bundle of public authorities, wherever each system has it: with it, only the name says who the server is.
     @Test(arguments: [
         "/etc/ssl/cert.pem", "/private/etc/ssl/cert.pem", "/opt/homebrew/etc/openssl@3/cert.pem", "/opt/homebrew/etc/ca-certificates/cert.pem", "/usr/local/etc/openssl@3/cert.pem",
-        "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/Users/ana/app/.venv/lib/python3.13/site-packages/certifi/cacert.pem",
+        "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "//etc/ssl/cert.pem", "/etc/./ssl//cert.pem", "/opt/homebrew/share/ca-certificates/cacert.pem", "/Users/ana/app/.venv/lib/python3.13/site-packages/certifi/cacert.pem",
     ])
     func publicAuthoritiesNeedTheName(_ path: String) throws {
         for text in ["mysql+pymysql://ana:pw@gateway01.us-east-1.prod.aws.tidbcloud.com:4000/test?ssl_ca=\(path)&ssl_verify_cert=true&ssl_verify_identity=true", "mysql://db.acme.io/x?ssl_ca=\(path)",

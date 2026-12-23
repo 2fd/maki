@@ -7,20 +7,27 @@ import Foundation
 struct PaidQuery: Sendable {
     /// What the user was told that it reads.
     var scan: QueryEstimate.Scan
+    /// And why nobody knows what it costs.
+    var concerns: Set<String>
     var offerDate = ContinuousClock.now
     /// The last one that ran. Its rows are free, so that the pages of a view cost one query and not one each.
     var job: JobReference?
     var date: ContinuousClock.Instant?
 
-    /// Tables grow, so a bit more is the same query. Twice as much is not.
-    func covers(_ other: QueryEstimate.Scan) -> Bool {
-        switch (scan, other) {
+    /// Tables grow, so a bit more is the same query. Twice as much is not, and neither is one that nobody can put a limit to any more.
+    func covers(_ other: QueryEstimate) -> Bool {
+        guard concerns.isSuperset(of: other.concerns) else { return false }
+        return switch (scan, other.scan) {
         case (.unknown, _): true
-        case (.atMost(let known), .atMost(let bytes)), (.atMost(let known), .atLeast(let bytes)), (.atLeast(let known), .atMost(let bytes)), (.atLeast(let known), .atLeast(let bytes)):
+        case (.atMost(let known), .atMost(let bytes)), (.atLeast(let known), .atMost(let bytes)), (.atLeast(let known), .atLeast(let bytes)):
             bytes / 2 <= known
-        case (_, .unknown): false
+        case (.atMost, .atLeast), (_, .unknown): false
         }
     }
+}
+
+private extension QueryEstimate {
+    var concerns: Set<String> { Set(warnings.filter { $0.severity != .info }.map(\.message)) }
 }
 
 extension BigQuerySession {
@@ -62,16 +69,16 @@ extension BigQuerySession {
         }
         let start = ContinuousClock.now
         let statement = try await desk.gate.check(query, looksAtNames: true)
+        let estimate = statement.estimate(payer: desk.place.payingProject, byteLimit: desk.runner.byteLimit)
         // An offer made since then answered another call, so nobody has seen it when they asked for this one.
-        guard let known = paidQueries[query], known.offerDate < start, known.covers(statement.trial.scan) else {
+        guard let known = paidQueries[query], known.offerDate < start, known.covers(estimate) else {
             if paidQueries.count >= 100 { paidQueries = [:] }
-            paidQueries[query] = PaidQuery(scan: statement.trial.scan)
-            let estimate = statement.estimate(payer: desk.place.payingProject, byteLimit: desk.runner.byteLimit)
+            paidQueries[query] = PaidQuery(scan: estimate.scan, concerns: estimate.concerns)
             throw DBError.unsupported((["\(subject) needs a query, and BigQuery charges for it. \(estimate.summary)"] + estimate.warnings.map(\.message) + [DBError.nothingRanYet]).joined(separator: " "))
         }
         let isFirstPage = offset == 0
         let (results, job) = try await desk.run(statement, rows: isFirstPage ? limit : 0, call)
-        paidQueries[query] = PaidQuery(scan: known.scan, offerDate: known.offerDate, job: job, date: .now)
+        paidQueries[query] = PaidQuery(scan: known.scan, concerns: known.concerns, offerDate: known.offerDate, job: job, date: .now)
         if isFirstPage, let result = results.first { return result }
         guard let job else { throw CellReader.malformed }
         return try await desk.rows(of: job, from: offset, limit: limit)

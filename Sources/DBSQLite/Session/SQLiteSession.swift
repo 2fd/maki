@@ -38,6 +38,9 @@ actor SQLiteSession: DatabaseSession {
     /// The version of the schema when somebody read the rows of a table that only their numbers tell apart.
     var rowNumbers: [String: String] = [:]
     private var isSnapshotOpen = false
+    /// A copy or a restore is running.
+    var isCopying = false
+    private var memoryLimit: Int64 { isCopying ? SQLiteLibrary.memoryOfCopies : purpose.isInteractive ? tuning.memory : tuning.agentMemory }
     /// What the user should know about the file, shown with the next result.
     private var pendingNotices: [String] = []
 
@@ -49,6 +52,9 @@ actor SQLiteSession: DatabaseSession {
         /// Bytes of one result in memory. An agent gets much less than this.
         var resultBytes = 512 << 20
         var agentResultBytes = 64 << 20
+        /// Bytes that SQLite can have in memory while it works: a few of the longest values.
+        var memory: Int64 = 3 << 29
+        var agentMemory: Int64 = 256 << 20
         /// Bytes of temporary files, for an agent that only reads. One that writes can put as much as it wants in the database anyway, and makes indexes of
         /// large tables.
         var agentTemporaryBytes: Int64 = 1 << 30
@@ -152,6 +158,7 @@ actor SQLiteSession: DatabaseSession {
         if !purpose.isInteractive { try found.checkIsTheOnlyOne() }
 
         pendingNotices = found.notices(isWritable: !isReadOnly, isImmutable: file.isImmutable)
+        try new.limitCache()
         if !isReadOnly, new.isFileReadOnly { pendingNotices.append("The file can only be read: its permissions do not let this user write in it.") }
         if isReadOnly, !hadIndex, DatabaseFile.hasContent(found.logIndex) {
             pendingNotices.append("The database uses a log (WAL). To read it, SQLite needs the files “-wal” and “-shm” next to it, so they were made and stay there. They are empty.")
@@ -204,6 +211,9 @@ actor SQLiteSession: DatabaseSession {
             Turn.current?.start()
             defer { interruption.end() }
             guard !Task.isCancelled else { throw DBError.cancelled }
+            guard SQLiteLibrary.limitMemory(to: memoryLimit) || purpose.isInteractive else {
+                throw DBError.unsupported("The SQLite of this Mac does not let the app limit its memory, so agents cannot use its files.")
+            }
             return try body(try open())
         } onCancel: { [interruption] in
             interruption.cancel(call)

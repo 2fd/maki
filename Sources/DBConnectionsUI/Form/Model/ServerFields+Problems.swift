@@ -126,6 +126,10 @@ extension ServerFields {
         var problems: [FormField: String] = [:]
         if login.usesIAM(for: kind), let problem = problemOfIAM(login) { problems[.tls] = problem }
         if hasCACertificate, let problem = Self.problemOfPath(caCertificatePath) { problems[.caCertificate] = problem }
+        // Anybody can get a certificate from the ones that macOS trusts. The ones of Amazon come with the app.
+        if tlsMode == .verifyCA, trimmed(caCertificatePath).isEmpty, !AmazonDatabaseHost.isCovered(trimmed(host)) {
+            problems[.caCertificate] = "Choose the CA certificate of the server, or the TLS mode that also checks the host."
+        }
         if hasClientCertificate {
             problems[.clientCertificate] = certificate.problem
             problems[.passphrase] = certificate.problemOfPassphrase

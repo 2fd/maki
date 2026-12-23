@@ -69,8 +69,6 @@ private enum Protection {
             return value == "require" ? "Encryption with Kerberos is not supported. Remove “\(key)” and use TLS." : nil
         case "sslcrl", "sslcrldir", "sslcrlpath", "tlscrlfile", "sslcrlfile":
             return value.isEmpty ? nil : "Lists of revoked certificates are not supported. Remove “\(key)” to connect without checking them."
-        case "sslcapath", "tlscapath", "sslcadir", "sslcadata":
-            return value.isEmpty || checksCertificate(config) ? nil : "“\(key)” is not supported. Choose the file of the CA certificate, or remove it to connect without that protection."
         case "sslfp", "sslfplist", "sslfingerprint", "tlsfingerprint":
             return value.isEmpty ? nil : "The connection only accepts the certificate that “\(key)” tells, which this version does not check. Remove it to connect without that protection."
         case "trustcertificatekeystoreurl", "truststore", "ssltruststore":
@@ -86,6 +84,8 @@ private enum Protection {
             let isExplained = ClientCertificateFiles.isKey(name) && config.clientCertificateFiles?.certificate != nil
             return config.tls.clientIdentity != nil || ClientCertificateFiles.areOff(in: config.options) || isExplained || value.isEmpty ? nil
                 : "The connection logs in with a client certificate. Choose its files, or remove “\(key)” and what goes with it to connect without one."
+        case _ where namesAuthority(name):
+            return value.isEmpty || checksCertificate(config) ? nil : "“\(key)” is not supported. Choose the file of the CA certificate, or remove it to connect without that protection."
         case _ where isVersion(name):
             // The app never uses anything older than TLS 1.2. Python writes `TLSv1_3`.
             let versions = value.replacing("_", with: ".")
@@ -108,15 +108,22 @@ private enum Protection {
         config.tls.mode == .verifyFull || (config.tls.mode == .verifyCA && config.tls.caCertificatePath?.isEmpty == false)
     }
 
-    private static func isAboutTLS(_ name: String) -> Bool { ["ssl", "tls", "certificate"].contains(where: name.contains) }
+    private static func isAboutTLS(_ name: String) -> Bool { ["ssl", "tls", "cert"].contains(where: name.contains) }
+
+    /// A folder, or the certificates themselves. `TLSParameters` reads the ones that name a file.
+    private static func namesAuthority(_ name: String) -> Bool {
+        ["sslca", "tlsca", "sslroot", "tlsroot", "cacert"].contains(where: name.hasPrefix) && !name.contains("cache")
+    }
 
     private static func isVersion(_ name: String) -> Bool {
         isAboutTLS(name) && (name.contains("version") || name.contains("protocol")) && !name.contains("max")
     }
 
-    /// Every client has its own name for it: `ssl_verify_cert`, `tlsVerify`, `verify_ssl`, `sslVerifyPeer`. `TLSParameters` reads the ones that are known.
+    /// Every client has its own name for it: `ssl_verify_cert`, `tlsVerify`, `verify_ssl`, `sslVerifyPeer`. `TLSParameters` reads the ones that are known,
+    /// and leaves them here when the text also turns TLS off.
     private static func asksForChecks(_ name: String, _ value: String) -> Bool {
-        guard name == "rejectunauthorized" || (isAboutTLS(name) && name.contains("verif")) else { return false }
+        if name == "sslcertreqs" { return TLSParameters.requiresCertificate(value) }
+        guard name.contains("rejectunauthorized") || name == "sslcheckhostname" || (isAboutTLS(name) && name.contains("verif")) else { return false }
         let isOn = ConnectionParameters.isOn(value) && !["", "none", "optional", "disable", "disabled", "never"].contains(value)
         // `tls_insecure_skip_verify`
         return isOn != ["skip", "insecure", "noverif", "disable"].contains(where: name.contains)
@@ -131,8 +138,9 @@ public struct ClientCertificateFiles: Sendable, Hashable, Redacted {
     public var passphrase: String?
     public var description: String { "files of a client certificate" }
 
-    private static let certificates = ["sslcert", "tlscertificatekeyfile", "sslpemkeyfile", "sslclientcertificatekeyfile", "sslcertfile", "clientcertificatekeystoreurl"]
-    private static let keys = ["sslkey", "sslkeyfile"]
+    private static let certificates = ["sslcert", "tlscertificatekeyfile", "sslpemkeyfile", "sslclientcertificatekeyfile", "sslcertfile", "clientcertificatekeystoreurl",
+                                       "tlscert", "tlscertfile", "sslcertpath", "tlscertpath", "sslclientcert", "tlsclientcert", "sslcertificate", "tlscertificate"]
+    private static let keys = ["sslkey", "sslkeyfile", "tlskey", "tlskeyfile", "sslkeypath", "tlskeypath", "sslclientkey", "tlsclientkey"]
     private static let passphrases = ["sslpassword", "tlscertificatekeyfilepassword", "sslpemkeypassword", "sslkeyfilepassword", "clientcertificatekeystorepassword"]
 
     static func isKey(_ normalized: String) -> Bool { keys.contains(normalized) }

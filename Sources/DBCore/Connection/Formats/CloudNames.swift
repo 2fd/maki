@@ -66,20 +66,24 @@ struct AmazonToken {
 }
 
 /// Certificate authorities that a connection string names by a file that is not on this Mac, and that are known anyway.
-public enum KnownAuthority {
-    /// Where Linux, macOS and Homebrew keep the ones that every system trusts. The panels of the services give these paths to everybody.
+enum KnownAuthority {
+    /// Where Linux, macOS, FreeBSD, Homebrew and MacPorts keep the ones that every system trusts. The panels of the services give these paths to everybody. A path
+    /// that is not here is only used with the name of the server too, or refused: `CertificateVerifier` looks at what the file has.
     private static let systemFiles: Set = {
         let folders = ["/opt/homebrew/etc", "/usr/local/etc"].flatMap { folder in ["openssl@3", "openssl@1.1", "openssl", "ca-certificates"].map { "\(folder)/\($0)" } }
         return Set(folders.map { "\($0)/cert.pem" } + [
             "/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem", "/private/etc/ssl/cert.pem",
             "/etc/pki/tls/certs/ca-bundle.crt", "/etc/pki/tls/cert.pem", "/etc/pki/tls/cacert.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+            "/opt/homebrew/share/ca-certificates/cacert.pem", "/usr/local/share/ca-certificates/cacert.pem", "/usr/local/share/certs/ca-root-nss.crt",
+            "/opt/local/share/curl/curl-ca-bundle.crt", "/opt/local/etc/openssl/cert.pem",
         ])
     }()
 
     /// Anybody can get a certificate of these: without the name of the server in it, it says nothing.
-    public static func isSystem(_ path: String) -> Bool {
+    static func isSystem(_ path: String) -> Bool {
+        let path = path.replacing(/\/(\.?\/)+/, with: "/")
         // The last one is the file that Python brings, with the same authorities.
-        path == "system" || systemFiles.contains(path) || path.hasSuffix("/certifi/cacert.pem")
+        return path == "system" || systemFiles.contains(path) || path.hasSuffix("/certifi/cacert.pem")
     }
 
     /// The bundles that Amazon publishes for RDS and Aurora, named without a folder as in its documentation.

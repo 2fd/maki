@@ -8,6 +8,8 @@ import System
 extension SQLiteSession: DumpingSession {
     func dump(_ request: DumpRequest, to output: DumpWriter, progress: @escaping DumpProgressHandler) async throws -> DumpReport {
         try checkIsNotDatabase(output.file)
+        isCopying = true
+        defer { isCopying = false }
         switch request.format {
         case .sqliteDatabase: return try await dumpDatabase(request, to: output, progress: progress)
         case .sql: return try await dumpScript(request, to: output, progress: progress)
@@ -19,6 +21,8 @@ extension SQLiteSession: DumpingSession {
         guard !isReadOnly else { throw DBError.unsupported("This connection is read-only.") }
         if let engine = inspection.engine, engine != .sqlite { throw DBError.unsupported("The file is for \(engine.displayName), not for SQLite.") }
         try checkIsNotDatabase(input.file)
+        isCopying = true
+        defer { isCopying = false }
         return try await perform { handle in
             guard !handle.isInTransaction else { throw DBError.unsupported("This session has an open transaction. Commit it or roll it back before a restore.") }
             switch inspection.format {

@@ -106,8 +106,9 @@ final class SQLiteHandle {
         sqlite3_limit(pointer, SQLITE_LIMIT_WORKER_THREADS, 0)
         guard case .session(let isReadOnly, let isAgent) = role else { return }
 
-        // A value of a query stays in memory, and one of these is about what the rest of the app can show.
-        sqlite3_limit(pointer, SQLITE_LIMIT_LENGTH, isAgent ? 64 << 20 : 512 << 20)
+        // A value of a query stays in memory, and one of these is about what the rest of the app can show. All the ones of a row are there at the same time, and
+        // `SQLiteLibrary.limitMemory` is what limits that.
+        sqlite3_limit(pointer, SQLITE_LIMIT_LENGTH, isAgent ? 16 << 20 : 512 << 20)
         sqlite3_limit(pointer, SQLITE_LIMIT_SQL_LENGTH, isAgent ? 8 << 20 : 256 << 20)
         sqlite3_limit(pointer, SQLITE_LIMIT_VDBE_OP, 5_000_000)
         if isAgent { sqlite3_limit(pointer, SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 250) }
@@ -207,6 +208,9 @@ final class SQLiteHandle {
         }
         if let refusal = guardian.findings.refusal, status & 0xFF != SQLITE_BUSY { return .unsupported(refusal) }
         if status & 0xFF == SQLITE_FULL, let refusal = temporaryFiles.takeRefusal() { return refusal }
+        if status & 0xFF == SQLITE_NOMEM, csqlite_memory_refusal() != 0 {
+            return .unsupported("The statement was stopped, because it needs more memory than this app gives to one. Ask for fewer columns, or for shorter values.")
+        }
         var failure = SQLiteFailure(code: status & 0xFF == code & 0xFF ? code : status, message: message, system: sqlite3_system_errno(pointer))
         if [SQLITE_NOTADB, SQLITE_CANTOPEN].contains(failure.primary) { failure.header = header() }
         guard case .server(var error) = failure.error else { return failure.error }
@@ -250,6 +254,10 @@ final class SQLiteHandle {
             return DatabaseFile.Identity(directlyAt: file.path) == file.identity
         }
     }
+
+    /// The header of a file says how many of its pages stay in memory, and it can be all of them. The SQLite of macOS does not count them in its memory, so
+    /// `SQLiteLibrary.limitMemory` does not see them. It reads the file.
+    func limitCache() throws { try run("PRAGMA main.cache_size = -32768") }
 
     /// Whether the file can be read at all.
     func checkFile() throws { try run("SELECT count(*) FROM main.sqlite_schema") }
