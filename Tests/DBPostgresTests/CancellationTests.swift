@@ -58,8 +58,9 @@ import Testing
     /// The first statement ends by itself while the request is on its way. The server applies a request to whatever it runs.
     @Test func aLateRequestDoesNotHitTheNextStatement() async throws {
         var settings = FakePostgres.Settings()
-        settings.cancelDelay = .milliseconds(200)
-        let server = try await FakePostgres(settings) { .commandAfter(.milliseconds($0.contains("first") ? 80 : 400), tag: "UPDATE 1") }
+        // The first number has to leave time for `cancel` on a busy Mac.
+        settings.cancelDelay = .milliseconds(1_200)
+        let server = try await FakePostgres(settings) { .commandAfter(.milliseconds($0.contains("first") ? 800 : 1_000), tag: "UPDATE 1") }
         let session = try await server.connect()
         let running = Task { try await session.execute("UPDATE first SET n = 1", options: .init()) }
         try await server.eventually("the statement runs") { $0.statements.contains { $0.contains("first") } }

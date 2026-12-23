@@ -44,14 +44,14 @@ final class RestoreDraft: Identifiable {
     /// With what is allowed in it now, which may have changed since the sheet opened.
     var connection: ConnectionConfig { context.connection }
     /// The database as the window names it.
-    var databaseTitle: String { connection.engine.databaseTitle(database) }
+    var databaseTitle: String { connection.databaseLabel(database) }
 
     // MARK: Reading
 
     func read() {
         reading = Task {
             do {
-                let copy = try await Self.copy(url, with: services.copies)
+                let copy = try await Self.copy(url, with: services.copies, close: services.close)
                 if !Task.isCancelled { await inspect(copy) }
             } catch {
                 if !Task.isCancelled { phase = .unreadable(Failure(error)) }
@@ -93,25 +93,31 @@ final class RestoreDraft: Identifiable {
     }
 
     @concurrent
-    private static func copy(_ url: URL, with copies: any RestoreCopying) async throws -> any RestoreCopy {
+    private static func copy(_ url: URL, with copies: any RestoreCopying, close: @Sendable (FileDescriptor) -> Void) async throws -> any RestoreCopy {
         let file: FileDescriptor
         do {
             // Without waiting: opening a pipe would never end.
             file = try FileDescriptor.open(url.path(percentEncoded: false), .readOnly, options: [.nonBlocking, .closeOnExec])
         } catch let error as Errno { throw DBError.file("The file could not be opened: \(error.description).") }
-        defer { try? file.close() }
+        defer { close(file) }
         return try await copies.copy(file)
     }
 
     /// Why the file is not for this server.
     private func mismatch(of inspection: DumpInspection) -> Failure? {
-        let engine = connection.engine, isKnown = DumpFormat.supported(by: engine).contains(inspection.format)
+        let engine = connection.engine, isKnown = connection.dumpFormats.contains(inspection.format)
         guard !isKnown || (inspection.engine ?? engine) != engine else { return nil }
+        let service = connection.serviceKind.displayName
+        if let reason = engine.missingDumpsReason { return Failure(reason) }
+        // The right engine, and a service that cannot take a file.
+        if inspection.format == .sqliteDatabase, engine == .sqlite {
+            return Failure("It is a SQLite database, and \(service) only takes SQL.", detail: "Add the file as a connection, dump it as SQL, and restore that dump here.")
+        }
         let origin = inspection.engine ?? Engine.allCases.first { DumpFormat.supported(by: $0).contains(inspection.format) }
-        return Failure("It is a dump of \(origin?.displayName ?? "another server"), and this connection is \(engine.displayName).")
+        return Failure("It is a dump of \(origin?.displayName ?? "another server"), and this connection is \(service).")
     }
 
-    private var target: ConnectionConfig { connection.using(database: database) }
+    private var target: ConnectionConfig { connection.forDump(of: database) }
 
     /// Asks again too: the user may have installed what was missing. Then the same copy is read, and nobody has to choose the file twice.
     func checkTools() {
@@ -145,13 +151,13 @@ final class RestoreDraft: Identifiable {
     // MARK: Confirmation
 
     /// MongoDB and Redis have nothing of the kind in their dumps.
-    var hasOwnership: Bool { connection.engine.isSQL }
+    var hasOwnership: Bool { connection.engine.hasOwners }
 
-    /// PostgreSQL runs an SQL file as it is, so it replaces only what the file itself drops. And some files have only rows, with nothing to put
+    /// In some engines an SQL file runs as it is, so it replaces only what the file itself drops. And some files have only rows, with nothing to put
     /// in the place of a table.
     var canReplace: Bool {
         guard case .ready(let inspection, _) = phase else { return false }
-        return inspection.canReplace && (connection.engine != .postgres || inspection.format != .sql)
+        return inspection.canReplace && connection.engine.replacesExisting(with: inspection.format)
     }
 
     /// The file drops, empties or changes something, whatever the options say.
@@ -170,7 +176,7 @@ final class RestoreDraft: Identifiable {
         if dropsByItself { dangers.append("The file deletes or changes data that is already there.") }
         if options.replacesExisting {
             dangers.append(connection.engine == .redis ? "The keys that the file has too are replaced. This cannot be undone."
-                : "What “\(database)” has with the same names is deleted first.")
+                : "What “\(databaseTitle)” has with the same names is deleted first.")
         }
         return .decision(for: StatementAssessment(kind: .write, statementCount: 1, isDestructive: isDestructive, warnings: dangers.map { StatementWarning(severity: .danger, message: $0) }),
                          mode: connection.safeMode)

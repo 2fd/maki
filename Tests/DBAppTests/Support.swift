@@ -44,8 +44,13 @@ final class TemporaryFolder {
 }
 
 func makeConnection(_ name: String = "Shop", engine: Engine = .postgres, access: AgentAccess = .readWrite) -> ConnectionConfig {
-    ConnectionConfig(name: name, engine: engine, hosts: [HostPort(host: "db.example.com", port: engine.defaultPort)], username: "ada", password: "hunter2",
+    ConnectionConfig(name: name, engine: engine, hosts: [HostPort(host: "db.example.com", port: engine.defaultPort ?? 0)], username: "ada", password: "hunter2",
                      database: "shop", alias: ConnectionAlias.slugify(name), agentAccess: access)
+}
+
+func makeService(_ service: ConnectionService, _ name: String = "Edge", access: AgentAccess = .readOnly) -> ConnectionConfig {
+    ConnectionConfig(name: name, engine: service.engine, hosts: service.hasHost ? [HostPort(host: "db.example.com", port: 443)] : [], password: "hunter2",
+                     alias: ConnectionAlias.slugify(name), agentAccess: access, service: service)
 }
 
 // MARK: Server
@@ -66,6 +71,14 @@ final class RemoteServer: SessionProviding {
         self.holdsDumps = holdsDumps
     }
 
+    func marked(_ config: ConnectionConfig) async throws -> ConnectionConfig {
+        guard case .file(var file) = config.service else { return config }
+        file.mark = "of the server"
+        var config = config
+        config.service = .file(file)
+        return config
+    }
+
     func openSession(for config: ConnectionConfig, purpose: SessionPurpose) async throws -> any DatabaseSession {
         // Without looking whether it was cancelled, as a driver that has just finished its login.
         await Task { [connectDelay] in try? await Task.sleep(for: connectDelay) }.value
@@ -74,12 +87,15 @@ final class RemoteServer: SessionProviding {
         case .redis, .memcached: RemoteKeys(self, config, purpose)
         // Its dumps need no tools of this Mac.
         case .mysql: RemoteTables(self, config, purpose)
-        case .postgres, .mongodb: RemoteSession(self, config, purpose)
+        case .bigquery: RemoteWarehouse(self, config, purpose)
+        case .postgres, .sqlite, .mongodb: RemoteSession(self, config, purpose)
         }
     }
 
     fileprivate func execute(_ text: String) async throws -> [ResultSet] {
         journal.add("running \(text)")
+        // As the driver of D1 does (D1-2).
+        if text.contains("changes_data") { throw DBError.server(ServerError(message: "It changed the database.", code: ServerError.readChangedDatabase)) }
         guard text.contains("sleep") else { return [ResultSet(commandTag: "OK")] }
         // It ends by itself at some point, so that a test that forgets to stop it fails instead of hanging.
         try? await Task.sleep(for: .seconds(40))
@@ -103,6 +119,8 @@ class RemoteSession: DatabaseSession, @unchecked Sendable {
     var serverInfo: ServerInfo { get async { ServerInfo(product: "Stub", version: "1") } }
     var currentDatabase: String? { get async { "shop" } }
     var isAlive: Bool { get async { !server.journal.contains("closed") } }
+    var readOnlyGuarantee: ReadOnlyGuarantee { get async { .server(reason: "The stub refuses changes.") } }
+    var chargesForReading: Bool { get async { engine == .mongodb } }
 
     func execute(_ text: String, options: ExecuteOptions) async throws -> [ResultSet] { try await server.execute(text) }
     func cancel() async {}
@@ -123,6 +141,15 @@ final class RemoteKeys: RemoteSession, KeyValueSession, @unchecked Sendable {
     func scanKeys(pattern: String?, cursor: String?, limit: Int) async throws -> KeyPage { KeyPage(keys: [], nextCursor: nil) }
     func readKey(_ key: Data, limit: Int) async throws -> KeyDetail? { nil }
     func mutate(_ mutation: KeyMutation) async throws { server.journal.add("mutated") }
+}
+
+/// As the driver of BigQuery (BQ-2).
+final class RemoteWarehouse: RemoteSession, QueryEstimating, @unchecked Sendable {
+    static let estimate = QueryEstimate(scan: .atMost(5 << 20), cost: .init(amount: 0.01), billingProject: "acme", region: "US", kind: .read, statementType: "SELECT")
+    func estimate(_ text: String) async throws -> QueryEstimate {
+        server.journal.add("estimated \(text)")
+        return Self.estimate
+    }
 }
 
 final class RemoteTables: RemoteSession, DumpingSession, @unchecked Sendable {
@@ -180,7 +207,9 @@ final class NoCurtain: LockCurtain {
 final class NoPresenter: ApprovalPresenter {
     /// Nobody answers.
     var isUserAway = false
+    private(set) var model: ApprovalModel?
     func present(_ model: ApprovalModel) {
+        self.model = model
         guard !isUserAway else { return }
         model.flow.frontChanged(true)
         model.visibilityChanged(true)
@@ -192,6 +221,11 @@ final class NoPresenter: ApprovalPresenter {
 @MainActor
 final class NoPanels: SaveLocationChooser, RestoreFileChooser {
     var url: URL?
+    private(set) var notices: [Notice] = []
+    func read(_ notice: Notice) -> Bool {
+        notices.append(notice)
+        return true
+    }
     func chooseLocation(suggestedName: String, type: UTType) async -> URL? { url }
     func chooseFile(for window: NSWindow?) async -> URL? { url }
 }
@@ -235,7 +269,8 @@ final class AppFixture {
     let services: AppServices
     private let suite = "app-tests-\(UUID().uuidString)"
 
-    init(_ connections: [ConnectionConfig] = [], server: RemoteServer = RemoteServer(), isLocked: Bool = false, vaultError: VaultError? = nil, patience: Duration = .seconds(10)) async throws {
+    /// - Parameter sessions: instead of the ones of `server`.
+    init(_ connections: [ConnectionConfig] = [], server: RemoteServer = RemoteServer(), sessions: (any SessionProviding)? = nil, isLocked: Bool = false, vaultError: VaultError? = nil, patience: Duration = .seconds(10)) async throws {
         let stored = InMemoryVaultBackend(), writer = ConnectionVault(backend: stored)
         let repository = ConnectionRepository(vault: writer) { _ in true }
         for connection in connections { try await repository.add(connection) }
@@ -247,12 +282,12 @@ final class AppFixture {
         let curtain = curtain, presenter = presenter, panels = panels, journal = server.journal
         let defaults = try #require(UserDefaults(suiteName: suite))
         services = AppServices(AppServices.Surroundings(
-            vault: vault, sessions: server, closeTunnels: { journal.add("tunnels closed") }, authenticator: BiometricAuthenticator { WillingContext() },
+            vault: vault, sessions: sessions ?? server, closeTunnels: { journal.add("tunnels closed") }, authenticator: BiometricAuthenticator { WillingContext() },
             folder: folder.url, defaults: defaults, commandLineTool: URL(filePath: "/nowhere/dbq"), patience: patience,
             panels: AppServices.Panels(
                 lock: { AppLock(vault: $0, policies: $1, authenticator: $2, curtain: curtain, time: .system, focus: FocusKeeper(.nobody), workspace: NotificationCenter()) },
                 approvals: { ApprovalCoordinator(authenticator: $1, policies: $0, time: .system, presenter: presenter) },
-                saveLocation: panels, restoreFiles: panels)))
+                saveLocation: panels, restoreFiles: panels, notice: { panels.read($0) })))
     }
 
     isolated deinit { UserDefaults.standard.removePersistentDomain(forName: suite) }

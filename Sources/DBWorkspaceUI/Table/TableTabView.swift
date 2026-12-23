@@ -27,6 +27,10 @@ struct TableTabView: View {
         .sheet(item: Binding { table.export } set: { if $0 == nil { table.export = nil } }) { ExportView(export: $0) }
         .sheet(item: Binding { table.documentEditor } set: { if $0 == nil { table.documentEditor?.cancel() } }) { DocumentEditorView(editor: $0, name: table.title) }
         .failureAlert($table.alert)
+        .confirmationDialog("Count the \(table.rowNoun.plural)?", isPresented: Binding { table.countOffer != nil } set: { if !$0 { table.countOffer = nil } }, presenting: table.countOffer) { _ in
+            Button("Count \(table.rowNoun.plural)", action: table.countRows)
+            Button("Cancel", role: .cancel) {}
+        } message: { Text($0.message) }
     }
 }
 
@@ -81,7 +85,10 @@ private struct TableRows: View {
     var body: some View {
         if table.page != nil {
             VStack(spacing: 0) {
-                if let failure = table.failure {
+                if let offer = table.rowsOffer {
+                    OfferBanner(offer: offer, run: table.retry, dismiss: table.dismissFailure)
+                    Hairline()
+                } else if let failure = table.failure {
                     let retry: (() -> Void)? = failure.isAboutFilter ? nil : { table.retry() }
                     FailureBanner(title: failure.isAboutFilter ? "Could not apply the filter" : "Could not load the \(table.rowNoun.plural)", failure: failure.reason, retry: retry, dismiss: table.dismissFailure)
                     Hairline()
@@ -96,8 +103,13 @@ private struct TableRows: View {
                     Notices(notices: notices)
                 }
             }
+        } else if let offer = table.rowsOffer {
+            EmptyState("These rows cost money", message: offer.message, symbol: "creditcard", actionTitle: "Run the query", action: table.retry)
         } else if let failure = table.failure {
             ErrorState("Could not load the \(table.rowNoun.plural)", message: failure.reason.message, detail: failure.reason.detail, retry: table.retry)
+        } else if table.waitsForConsent, !table.isLoading {
+            EmptyState("The rows are not loaded", message: "This \(table.object.kind.noun) needs a query, and \(table.context.connection.serviceKind.displayName) charges for what a query reads.", symbol: table.symbol, actionTitle: "Load rows",
+                       action: table.loadRows)
         } else {
             Delayed { LoadingState("Loading \(table.rowNoun.plural)…") { workspace.perform(.stop) } }
         }
@@ -133,4 +145,28 @@ private struct TableRows: View {
     }
 
     private static let commands: [WorkspaceCommand] = [.edit, .filterByValue, .duplicateRows, .deleteRows, .restoreRows]
+}
+
+/// A filter or an order that costs money. The rows on screen are the ones from before.
+private struct OfferBanner: View {
+    let offer: CostOffer
+    let run: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
+            Image(systemName: "creditcard").foregroundStyle(Palette.warning).accessibilityHidden(true)
+            Text(offer.message).textSelection(.enabled).lineLimit(6).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: Spacing.small)
+            Button("Run the query", action: run).controlSize(.small)
+            Button("Dismiss", systemImage: "xmark", action: dismiss).labelStyle(.iconOnly).buttonStyle(.bar).help("Keep the rows from before")
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(Palette.text)
+        .padding(.horizontal, Spacing.medium)
+        .padding(.vertical, Spacing.small)
+        .background(Palette.warning.tint)
+        .background(Palette.surface)
+        .accessibilityElement(children: .contain)
+    }
 }

@@ -18,15 +18,16 @@ struct DumpTests {
         let dumped = try await provider.dump(DumpRequest(format: format), of: target, to: file.descriptor) { _ in }
         #expect(try dumped.bytes == file.size && dumped.bytes > 1_000 && dumped.bytes < 1 << 20)
         #expect(dumped.warnings.isEmpty)
-        // pg_dump does not count rows.
-        #expect((dumped.items == nil) == (engine == .postgres))
+        // pg_dump does not count rows, and neither does a copy of a file.
+        #expect((dumped.items == nil) == (engine == .postgres || format == .sqliteDatabase))
 
         let inspection = try await provider.inspect(try file.copy().descriptor)
-        #expect(inspection.format == format && inspection.engine == engine && inspection.database == "marketplace")
-        #expect(inspection.source?.hasPrefix(engine.displayName) == true)
+        #expect(inspection.format == format && inspection.engine == engine && inspection.database == (engine == .sqlite ? nil : "marketplace"))
+        // An SQL file of SQLite does not say it.
+        #expect(inspection.source?.hasPrefix(engine.displayName) == (engine == .sqlite && format == .sql ? nil : true))
         #expect(inspection.objects.count == dumped.objects)
         #expect(inspection.objects.isEmpty == (engine == .redis) && (inspection.items != nil) == (engine == .redis))
-        #expect(!inspection.isDestructive && inspection.warnings.isEmpty)
+        #expect(inspection.isDestructive == (format == .sqliteDatabase) && inspection.warnings.isEmpty != (format == .sqliteDatabase))
 
         let content = try file.content()
         let restored = try await provider.restore(try file.copy().descriptor, into: target, options: RestoreOptions()) { _ in }
@@ -36,13 +37,15 @@ struct DumpTests {
 
     @Test(arguments: formats)
     func dumpsAreTheSameOnEveryRunAndSayNothingOfTheConnection(engine: Engine, format: DumpFormat) async throws {
-        let connection = try #require(DemoData.connections.first { $0.engine == engine && $0.password != nil && $0.hosts[0].host != "localhost" })
+        let connection = try #require((DemoData.connections + DemoData.services).first { config in
+            config.engine == engine && config.dumpFormats.contains(format) && config.hosts.first?.host != "localhost" && (config.password != nil || config.hosts.isEmpty)
+        })
         let first = try TemporaryFile(), second = try TemporaryFile()
         for file in [first, second] { _ = try await DemoDumpProvider().dump(DumpRequest(format: format), of: connection, to: file.descriptor) { _ in } }
         let content = try first.content()
         #expect(try content == second.content())
-        for secret in [connection.password, connection.hosts[0].host] {
-            #expect(content.range(of: Data(try #require(secret).utf8)) == nil)
+        for secret in [connection.password, connection.hosts.first?.host, connection.placeDetail].compactMap(\.self) {
+            #expect(content.range(of: Data(secret.utf8)) == nil)
         }
     }
 
@@ -211,11 +214,11 @@ struct DumpInspectionTests {
         #expect(refused.warnings == DemoData.refusedInspection.warnings && !refused.isDestructive)
     }
 
-    @Test(arguments: [Engine.postgres, .mysql], [DumpContent.structureAndData, .structureOnly, .dataOnly])
+    @Test(arguments: Engine.allCases.filter { DumpFormat.supported(by: $0).contains(.sql) }, [DumpContent.structureAndData, .structureOnly, .dataOnly])
     func anSQLDumpSaysWhatTheRealInspectorSees(engine: Engine, content: DumpContent) async throws {
         let provider = DemoDumpProvider(), file = try TemporaryFile()
         _ = try await provider.dump(DumpRequest(format: .sql, content: content), of: config(engine), to: file.descriptor) { _ in }
-        let demo = try await provider.inspect(file.descriptor), real = try await SQLScriptInspector.inspect(DumpReader(file.descriptor), dialect: engine == .postgres ? .postgres : .mysql).dump
+        let demo = try await provider.inspect(file.descriptor), real = try await SQLScriptInspector.inspect(DumpReader(file.descriptor), dialect: SQLDialect(engine: engine)).dump
         #expect(demo.warnings == real.warnings && demo.addsRows == real.addsRows && demo.canReplace == real.canReplace && demo.replacement == real.replacement)
         #expect(demo.addsRows == (content == .dataOnly))
     }

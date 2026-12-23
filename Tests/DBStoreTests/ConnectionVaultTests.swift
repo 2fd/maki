@@ -43,7 +43,7 @@ import Testing
     }
 
     @Test(arguments: [
-        (#"{"version":2,"connections":[],"settings":{},"new":true}"#, VaultError.unsupportedVersion(2)),
+        (#"{"version":3,"connections":[],"settings":{},"new":true}"#, VaultError.unsupportedVersion(3)),
         (#"{"version":0,"connections":[],"settings":{}}"#, .corrupted),
         (#"{"version":1,"connections":[{"name":"half"}],"settings":{}}"#, .corrupted),
         (#"{"connections":[]}"#, .corrupted),
@@ -143,5 +143,96 @@ import Testing
         #expect(item[kSecAttrAccessible as String] == kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String)
         #expect(item[kSecAttrSynchronizable as String] == "false")
         #expect(throws: VaultError.self) { try keychain.backend(update: errSecItemNotFound, add: errSecDuplicateItem).save(Data()) }
+    }
+}
+
+/// SVC-4: what an older version can read is not changed, and what it cannot read says so.
+@Suite struct VaultVersionTests {
+    /// As version 0.1.0 of the app wrote it, byte by byte.
+    private static let first = #"""
+        {"connections":[{"agentAccess":"readOnly","alias":"shop","color":"gray","database":"shop","engine":"postgres","environment":"production","hosts":[{"host":"db.example.com","port":5432}],"id":"5B0C1E52-8D0B-4B0E-9C0B-3F1D5B7C9A11","name":"Shop","options":{"application_name":"shop"},"password":"hunter2","safeMode":"off","ssh":{"host":"bastion"},"tls":{"caCertificatePath":"\/ca.pem","mode":"verify-full"},"username":"ada","usesSRV":false}],"settings":{"policy":"AQI="},"version":1}
+        """#
+
+    private static let services: [ConnectionService] = [
+        .file(SQLiteFile(path: "/a.db")), .d1(D1Database(accountID: "a", databaseID: "b")), .bigQuery(BigQueryProject(project: "example-project")),
+    ]
+
+    private func version(_ backend: InMemoryVaultBackend) throws -> Int {
+        struct Header: Decodable { var version: Int }
+        return try JSONDecoder().decode(Header.self, from: try #require(backend.load())).version
+    }
+
+    @Test func readsAVaultOfTheFirstVersionAndWritesTheSameBytes() async throws {
+        let backend = InMemoryVaultBackend(data: Data(Self.first.utf8)), vault = ConnectionVault(backend: backend)
+        let connection = try #require(try await vault.connections().first)
+        #expect(connection == ConnectionConfig(
+            id: try #require(UUID(uuidString: "5B0C1E52-8D0B-4B0E-9C0B-3F1D5B7C9A11")), name: "Shop", engine: .postgres, hosts: [HostPort(host: "db.example.com", port: 5432)],
+            username: "ada", password: "hunter2", database: "shop", tls: TLSConfig(mode: .verifyFull, caCertificatePath: "/ca.pem"), ssh: SSHConfig(host: "bastion"),
+            options: ["application_name": "shop"], environment: .production, alias: "shop"))
+        try await vault.setSetting(Data([3]), for: "policy")
+        try await vault.setSetting(Data([1, 2]), for: "policy")
+        #expect(backend.load().map { String(decoding: $0, as: UTF8.self) } == Self.first)
+    }
+
+    @Test func aNewServiceRaisesTheVersionUntilItIsDeleted() async throws {
+        for service in Self.services {
+            let backend = InMemoryVaultBackend(), vault = ConnectionVault(backend: backend), old = makeConnection(alias: "shop")
+            let new = ConnectionConfig(name: "New", engine: service.engine, alias: "new", service: service)
+            try await vault.change { $0.connections = [old] }
+            #expect(try version(backend) == 1)
+            try await vault.change { $0.connections.append(new) }
+            #expect(try version(backend) == 2)
+            #expect(try await ConnectionVault(backend: backend).connections() == [old, new])
+            try await vault.change { $0.connections.removeLast() }
+            #expect(try version(backend) == 1)
+        }
+    }
+
+    /// An older version would read these connections, and lose the new fields when it saves.
+    /// It is of one request: a connection that keeps it would refuse its own file after a migration.
+    @Test func theMarkOfAFileIsNotKept() async throws {
+        let backend = InMemoryVaultBackend(), vault = ConnectionVault(backend: backend)
+        let config = ConnectionConfig(name: "Notes", engine: .sqlite, service: .file(SQLiteFile(path: "/notes.db", isReadOnly: true, mark: "16-900")))
+        try await vault.change { $0.connections = [config] }
+        #expect(try await ConnectionVault(backend: backend).connections().map(\.service) == [.file(SQLiteFile(path: "/notes.db", isReadOnly: true))])
+    }
+
+    @Test func aNewFieldRaisesTheVersion() async throws {
+        let changes: [@Sendable (inout ConnectionConfig) -> Void] = [
+            { $0.authentication = .awsIAM(AWSIdentity()) }, { $0.agentCredentials = AgentCredentials(username: "agent", password: "agent-secret") },
+            { $0.limits = QueryLimits(bytesPerQuery: 1) }, { $0.tls.clientIdentity = ClientIdentity(format: .pkcs12, certificate: Data([1])) },
+        ]
+        for change in changes {
+            let backend = InMemoryVaultBackend(), vault = ConnectionVault(backend: backend)
+            var connection = makeConnection(alias: "shop")
+            change(&connection)
+            let changed = connection
+            try await vault.change { $0.connections = [changed] }
+            #expect(try version(backend) == 2)
+            #expect(try await ConnectionVault(backend: backend).connections() == [changed])
+        }
+    }
+
+    /// Whatever is added to the model later has to be in `needsNewerVault` too: this one looks at what is stored.
+    @Test func everyKeyThatTheFirstVersionDidNotHaveRaisesTheVersion() async throws {
+        let known: Set = ["id", "name", "engine", "hosts", "usesSRV", "username", "password", "database", "tls", "ssh", "options", "environment", "color", "group", "alias",
+                          "agentAccess", "safeMode"]
+        let connection = ConnectionConfig(name: "New", engine: .sqlite, hosts: [HostPort(host: "a", port: 1)], authentication: .awsIAM(AWSIdentity()), agentCredentials: AgentCredentials(),
+                                          limits: QueryLimits(bytesPerQuery: 1))
+        var full = connection
+        full.service = .libSQL
+        let keys = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(full)) as? [String: Any]).keys
+        #expect(Set(keys).subtracting(known) == ["service", "authentication", "agentCredentials", "limits"])
+        #expect(connection.needsNewerVault && full.needsNewerVault)
+    }
+
+    @Test func aBrokenServiceIsNotOpened() async throws {
+        let backend = InMemoryVaultBackend()
+        try await ConnectionVault(backend: backend).change {
+            $0.connections = [ConnectionConfig(name: "x", engine: .sqlite, alias: "x", service: .file(SQLiteFile(path: "/a.db")))]
+        }
+        let stored = String(decoding: try #require(backend.load()), as: UTF8.self), broken = stored.replacing(#""engine":"sqlite""#, with: #""engine":"mysql""#)
+        try #require(broken != stored)
+        await #expect(throws: VaultError.corrupted) { try await ConnectionVault(backend: InMemoryVaultBackend(data: Data(broken.utf8))).connections() }
     }
 }

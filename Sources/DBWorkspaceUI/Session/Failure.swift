@@ -10,6 +10,10 @@ struct Failure: Sendable, Hashable, Error {
     var isOutcomeUnknown = false
     /// The server or the encryption refused the settings of the connection, so the same again fails again.
     var isAboutLogin = false
+    /// Somebody else is writing in the file or the database, so the same can work in a moment (LITE-3).
+    var isBusy = false
+    /// It reads more than the connection allows, and its settings can change that (BQ-3).
+    var isOverLimit = false
 
     init(_ message: String, detail: String? = nil, isOutcomeUnknown: Bool = false) {
         self.message = message
@@ -35,6 +39,10 @@ struct Failure: Sendable, Hashable, Error {
     init(_ error: any Error) {
         switch error {
         case let failure as Failure: self = failure
+        case DBError.server(let server) where ["SQLITE_BUSY", "SQLITE_LOCKED"].contains(server.code):
+            // Its code says nothing to people.
+            self.init(server.message)
+            isBusy = true
         case DBError.server(let server):
             let detail = [server.detail, server.hint.map { "Hint: \($0)" }].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: "\n")
             self.init(DBError.server(server).localizedDescription, detail: detail.isEmpty ? nil : detail)

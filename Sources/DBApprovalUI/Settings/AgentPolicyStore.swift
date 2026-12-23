@@ -3,6 +3,7 @@ import DBCore
 import DBStore
 import Foundation
 import Observation
+import os
 
 public enum AgentPolicyError: Error, Sendable, Hashable {
     /// The user did not confirm it, or could not.
@@ -30,6 +31,7 @@ public final class AgentPolicyStore: AgentPolicyProviding {
     public static let timeoutRange: ClosedRange<TimeInterval> = 15...600
     public static let maximumRowsRange = 1...100_000
     static let settingKey = "agentPolicy"
+    private static let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "policy")
 
     /// Fields that are missing, as in a vault of an older version, get their default.
     private struct Stored: Codable {
@@ -39,12 +41,15 @@ public final class AgentPolicyStore: AgentPolicyProviding {
         var maximumRows: Int?
         var maximumResponseBytes: Int?
         var maximumQueueLength: Int?
+        var alarm: AgentAlarm?
     }
 
     /// Paused until the vault is read: agents get nothing on a guess.
     private static let closed = AgentPolicy(isPaused: true, allowsPasswordFallback: false)
 
     public private(set) var policy = AgentPolicyStore.closed
+    /// Why the app itself paused the access (D1-2). It goes away when the user turns the access on again.
+    public private(set) var alarm: AgentAlarm?
     /// Why the policy could not be read. Agent access stays paused.
     public private(set) var loadProblem: String?
 
@@ -83,6 +88,7 @@ public final class AgentPolicyStore: AgentPolicyProviding {
         do {
             let data = try await vault.setting(Self.settingKey)
             policy = data.map(Self.decoded) ?? AgentPolicy()
+            alarm = policy.isPaused ? data.flatMap { try? JSONDecoder().decode(Stored.self, from: $0) }?.alarm : nil
             loadProblem = nil
             lastFailure = nil
             isLoaded = true
@@ -108,16 +114,31 @@ public final class AgentPolicyStore: AgentPolicyProviding {
         change(&new)
         new = Self.inRange(new)
         guard new != old else { return }
-        let isRelaxed = Self.isRelaxed(old, to: new)
+        let isRelaxed = Self.isRelaxed(old, to: new), oldAlarm = alarm
         if isRelaxed {
             guard await authenticator.authorize(reason: "change what agents can do", allowsPassword: old.allowsPasswordFallback) else { throw .notConfirmed }
-            guard policy == old else { throw .changedMeanwhile }
+            // Also when it was paused already, and the user does not know about an alarm that just came.
+            guard policy == old, alarm == oldAlarm else { throw .changedMeanwhile }
         }
         policy = new
+        if !new.isPaused { alarm = nil }
         if new.isPaused, !old.isPaused { await pending?.denyPending(.agentAccessPaused) }
         do { try await save() } catch {
-            if isRelaxed, policy == new { policy = old }
+            if isRelaxed, policy == new { (policy, alarm) = (old, oldAlarm) }
             throw .notSaved(error.localizedDescription)
+        }
+    }
+
+    public func pause(because alarm: AgentAlarm) async {
+        await load()
+        self.alarm = alarm
+        let wasPaused = policy.isPaused
+        policy.isPaused = true
+        if !wasPaused { await pending?.denyPending(.agentAccessPaused) }
+        // Without a policy that was read, saving would replace the one that nobody could read. It is paused all the same.
+        guard loadProblem == nil else { return }
+        do { try await save() } catch {
+            Self.logger.fault("Agent access is paused only until the app quits, because it could not be saved (\(String(describing: type(of: error)), privacy: .public))")
         }
     }
 
@@ -128,9 +149,7 @@ public final class AgentPolicyStore: AgentPolicyProviding {
 
     /// For `ConnectionRepository`, which asks before raising the access of a connection.
     public var accessAuthorizer: AgentAccessAuthorizer {
-        { [weak self] increase in
-            await self?.authorize(reason: "give agents \(increase.connection.agentAccess.displayName.lowercased()) access to “\(increase.connection.name)”") ?? false
-        }
+        { [weak self] increase in await self?.authorize(reason: increase.authenticationReason) ?? false }
     }
 
     /// `nil` when Touch ID can be used now.
@@ -143,7 +162,7 @@ public final class AgentPolicyStore: AgentPolicyProviding {
         let previous = saving
         let task = Task { [vault] in
             _ = await previous?.result
-            let data = try JSONEncoder().encode(Self.stored(policy))
+            let data = try JSONEncoder().encode(Self.stored(policy, alarm))
             try await vault.setSetting(data, for: Self.settingKey)
         }
         saving = task
@@ -164,9 +183,9 @@ public final class AgentPolicyStore: AgentPolicyProviding {
         return policy
     }
 
-    private static func stored(_ policy: AgentPolicy) -> Stored {
+    private static func stored(_ policy: AgentPolicy, _ alarm: AgentAlarm?) -> Stored {
         Stored(isPaused: policy.isPaused, approvalTimeout: policy.approvalTimeout, allowsPasswordFallback: policy.allowsPasswordFallback,
-               maximumRows: policy.maximumRows, maximumResponseBytes: policy.maximumResponseBytes, maximumQueueLength: policy.maximumQueueLength)
+               maximumRows: policy.maximumRows, maximumResponseBytes: policy.maximumResponseBytes, maximumQueueLength: policy.maximumQueueLength, alarm: alarm)
     }
 
     /// A value that cannot be read pauses the access. The user can turn it on again.

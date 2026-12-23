@@ -10,8 +10,8 @@ import Observation
 final class ApprovedRequests: ApprovalAuthority, AuditSink {
     enum Work: Hashable {
         case statement, dump
-        /// The engine decides what stays in the database if it stops.
-        case restore(Engine)
+        /// The service decides what stays in the database if it stops.
+        case restore(ServiceKind)
     }
 
     private struct Request {
@@ -80,7 +80,7 @@ private extension ApprovedRequests.Work {
         self = switch request.operation {
         case .query, .schema: .statement
         case .dump: .dump
-        case .restore: .restore(request.connection.engine)
+        case .restore: .restore(request.connection.serviceKind)
         }
     }
 }

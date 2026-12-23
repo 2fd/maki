@@ -49,6 +49,7 @@ final class PaletteModel {
         guard mode == .everything else { return "Switch to database" }
         return switch workspace?.connection.engine {
         case .postgres, .mysql: "Open a table, view, database or saved query"
+        case .sqlite, .bigquery: "Open a table, view or saved query"
         case .mongodb: "Open a collection, database or saved query"
         case .redis, .memcached, nil: "Open a saved query or database"
         }

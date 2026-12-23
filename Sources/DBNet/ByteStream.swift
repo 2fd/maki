@@ -1,3 +1,4 @@
+import CryptoKit
 import DBCore
 import Foundation
 import Network
@@ -13,7 +14,9 @@ public final class ByteStream: Sendable {
 
     public var isEncrypted: Bool { transport.isEncrypted }
     /// SHA-256 of the DER certificate that the server presented.
-    public var peerCertificateSHA256: Data? { transport.peerCertificateSHA256 }
+    public var peerCertificateSHA256: Data? { transport.peerCertificate.map { Data(SHA256.hash(data: $0)) } }
+    /// `tls-server-end-point`, which ties a login to this connection. `nil` in plaintext, or when the certificate has no hash that defines it.
+    var serverEndPoint: Data? { transport.peerCertificate.flatMap(ServerEndPoint.hash) }
     /// What the `StartTLSPrelude` captured. `nil` when the connection did not upgrade to TLS through a prelude.
     public var preludeData: Data? { transport.preludeData }
 
@@ -51,21 +54,36 @@ public final class ByteStream: Sendable {
     /// Opens a connection and, unless `tls.mode` is `disable`, encrypts it.
     ///
     /// - Parameters:
-    ///   - tls: Without a prelude, `require` and up expect a port that only speaks TLS. The CA file only matters for the `verify` modes.
-    ///   - tlsServerName: Name for SNI and `verify-full`. It differs from `endpoint.host` when going through a tunnel (ENG-2).
+    ///   - tls: Without a prelude, `require` and up expect a port that only speaks TLS. The CA file only matters for the `verify` modes. The
+    ///     client certificate is shown to servers that ask for one.
+    ///   - tlsServerName: Name for SNI and `verify-full`. It differs from `endpoint.host` when going through a tunnel (ENG-2), and when the
+    ///     connection says the address of the server too (`hostaddr`).
     ///   - prelude: Protocols with STARTTLS pass theirs; `nil` starts TLS right away. Not used for plaintext connections, including
     ///     the one that `prefer` makes after a refusal: there the driver talks first, or reads the greeting, as usual.
+    ///   - applicationProtocol: For ALPN. Without a prelude, the server must accept it and `tls` must be `require` or stricter, as in
+    ///     `sslnegotiation=direct`. With one, the server is only told.
     ///   - timeout: For the whole operation, including the second connection of `prefer`.
     ///   - bufferLimit: Largest single read, and the most that is kept in memory for the reader.
     ///
     /// `prefer` falls back to plaintext when the prelude says `refused`. Without a prelude, when the server answers something else
     /// than TLS, hangs up without an answer, or ignores the handshake for 3 seconds. Any other failure throws.
     public static func connect(to endpoint: HostPort, tls: TLSConfig, tlsServerName: String, prelude: (any StartTLSPrelude)? = nil,
-                               timeout: Duration = .seconds(15), bufferLimit: Int = defaultBufferLimit) async throws -> ByteStream {
+                               applicationProtocol: String? = nil, timeout: Duration = .seconds(15),
+                               bufferLimit: Int = defaultBufferLimit) async throws -> ByteStream {
         // Neither SNI nor certificates write the final dot of a fully qualified name.
         let serverName = tlsServerName.hasSuffix(".") ? String(tlsServerName.dropLast()) : tlsServerName
-        let connector = Connector(endpoint: endpoint, tls: tls, serverName: serverName, prelude: prelude, timeout: timeout)
+        let connector = Connector(endpoint: endpoint, tls: tls, serverName: serverName, prelude: prelude,
+                                  applicationProtocol: applicationProtocol, timeout: timeout)
         let stream = ByteStream(try await connector.open(), bufferLimit: max(1, bufferLimit))
+        stream.receiveIfNeeded()
+        return stream
+    }
+
+    /// Opens a Unix socket, as the ones of Cloud SQL Auth Proxy (PG-2). It never leaves this Mac, so there is no TLS.
+    ///
+    /// - Parameter path: The whole path. For PostgreSQL it is `<folder>/.s.PGSQL.<port>`.
+    public static func connect(toSocket path: String, timeout: Duration = .seconds(15), bufferLimit: Int = defaultBufferLimit) async throws -> ByteStream {
+        let stream = ByteStream(try await Connector.openSocket(path, timeout: timeout), bufferLimit: max(1, bufferLimit))
         stream.receiveIfNeeded()
         return stream
     }

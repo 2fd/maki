@@ -11,7 +11,7 @@ struct RealServerTests {
     private func connect(_ purpose: SessionPurpose = .interactive(readOnly: false), password: String? = nil) async throws -> RedisSession {
         var config = try ConnectionStringParser.parse(try #require(serverURL)).config
         if let password { config.password = password }
-        return try await RedisSession.connect(config: config, purpose: purpose, endpoint: config.primaryHost, tlsServerName: config.primaryHost.host,
+        return try await RedisSession.connect(config: config, purpose: purpose, endpoint: try #require(config.primaryHost), tlsServerName: config.primaryHost?.host ?? "",
                                               connectTimeout: .seconds(10))
     }
 

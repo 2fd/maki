@@ -16,9 +16,9 @@ extension Rendering {
     }
 
     init(_ connections: [AgentConnection], as format: OutputFormat) throws {
-        let grid = ResultSet(columns: ["alias", "name", "engine", "environment", "access"].map { ResultColumn(name: $0) },
+        let grid = ResultSet(columns: ["alias", "name", "engine", "service", "environment", "access"].map { ResultColumn(name: $0) },
                              rows: connections.map {
-                                 [.text($0.alias), .text($0.name), .text($0.engine.rawValue), .text($0.environment.rawValue),
+                                 [.text($0.alias), .text($0.name), .text($0.engine.rawValue), .text($0.service.rawValue), .text($0.environment.rawValue),
                                   .text($0.access == .readWrite ? "read-write" : "read-only")]
                              })
         output = try Self.text(of: grid, as: format)
@@ -90,6 +90,7 @@ extension Rendering {
             #""durationMs": \#(milliseconds)"#,
         ]
         if let affected = result.affectedRows { fields.append(#""affectedRows": \#(affected)"#) }
+        if let read = result.rowsRead { fields.append(#""rowsRead": \#(read)"#) }
         if let command = result.commandTag { fields.append(#""command": \#(JSONFragment.encode(command))"#) }
         if !result.notices.isEmpty { fields.append(#""notices": \#(JSONFragment.encode(result.notices))"#) }
         return "{\n  " + fields.joined(separator: ",\n  ") + "\n}"
@@ -115,7 +116,9 @@ extension Rendering {
     private static func summary(of result: ResultSet) -> String {
         let outcome = result.columns.isEmpty ? result.affectedRows.map { "\(rows($0)) affected" } ?? result.commandTag ?? "Done" : rows(result.rows.count)
         let milliseconds = Int((result.duration / .milliseconds(1)).rounded())
-        return milliseconds > 0 ? "\(outcome) (\(milliseconds) ms)" : outcome
+        // Not the ones above: some services charge for these.
+        let details = [milliseconds > 0 ? "\(milliseconds) ms" : nil, result.rowsRead.map { "\(rows($0)) read" }].compactMap(\.self)
+        return details.isEmpty ? outcome : "\(outcome) (\(details.joined(separator: ", ")))"
     }
 
     private static func rows(_ count: Int) -> String { count == 1 ? "1 row" : "\(count) rows" }

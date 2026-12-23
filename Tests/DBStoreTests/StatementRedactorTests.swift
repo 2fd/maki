@@ -278,6 +278,7 @@ import Testing
         "password(", "'password' ", "password=", "'password=", "/*", "/*!", "$a$ $", "$a", "://", "://a:b@", "'", "\"", "\\'", "''", "$$ '", "IDENTIFIED BY '",
         "INSERT INTO t (password) VALUES (", "AUTH \"", "`", "{\"pwd\":[", ";", "'\"`", "insert ", "insert into t (", "(password) = (", "(values ",
         "(values (1)) v (password) ", "password = case ", "password = a.", "(a,", "partition (a) ", "hset a password ", "set password 0 0 9\n", "a=b ", "{\"", "[ ",
+        "[", "'''", "r'''", "''''", "pragma key ", "attach a key ", "?token=", "://a?token=b&", "eyJ", "eyJ.", "-----BEGIN ", "-----BEGIN PRIVATE KEY-----", "-----END ",
     ])
     func survivesHostileInput(_ piece: String) {
         let text = String(repeating: piece, count: 100_000 / piece.utf8.count)

@@ -45,6 +45,8 @@ final class FakeServer: Sendable {
         var login = Login.cachingSHA2(isCached: true)
         var password = "secret"
         var identity: SecIdentity?
+        /// Takes no connection without a certificate of the client.
+        var asksForCertificate = false
         var privateKey: SecKey?
         var publicKeyPEM = ""
         var sqlMode = "ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION"
@@ -80,6 +82,8 @@ final class FakeServer: Sendable {
             var statements: [(connection: UInt32, sql: String)] = []
             /// The same ones as they arrived, which may not be text.
             var messages: [Data] = []
+            /// DER, for each connection that showed one.
+            var clientCertificates: [Data] = []
         }
         let state = Mutex(State())
     }
@@ -88,9 +92,21 @@ final class FakeServer: Sendable {
     var connections: [FakeConnection] { shared.state.withLock { $0.connections } }
     /// Statements in order of arrival, from every connection.
     var statements: [String] { shared.state.withLock { $0.statements.map(\.sql) } }
+    var clientCertificates: [Data] { shared.state.withLock { $0.clientCertificates } }
     var messages: [Data] { shared.state.withLock { $0.messages } }
     /// Without the ones that prepare a session.
-    var userStatements: [String] { statements.filter { !Self.isPreparation($0) } }
+    var userStatements: [String] {
+        // A read-only session tries one transaction before it is ready.
+        var trials: [UInt32: [String]] = [:]
+        return shared.state.withLock { $0.statements }.compactMap { connection, sql in
+            if sql == "SET SESSION TRANSACTION READ ONLY" { trials[connection] = ["START TRANSACTION READ ONLY", "ROLLBACK"] }
+            if trials[connection]?.first == sql {
+                trials[connection]?.removeFirst()
+                return nil
+            }
+            return Self.isPreparation(sql) ? nil : sql
+        }
+    }
 
     private static func isPreparation(_ sql: String) -> Bool {
         sql.hasPrefix("SET ") || sql.hasPrefix("SELECT CONNECTION_ID()") || sql.hasPrefix("SELECT DATABASE()") || sql == "SELECT @@sql_mode"
@@ -99,11 +115,20 @@ final class FakeServer: Sendable {
     init(_ options: Options = Options(), respond: @escaping Respond = { _, _ in nil }) async throws {
         let queue = DispatchQueue(label: "FakeServer")
         let parameters = NWParameters(tls: nil)
+        let shared = Shared()
         let greeting = Self.nonce()
         var protocols: [NWProtocolOptions] = []
         if let identity = options.identity.flatMap(sec_identity_create) {
             let tls = NWProtocolTLS.Options()
             sec_protocol_options_set_local_identity(tls.securityProtocolOptions, identity)
+            if options.asksForCertificate {
+                sec_protocol_options_set_peer_authentication_required(tls.securityProtocolOptions, true)
+                sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, trust, complete in
+                    let chain = SecTrustCopyCertificateChain(sec_trust_copy_ref(trust).takeRetainedValue()) as? [SecCertificate]
+                    if let leaf = chain?.first { shared.state.withLock { $0.clientCertificates.append(SecCertificateCopyData(leaf) as Data) } }
+                    complete(chain?.isEmpty == false)
+                }, queue)
+            }
             let prelude = NWProtocolFramer.Options(definition: ServerStartTLS.definition)
             prelude["greeting"] = Data(FakeConnection.frame(Self.greeting(options, connectionID: 1, nonce: greeting), sequence: 0))
             protocols = [tls, prelude]
@@ -111,7 +136,6 @@ final class FakeServer: Sendable {
         parameters.defaultProtocolStack.applicationProtocols = protocols
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         let listener = try NWListener(using: parameters)
-        let shared = Shared()
         listener.newConnectionHandler = { connection in
             let peer = shared.state.withLock { state in
                 let peer = FakeConnection(connection, id: UInt32(state.connections.count + 1), nonce: options.identity == nil ? Self.nonce() : greeting)
@@ -451,45 +475,4 @@ final class FakeConnection: Sendable {
     /// Sends a FIN after what was written.
     func close() { connection.cancel() }
     func reset() { connection.forceCancel() }
-}
-
-/// The server side of `Protocol::SSLRequest`: greets, waits for the 32 bytes of the request and steps aside for TLS.
-private final class ServerStartTLS: NWProtocolFramerImplementation {
-    static let label = "FakeMySQLStartTLS"
-    static let definition = NWProtocolFramer.Definition(implementation: ServerStartTLS.self)
-    private static let requestLength = 4 + 32
-    private let greeting: Data
-
-    init(framer: NWProtocolFramer.Instance) { greeting = framer.options["greeting"] as? Data ?? Data() }
-
-    func start(framer: NWProtocolFramer.Instance) -> NWProtocolFramer.StartResult {
-        framer.writeOutput(data: greeting)
-        return .willMarkReady
-    }
-
-    func handleInput(framer: NWProtocolFramer.Instance) -> Int {
-        var isRequest = false
-        _ = framer.parseInput(minimumIncompleteLength: Self.requestLength, maximumLength: Self.requestLength) { bytes, _ in
-            guard let bytes, bytes.count == Self.requestLength else { return 0 }
-            // Length 32, sequence number 1, and CLIENT_SSL and CLIENT_PROTOCOL_41 set.
-            isRequest = Array(bytes[..<4]) == [32, 0, 0, 1] && bytes[5] & 0x0A == 0x0A
-            return Self.requestLength
-        }
-        guard isRequest else { return Self.requestLength }
-        framer.markReady()
-        var rest = 0
-        _ = framer.parseInput(minimumIncompleteLength: 1, maximumLength: 65536) { bytes, _ in
-            rest = bytes?.count ?? 0
-            return 0
-        }
-        if rest > 0 { _ = framer.deliverInputNoCopy(length: rest, message: .init(instance: framer), isComplete: false) }
-        framer.passThroughInput()
-        framer.passThroughOutput()
-        return 0
-    }
-
-    func handleOutput(framer: NWProtocolFramer.Instance, message: NWProtocolFramer.Message, messageLength: Int, isComplete: Bool) {}
-    func wakeup(framer: NWProtocolFramer.Instance) {}
-    func stop(framer: NWProtocolFramer.Instance) -> Bool { true }
-    func cleanup(framer: NWProtocolFramer.Instance) {}
 }

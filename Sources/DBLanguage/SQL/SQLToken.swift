@@ -10,16 +10,18 @@ public struct SQLToken: Sendable, Hashable {
         case executableComment
         /// Unquoted identifier or keyword.
         case word
-        /// `"x"` and `U&"x"` in Postgres, `` `x` `` in MySQL.
+        /// `"x"` and `U&"x"` in Postgres, `` `x` `` in MySQL and BigQuery, and `"x"`, `` `x` `` and `[x]` in SQLite. In BigQuery one of these can
+        /// have a whole path: `` `project.dataset.table` ``.
         case quotedIdentifier
-        /// Every character literal, prefix included: `'x'`, `E'x'`, `U&'x'`, `N'x'`, `$tag$x$tag$`, and `"x"` in MySQL.
+        /// Every character literal, prefix included: `'x'`, `E'x'`, `U&'x'`, `N'x'`, `$tag$x$tag$`, and `"x"` in MySQL and BigQuery, which also
+        /// has `r'x'`, `b'x'` and `"""x"""`. SQLite takes a string for a name where it needs one.
         case string
         /// `B'01'` and `X'1F'`.
         case bitString
         case number
-        /// `$1` in Postgres, `?` in MySQL.
+        /// `$1` in Postgres, `?` in MySQL and BigQuery, `@x` in BigQuery, and `?1`, `:x`, `@x`, `#x` and `$x` in SQLite.
         case parameter
-        /// MySQL `@name`, `@'name'` and `@@global.name`.
+        /// MySQL `@name`, `@'name'` and `@@global.name`, and BigQuery `@@session.name`.
         case variable
         /// MySQL `_utf8mb4` and the like.
         case charsetIntroducer
@@ -60,26 +62,38 @@ public struct SQLToken: Sendable, Hashable {
         (kind == .operator || kind == .punctuation) && text.utf8.elementsEqual(symbol.utf8)
     }
 
-    /// The identifier as the server reads it: without quotes, and lowercased when Postgres folds it.
-    /// `nil` when the token is not an identifier, and for `U&"…"`, whose escapes depend on a later `UESCAPE`.
+    /// The identifier as the server reads it: without quotes, and lowercased when the dialect folds it.
+    /// `nil` when the token is not an identifier, and when nobody can read it: `U&"…"`, whose escapes depend on a later `UESCAPE`, and a name of
+    /// BigQuery with a wrong escape.
     public func name(in dialect: SQLDialect) -> String? {
         switch kind {
         case .word:
-            guard dialect == .postgres else { return text }
+            guard dialect.has(.foldedNames) else { return text }
             return String(decoding: text.utf8.map { $0 >= 0x41 && $0 <= 0x5A ? $0 | 0x20 : $0 }, as: UTF8.self)
         case .quotedIdentifier:
-            guard defect != .unterminated, let mark = text.utf8.first, mark == 0x22 || mark == 0x60 else { return nil }
-            var bytes: [UInt8] = []
-            var isPairedMark = false
-            for byte in text.utf8.dropFirst().dropLast() {
-                if byte == mark, !isPairedMark { isPairedMark = true; continue }
-                isPairedMark = false
-                bytes.append(byte)
+            guard defect != .unterminated, let mark = text.utf8.first else { return nil }
+            switch dialect {
+            case .postgres, .mysql: return mark == 0x22 || mark == 0x60 ? quotedText : nil
+            // `[a[b]` has no escapes.
+            case .sqlite: return mark == 0x5B ? String(text.dropFirst().dropLast()) : quotedText
+            case .bigquery: return GoogleSQLEscapes.decoded(Array(text.utf16.dropFirst().dropLast()))
             }
-            return String(decoding: bytes, as: UTF8.self)
         default:
             return nil
         }
+    }
+
+    /// Without the first and the last character, and with one quote for each two.
+    public var quotedText: String {
+        guard let mark = text.utf8.first else { return "" }
+        var bytes: [UInt8] = []
+        var isPairedMark = false
+        for byte in text.utf8.dropFirst().dropLast() {
+            if byte == mark, !isPairedMark { isPairedMark = true; continue }
+            isPairedMark = false
+            bytes.append(byte)
+        }
+        return String(decoding: bytes, as: UTF8.self)
     }
 }
 

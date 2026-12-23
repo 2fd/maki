@@ -60,8 +60,10 @@ struct QuerySafetyTests {
     @Test func onlyWhereTheServerHelpsItIsSaid() {
         for engine in Engine.allCases {
             let text = SafeMode.readOnlyExplanation(for: engine)
-            #expect(text.contains("The server refuses changes too") == engine.isSQL)
-            #expect(text.contains("no read-only mode") == !engine.isSQL)
+            let isEnforced = [.postgres, .mysql].contains(engine)
+            #expect(text.contains("The server refuses changes too") == isEnforced)
+            // Of a file and of a service, only the session knows it.
+            #expect(text.contains("no read-only mode") == (!isEnforced && engine.hasServers))
         }
         // This app cannot log in to Memcached with a user.
         #expect(!SafeMode.readOnlyExplanation(for: .memcached).contains("user"))
@@ -275,7 +277,7 @@ struct QuerySafetyTests {
         try await query.settled()
         #expect(query.selectedResult?.outcome == .finished)
         // The window stays in the old place, and its queries too.
-        #expect(fixture.workspace.connection.primaryHost.host == "db.example.com")
+        #expect(fixture.workspace.connection.primaryHost?.host == "db.example.com")
     }
 
     @Test func anEditThatKeepsTheSessionDoesNotAsk() async throws {

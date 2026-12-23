@@ -8,17 +8,24 @@ extension TableTabModel {
     /// Takes what the user typed. Throws a message for the user when it is not a value of that column.
     func commit(_ input: GridInput, to cell: GridCell) throws {
         guard canEditCells, staged.columns.indices.contains(cell.column) else { throw DBError.unsupported(editBlocker?.explanation ?? "This row cannot be edited.") }
-        guard staged.isIdentified(cell.row) else { throw DBError.unsupported("The key of this row is not known yet. Refresh the table to edit it.") }
+        guard staged.isIdentified(cell.row) else {
+            throw DBError.unsupported(hasRoundedKey(cell.row) ? "The key of this row is not exact. \(DBValue.approximateExplanation) An edit could not find it: use an UPDATE in a query."
+                : "The key of this row is not known yet. Refresh the table to edit it.")
+        }
         let column = staged.columns[cell.column]
         let value: DBValue
         switch input {
-        case .text(let text): value = try ValueParser.parse(text, for: column)
+        case .text(let text):
+            guard let dialect = SQLDialect(engine: context.connection.engine) else { throw DBError.unsupported("The values of this connection are changed as documents.") }
+            value = try ValueParser.parse(text, for: column, dialect: dialect)
         case .null:
             guard column.isNullable else { throw DBError.syntax(message: "“\(column.name)” does not accept NULL.", position: nil) }
             value = .null
         }
         stage("Edit \(column.name)") { $0.set(value, at: cell) }
     }
+
+    private func hasRoundedKey(_ row: Int) -> Bool { staged.identity(of: row).values.contains(where: \.isApproximate) }
 
     func revert(_ cell: GridCell) {
         guard staged.isEdited(cell) else { return }
@@ -34,6 +41,9 @@ extension TableTabModel {
 
     func duplicateRows() {
         let rows = selection.rows
+        guard !rows.contains(where: { $0 < staged.rowCount && staged.shownRow($0).contains(where: \.isApproximate) }) else {
+            return alert = Failure("A copy would not be the same", detail: "\(DBValue.approximateExplanation) Copy the row with an INSERT in a query.")
+        }
         var copies: [Int] = []
         stage(rows.count == 1 ? "Duplicate \(rowNoun.singular)" : "Duplicate \(rows.count) \(rowNoun.plural)") { staged in copies = rows.compactMap { staged.duplicate($0) } }
         if let first = copies.first, let last = copies.last { select(GridSelection(rows: IndexSet(first...last), cell: GridCell(row: first, column: firstWritableColumn))) }
@@ -81,6 +91,7 @@ extension TableTabModel {
 
     func filterByFocusedValue() {
         guard let cell = focusedCell, let value = content.value(at: cell) else { return }
+        guard !value.isApproximate else { return alert = Failure("This value cannot be a filter", detail: "\(DBValue.approximateExplanation) A filter would find nothing, or another row.") }
         let column = content.columns[cell.column].name
         filter.match(value, column: column)
         // The bytes alone do not say which kind of binary value they are, and the server compares that too.
@@ -114,7 +125,8 @@ extension TableTabModel {
     var inspectedRow: InspectedRow? {
         guard selection.rows.count == 1, let row = selection.rows.first, row < staged.rowCount else { return nil }
         let values = staged.shownRow(row), status = staged.status(of: row)
-        let isWritable = canEditCells && status != .deleted
+        // Editing it is refused, so it must not look as if it could be done.
+        let isWritable = canEditCells && status != .deleted && !hasRoundedKey(row)
         let known = Set((structure.value?.columns ?? []).map(\.name))
         let document = document(in: row)
         let fields = staged.columns.enumerated().map { index, column in

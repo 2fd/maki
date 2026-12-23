@@ -83,9 +83,14 @@ public struct ApprovalRequest: Sendable, Identifiable {
     /// Text written by the requester. Untrusted.
     public let reason: String?
     public let rowLimit: Int
+    /// What the service said that a statement reads and costs, without running it (BQ-2). `nil` when nobody can tell.
+    public let estimate: QueryEstimate?
+    /// Who makes sure that nothing changes (D14). `nil` when the session may write, and for a dump, which is only ever read by this app.
+    public let guarantee: ReadOnlyGuarantee?
 
     public init(id: UUID = UUID(), receivedAt: Date, expiresAt: Date, peer: PeerIdentity, connection: ConnectionConfig, database: String?,
-                operation: AgentOperation, access: AgentAccess, assessment: StatementAssessment, reason: String?, rowLimit: Int) {
+                operation: AgentOperation, access: AgentAccess, assessment: StatementAssessment, reason: String?, rowLimit: Int,
+                estimate: QueryEstimate? = nil, guarantee: ReadOnlyGuarantee? = nil) {
         self.id = id
         self.receivedAt = receivedAt
         self.expiresAt = expiresAt
@@ -97,18 +102,22 @@ public struct ApprovalRequest: Sendable, Identifiable {
         self.assessment = assessment
         self.reason = reason
         self.rowLimit = rowLimit
+        self.estimate = estimate
+        self.guarantee = guarantee
     }
 
-    /// Hash of everything that decides what runs and where. Recomputed right before execution (APR-8).
+    /// Hash of everything that decides what runs and where, and of what the user was told that it costs. Recomputed right before execution
+    /// (APR-8).
     public var digest: Data {
         struct Bound: Encodable {
             let request: UUID, connection: ConnectionConfig, database: String?, operation: AgentOperation, access: AgentAccess, rowLimit: Int
+            let estimate: QueryEstimate?, guarantee: ReadOnlyGuarantee?
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         // Encoding plain Codable structs cannot fail.
         let data = try! encoder.encode(Bound(request: id, connection: connection, database: database, operation: operation,
-                                             access: access, rowLimit: rowLimit))
+                                             access: access, rowLimit: rowLimit, estimate: estimate, guarantee: guarantee))
         return Data(SHA256.hash(data: data))
     }
 }
@@ -117,6 +126,8 @@ public enum DenialReason: String, Sendable, Hashable, Codable {
     case deniedByUser, expired, requesterDisconnected, queueFull, connectionChanged, authenticationUnavailable, agentAccessPaused, appLocked
     /// The approval belongs to another request.
     case approvalMismatch
+    /// The user approved it, and by then it cost more, or the server did not refuse changes any more.
+    case termsChanged
 }
 
 public enum ApprovalDecision: Sendable, Hashable {
@@ -166,6 +177,27 @@ public struct AgentPolicy: Sendable, Hashable, Codable {
 
 public protocol AgentPolicyProviding: Sendable {
     func currentPolicy() async -> AgentPolicy
+    /// Nothing of agents runs from now on, until the user turns the access on again. It works also when the policy cannot be saved.
+    func pause(because alarm: AgentAlarm) async
+}
+
+/// Something that this app is there to prevent, and that happened anyway.
+public struct AgentAlarm: Sendable, Hashable, Codable {
+    public enum Kind: String, Sendable, Hashable, Codable {
+        /// A statement that should only read changed the database. Cloudflare D1 only says it when it is done (D1-2).
+        case readChangedDatabase
+    }
+    public var kind: Kind
+    public var date: Date
+    public var connectionName: String
+    /// Of its `ApprovalRequest` and its `AuditRecord`.
+    public var requestID: UUID
+    public init(_ kind: Kind, date: Date = Date(), connectionName: String, requestID: UUID) {
+        self.kind = kind
+        self.date = date
+        self.connectionName = connectionName
+        self.requestID = requestID
+    }
 }
 
 public enum AuditOutcome: Sendable, Hashable, Codable {
@@ -190,6 +222,23 @@ public struct AuditRecord: Sendable, Hashable, Codable, Identifiable {
         public init(notes: [String] = []) { self.notes = notes }
     }
 
+    /// What the statement reads, where the service charges for it.
+    public struct Usage: Sendable, Hashable, Codable {
+        /// Before it ran. Also of a statement that was refused for it.
+        public var estimate: QueryEstimate?
+        /// After it ran.
+        public var rowsRead: Int?
+        public var bytesRead: Int64?
+        /// What the service charges for, which can be more than what it read.
+        public var bytesBilled: Int64?
+        public init(estimate: QueryEstimate? = nil, rowsRead: Int? = nil, bytesRead: Int64? = nil, bytesBilled: Int64? = nil) {
+            self.estimate = estimate
+            self.rowsRead = rowsRead
+            self.bytesRead = bytesRead
+            self.bytesBilled = bytesBilled
+        }
+    }
+
     public var id: UUID
     public var date: Date
     public var peer: PeerIdentity
@@ -208,9 +257,12 @@ public struct AuditRecord: Sendable, Hashable, Codable, Identifiable {
     public var transfer: AgentTransfer?
     /// Only when it is what ended the request. `outcome` says if it may have had an effect until then.
     public var stop: Stop?
+    /// `nil` where nobody measures it.
+    public var usage: Usage?
     /// - Parameter wasAnswered: `nil` decides it from the outcome.
     public init(id: UUID, date: Date, peer: PeerIdentity, connectionID: UUID?, connectionName: String, database: String? = nil, operation: AgentOperation, reason: String?,
-                outcome: AuditOutcome, duration: TimeInterval?, wasAnswered: Bool? = nil, transfer: AgentTransfer? = nil, stop: Stop? = nil) {
+                outcome: AuditOutcome, duration: TimeInterval?, wasAnswered: Bool? = nil, transfer: AgentTransfer? = nil, stop: Stop? = nil,
+                usage: Usage? = nil) {
         self.id = id
         self.date = date
         self.peer = peer
@@ -228,6 +280,7 @@ public struct AuditRecord: Sendable, Hashable, Codable, Identifiable {
         self.wasAnswered = wasAnswered ?? isUsuallyAnswered
         self.transfer = transfer
         self.stop = stop
+        self.usage = usage
     }
 }
 

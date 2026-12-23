@@ -4,7 +4,8 @@ import DBLanguage
 extension SQLAnalyzer {
     /// `WITH [RECURSIVE] name [(columns)] AS [[NOT] MATERIALIZED] (query) [SEARCH …] [CYCLE …], … query`.
     /// Only marks where the queries start; the scan reaches them later.
-    mutating func readCommonTables(at with: Int) {
+    /// - Parameter isInPipe: There is no query after the list.
+    mutating func readCommonTables(at with: Int, isInPipe: Bool = false) {
         var index = with + 1
         if keyword(index) == "RECURSIVE", isName(index + 1), keyword(index + 1) != "AS" { index += 1 }
         while true {
@@ -19,10 +20,11 @@ extension SQLAnalyzer {
             guard isSymbol("(", index) else { return refuseCommonTables() }
             expectedQueries.insert(index + 1)
             index = end(ofGroupAt: index)
-            guard skipSearchClause(&index), skipCycleClause(&index) else { return refuseCommonTables() }
+            guard skipSearchClause(&index), skipCycleClause(&index), skipDepthClause(&index) else { return refuseCommonTables() }
             guard isSymbol(",", index) else { break }
             index += 1
         }
+        if isInPipe { return }
         guard index < tokens.count else { return refuseCommonTables() }
         expectedQueries.insert(index)
     }
@@ -38,7 +40,7 @@ extension SQLAnalyzer {
 
     /// `SEARCH DEPTH FIRST BY a, b SET c`
     private func skipSearchClause(_ index: inout Int) -> Bool {
-        guard dialect == .postgres, keyword(index) == "SEARCH" else { return true }
+        guard dialect.has(.searchClause), keyword(index) == "SEARCH" else { return true }
         guard ["DEPTH", "BREADTH"].contains(keyword(index + 1)), keyword(index + 2) == "FIRST", keyword(index + 3) == "BY" else { return false }
         index += 4
         return skipNames(&index) && skipName(&index, after: "SET")
@@ -49,9 +51,12 @@ extension SQLAnalyzer {
         guard keyword(index) == "CYCLE" else { return true }
         index += 1
         guard skipNames(&index) else { return false }
-        if dialect == .mysql {
+        switch dialect {
+        case .postgres: break
+        case .mysql:
             index += 1
             return keyword(index - 1) == "RESTRICT"
+        case .sqlite, .bigquery: return false
         }
         guard skipName(&index, after: "SET") else { return false }
         if keyword(index) == "TO" {

@@ -47,6 +47,7 @@ extension WorkspaceContext {
     /// - Parameter table: for an `INSERT`, which needs a name.
     func copy(_ rows: ResultSet, as format: CopyFormat, layout: GridLayout, table: ObjectRef) throws {
         guard let format = format.exportFormat(engine: connection.engine, object: table) else { return }
+        if case .insert = format { try rows.checkIsExact() }
         services.clipboard.copy(try ResultExporter.string(from: rows.arranged(like: layout), format: format))
     }
 }

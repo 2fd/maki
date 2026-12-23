@@ -1,4 +1,5 @@
 import DBCore
+import DBNet
 @testable import DBPostgres
 import Foundation
 import Testing
@@ -18,6 +19,19 @@ extension FakePostgres {
         let config = config(change)
         return try await PostgresSession.connect(config: config, purpose: purpose, endpoint: endpoint, tlsServerName: "db.example.com", connectTimeout: timeout,
                                                  tools: tools)
+    }
+
+    /// The way that the app goes: the servers and the parameters of the connection say everything. This one is behind the name `host`.
+    func connect(as host: String, port: Int? = nil, _ purpose: SessionPurpose = .interactive(readOnly: false), timeout: Duration = .seconds(10),
+                 logins: CloudLogins = .shared, tools: DBPostgres.PostgresTools = .init(), _ change: (inout ConnectionConfig) -> Void = { _ in }) async throws -> PostgresSession {
+        let config = config {
+            $0.hosts = [HostPort(host: host, port: port ?? self.port)]
+            $0.options["hostaddr"] = "127.0.0.1"
+            change(&$0)
+        }
+        let reach: ConnectionTarget.Reach = { [self] _ in endpoint }
+        return try await PostgresSession.connect(to: ConnectionTarget(config: config, connectTimeout: timeout, logins: logins, reach: port == nil ? nil : reach),
+                                                 purpose: purpose, tools: tools)
     }
 
     /// Statements that tests care about: without what each connection runs when it opens.

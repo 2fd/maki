@@ -7,7 +7,7 @@ struct DatabaseDumper {
     let request: DumpRequest
     let database: String
     let server: ServerDescription
-    let product: String
+    let product: MongoProduct
     let output: DumpWriter
     let progress: DumpProgressHandler
     private let operation: MongoLink.Operation
@@ -20,7 +20,7 @@ struct DatabaseDumper {
     /// Collections that were not read at `instant`.
     private var readLater: [String] = []
 
-    init(_ request: DumpRequest, database: String, server: ServerDescription, product: String, output: DumpWriter, operation: MongoLink.Operation,
+    init(_ request: DumpRequest, database: String, server: ServerDescription, product: MongoProduct, output: DumpWriter, operation: MongoLink.Operation,
          progress: @escaping DumpProgressHandler) {
         self.request = request
         self.database = database
@@ -35,7 +35,7 @@ struct DatabaseDumper {
     mutating func run() async throws -> DumpReport {
         progress(DumpProgress(current: "Reading the collections"))
         let version = ServerVersion(buildInfo: try await operation.call(["buildInfo": 1], database: "admin", .first, .harmless),
-                                    isGenuine: product.hasPrefix("MongoDB"))
+                                    isGenuine: product.isGenuine)
         var survey = CopySurvey(request, database: database, version: version, isRouter: server.role == .router, operation: operation)
         try await survey.run()
         let items = survey.items

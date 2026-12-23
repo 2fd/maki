@@ -65,7 +65,7 @@ struct TransferDesk: Sendable {
         let inspection = try await reading(within: limit) { [dumps] in try await dumps.inspect(copy.file) }
         let source = RestoreSource(path: file.path, size: copy.size, contents: .init(sha256: copy.sha256, inspection: TransferChecks.shortened(inspection)))
         operation = .restore(source, options: options)
-        try TransferChecks.check(inspection, options, for: connection.engine)
+        try TransferChecks.check(inspection, options, for: connection)
         // The app itself runs the statements of an SQL file (DMP-10), and what may be missing is a tool of PostgreSQL.
         if inspection.format != .sql {
             let config = TransferChecks.config(connection, database: database)
@@ -167,7 +167,7 @@ struct TransferDesk: Sendable {
         // The user stops it in the same way as a requester that leaves, but then the requester is still there.
         let isStopped = stop.isSet, isHeardYet = isStopped || (isHeard && !Task.isCancelled), report: DumpReport
         do { report = try result.get() } catch {
-            throw .transferring(error, of: request, progress: meter.value, timeout: timeout, isHeard: isHeardYet, isStopped: isStopped)
+            throw .transferring(error, of: request, progress: meter.value, timeout: timeout, isHeard: isHeardYet, isStopped: isStopped).noticing(error)
         }
         guard report.bytes >= size else {
             // It was stopped, and it knows what it did until then, which is not everything that was approved.

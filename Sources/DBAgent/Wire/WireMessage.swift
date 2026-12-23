@@ -4,7 +4,8 @@ import Foundation
 /// Version of everything in this folder. A change that an older reader would misunderstand needs a new number.
 ///
 /// 2: dumps and restores, whose requests come with an open file.
-let wireVersion = 2
+/// 3: services, and what a statement reads.
+let wireVersion = 3
 
 // Every message is a JSON object with a `type`. The rest of the fields are next to it.
 private enum TypeKey: String, CodingKey { case type }
@@ -105,7 +106,7 @@ enum ServerMessage: Codable, Sendable {
 
     private enum Kind: String, Codable { case hello, progress, status, connections, result, transfer, error }
     fileprivate struct Progress: Codable {
-        enum Phase: String, Codable { case readingFile, waitingForUnlock, waitingForApproval, connecting, running, transferring }
+        enum Phase: String, Codable { case readingFile, waitingForUnlock, waitingForApproval, estimating, connecting, running, transferring }
         var phase: Phase
         var limitSeconds: Double
         var current: String?
@@ -188,6 +189,7 @@ private extension ServerMessage.Progress {
         case .readingFile: .readingFile
         case .waitingForUnlock: .waitingForUnlock
         case .waitingForApproval: .waitingForApproval
+        case .estimating: .estimating
         case .connecting: .connecting
         case .running: .running
         case .transferring: .transferring
@@ -202,6 +204,7 @@ private extension ServerMessage.Progress {
         case .readingFile: .readingFile
         case .waitingForUnlock: .waitingForUnlock
         case .waitingForApproval: .waitingForApproval
+        case .estimating: .estimating
         case .connecting: .connecting
         case .running: .running
         case .transferring:

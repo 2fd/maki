@@ -17,7 +17,7 @@ struct WindowTests {}
 func makeConnection(_ name: String, engine: Engine = .postgres, host: String = "db.example.com", port: Int? = nil, password: String? = "hunter2",
                     database: String? = "shop", environment: ConnectionEnvironment = .development, color: ConnectionColor = .gray,
                     group: String? = nil, access: AgentAccess = .readOnly) -> ConnectionConfig {
-    ConnectionConfig(name: name, engine: engine, hosts: [HostPort(host: host, port: port ?? engine.defaultPort)], username: "ada", password: password,
+    ConnectionConfig(name: name, engine: engine, hosts: [HostPort(host: host, port: port ?? engine.defaultPort ?? 0)], username: "ada", password: password,
                      database: database, environment: environment, color: color, group: group, alias: ConnectionAlias.slugify(name), agentAccess: access)
 }
 
@@ -29,6 +29,9 @@ final class FakeSessions: SessionProviding {
         var info = ServerInfo(product: "PostgreSQL", version: "17.2")
         var openError: DBError?
         var pingError: DBError?
+        /// Only for the sessions of agents.
+        var agentError: DBError?
+        var guarantee = ReadOnlyGuarantee.unchecked
         /// Holds `openSession` until it is false.
         var isStuck = false
         var opened: [ConnectionConfig] = []
@@ -47,6 +50,7 @@ final class FakeSessions: SessionProviding {
         // Deliberately deaf to cancellation, as a badly behaved driver would be.
         while state.withLock({ $0.isStuck }) { await Task.detached { try? await Task.sleep(for: .milliseconds(5)) }.value }
         if let error = state.withLock({ $0.openError }) { throw error }
+        if case .agent = purpose, let error = state.withLock({ $0.agentError }) { throw error }
         return FakeSession(engine: config.engine, purpose: purpose, owner: self)
     }
 }
@@ -64,6 +68,7 @@ actor FakeSession: DatabaseSession {
 
     var serverInfo: ServerInfo { owner.state.withLock { $0.info } }
     var currentDatabase: String? { nil }
+    var readOnlyGuarantee: ReadOnlyGuarantee { owner.state.withLock { $0.guarantee } }
     var isAlive: Bool { true }
     func ping() async throws { if let error = owner.state.withLock({ $0.pingError }) { throw error } }
     func close() async { owner.state.withLock { $0.closedCount += 1 } }

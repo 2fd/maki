@@ -2,15 +2,6 @@ import DBCore
 import DBNet
 import Foundation
 
-/// Everything needed to log in, as many times as needed.
-struct LinkSettings: Sendable {
-    let endpoint: HostPort
-    let tls: TLSConfig
-    let tlsServerName: String
-    let credentials: Credentials
-    let isInteractive: Bool
-}
-
 /// What a statement returned: rows, or a completion without them.
 struct StatementResult: Sendable {
     var columns: [ResultColumn] = []
@@ -81,22 +72,23 @@ actor MySQLLink {
     // MARK: Connecting
 
     /// Throws `UnavailableDatabase` when only `database` is in the way.
-    static func connect(_ settings: LinkSettings, database: String?, timeout: Duration) async throws -> MySQLLink {
+    /// - Parameter credentials: Of `settings`. Whoever calls asks for them before the time starts to count.
+    static func connect(_ settings: LinkSettings, as credentials: Credentials, database: String?, timeout: Duration) async throws -> MySQLLink {
         let deadline = ContinuousClock.now + timeout
         let prelude = MySQLStartTLS(hasDatabase: database != nil, isInteractive: settings.isInteractive)
-        let stream = try await ByteStream.connect(to: settings.endpoint, tls: settings.tls, tlsServerName: settings.tlsServerName,
-                                                  prelude: prelude, timeout: timeout)
+        let stream: ByteStream
+        do { stream = try await settings.openStream(prelude, timeout: timeout) } catch { throw settings.explain(error, credentials) }
         do {
             return try await withTimeout(ContinuousClock.now.duration(to: deadline), "\(settings.endpoint) did not finish the login in time.") {
-                try await logIn(stream, settings, database: database)
+                try await logIn(stream, settings, as: credentials, database: database)
             }
         } catch {
             stream.close()
-            throw error
+            throw settings.explain(error, credentials)
         }
     }
 
-    private static func logIn(_ stream: ByteStream, _ settings: LinkSettings, database: String?) async throws -> MySQLLink {
+    private static func logIn(_ stream: ByteStream, _ settings: LinkSettings, as credentials: Credentials, database: String?) async throws -> MySQLLink {
         let greeting: Greeting
         let channel: PacketChannel
         if let captured = stream.preludeData {
@@ -110,7 +102,7 @@ actor MySQLLink {
         }
         let capabilities = Capabilities.negotiated(offered: greeting.capabilities, hasDatabase: database != nil,
                                                    isInteractive: settings.isInteractive, usesTLS: stream.isEncrypted)
-        let login = LoginExchange(greeting: greeting, credentials: settings.credentials, database: database, capabilities: capabilities,
+        let login = LoginExchange(greeting: greeting, credentials: credentials, database: database, capabilities: capabilities,
                                   isEncrypted: stream.isEncrypted)
         let completion = try await login.run(on: channel)
         return MySQLLink(greeting: greeting, status: completion.status, channel: channel, capabilities: capabilities)

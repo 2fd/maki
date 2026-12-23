@@ -20,10 +20,10 @@ struct StatementSecretFinder {
 
     private static let maximumDepth = 4
 
-    let dialect: StatementScanner.Dialect
+    let dialect: StatementDialect
     private(set) var found: FoundSecrets
 
-    init(dialect: StatementScanner.Dialect, found: FoundSecrets) {
+    init(dialect: StatementDialect, found: FoundSecrets) {
         self.dialect = dialect
         self.found = found
     }
@@ -86,7 +86,11 @@ struct StatementSecretFinder {
     private mutating func analyze(_ tokens: [Token], in source: Source, end: Int, depth: Int) {
         guard !tokens.isEmpty else { return }
         var statement = StatementTokens(tokens, in: source.bytes, end: end)
-        if dialect != .mongo { statement.markValuesByPosition() }
+        if dialect.isSQL {
+            statement.markValuesByPosition()
+            statement.markDeclaration()
+        }
+        if dialect.hasDatabaseKeys { statement.markDatabaseKey() }
         markNamedValues(&statement, in: source, isEmbedded: depth > 0)
         for (index, token) in statement.tokens.enumerated() {
             if statement.isSecret[index] {
@@ -100,7 +104,7 @@ struct StatementSecretFinder {
     }
 
     private mutating func markNamedValues(_ statement: inout StatementTokens, in source: Source, isEmbedded: Bool) {
-        let managesAccounts = dialect != .mongo && Self.managesAccounts(statement)
+        let managesAccounts = dialect.isSQL && Self.managesAccounts(statement)
         /// On after `PASSWORD` or `IDENTIFIED`: from there on, every literal is a secret.
         var hidesLiterals = false
         /// Tokens before this one were already covered by a value.
@@ -111,14 +115,14 @@ struct StatementSecretFinder {
             case .word, .identifier:
                 if hidesLiterals, statement.tokens[index].kind == .identifier { statement.isSecret[index] = true; continue }
                 let isAccountPassword = managesAccounts && name == "password"
-                if isAccountPassword || (dialect != .mongo && name == "identified") { hidesLiterals = true }
+                if isAccountPassword || (dialect.isSQL && name == "identified") { hidesLiterals = true }
                 if isAccountPassword || (hidesLiterals && name == "by") {
                     covered = markBareValue(after: index, &statement, in: source)
                     if covered > index { continue }
                 }
                 if statement.announcesSecret[index] {
                     covered = markValue(after: index, isText: false, &statement, in: source, isEmbedded: isEmbedded)
-                } else if SecretNames.takesSecret(name) || (dialect == .mongo && name == "auth"), statement.isSymbol(index + 1, "(") {
+                } else if SecretNames.takesSecret(name) || (dialect.authTakesSecret && name == "auth"), statement.isSymbol(index + 1, "(") {
                     covered = statement.markGroup(at: index + 1)
                 }
             case .string:

@@ -25,7 +25,7 @@ public struct WorkspaceView: View {
         .toolbarBackground(EnvironmentStyle(workspace.connection.environment).color.tint, for: .windowToolbar)
         .toolbarBackgroundVisibility(workspace.connection.environment == .local ? .automatic : .visible, for: .windowToolbar)
         .navigationTitle(workspace.connection.name)
-        .navigationSubtitle(workspace.connection.serverName)
+        .navigationSubtitle(workspace.connection.windowSubtitle)
         .questions(of: workspace)
         .overlay { PaletteLayer() }
         .focusedSceneValue(\.workspace, workspace)
@@ -58,13 +58,13 @@ struct WorkspaceDetail: View {
         if let tab = workspace.selectedTab {
             TabContentView(tab: tab).id(tab.id)
         } else {
-            let name = workspace.connection.name
+            let name = workspace.connection.name, isFile = workspace.connection.isFile
             switch workspace.link.status {
             case .connecting:
-                Delayed { LoadingState("Connecting to \(name)…", cancel: workspace.stopConnecting) }
+                Delayed { LoadingState("\(isFile ? "Opening" : "Connecting to") \(name)…", cancel: workspace.stopConnecting) }
             case .failed(let failure): ConnectionFailure(failure: failure)
             case .disconnected:
-                EmptyState("Not connected", symbol: "bolt.horizontal", actionTitle: "Connect", action: workspace.reconnect)
+                EmptyState(isFile ? "The file is not open" : "Not connected", symbol: "bolt.horizontal", actionTitle: isFile ? "Open" : "Connect", action: workspace.reconnect)
             case .connected:
                 let engine = workspace.connection.engine
                 // Open Quickly does not know the keys: there can be millions.
@@ -84,7 +84,7 @@ private struct ConnectionFailure: View {
     var body: some View {
         VStack(spacing: Spacing.medium) {
             // The name of the connection is in the title of the window, and the message says the server.
-            ErrorState("Could not connect", message: failure.message, detail: failure.detail).fixedSize(horizontal: false, vertical: true).padding(.bottom, -Spacing.xLarge)
+            ErrorState(failure.isBusy ? workspace.connection.busyTitle : workspace.connection.isFile ? "Could not open the file" : "Could not connect", message: failure.message, detail: failure.detail).fixedSize(horizontal: false, vertical: true).padding(.bottom, -Spacing.xLarge)
             HStack(spacing: Spacing.small) {
                 if let edit = workspace.editConnection {
                     let button = Button("Edit connection…", action: edit)

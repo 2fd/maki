@@ -4,7 +4,12 @@ import Foundation
 import Testing
 
 func config(_ engine: Engine, database: String? = nil) -> ConnectionConfig {
-    ConnectionConfig(name: "Test", engine: engine, hosts: [HostPort(host: "localhost", port: engine.defaultPort)], database: database)
+    switch engine {
+    case .sqlite: ConnectionConfig(name: "Test", engine: engine, service: .file(SQLiteFile(path: "/shop.db")))
+    case .bigquery: ConnectionConfig(name: "Test", engine: engine, service: .bigQuery(BigQueryProject(project: "example-project", dataset: "shop")), limits: QueryLimits(bytesPerQuery: 1 << 40))
+    case .postgres, .mysql, .redis, .memcached, .mongodb:
+        ConnectionConfig(name: "Test", engine: engine, hosts: [HostPort(host: "localhost", port: engine.defaultPort ?? 0)], database: database)
+    }
 }
 
 func open(_ engine: Engine, readOnly: Bool = false, behavior: DemoBehavior = DemoBehavior()) async throws -> any DatabaseSession {
@@ -15,7 +20,7 @@ func openKeys(_ engine: Engine, readOnly: Bool = false) async throws -> any KeyV
     try #require(try await open(engine, readOnly: readOnly) as? any KeyValueSession)
 }
 
-func table(_ name: String, _ engine: Engine = .postgres) -> ObjectRef { ObjectRef(schema: engine == .postgres ? "public" : nil, name: name) }
+func table(_ name: String, _ engine: Engine = .postgres) -> ObjectRef { ObjectRef(schema: engine == .postgres ? "public" : engine == .bigquery ? "shop" : nil, name: name) }
 
 extension ResultSet {
     func values(_ column: String) throws -> [DBValue] {

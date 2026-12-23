@@ -1,5 +1,6 @@
 import DBCore
 import Foundation
+import Synchronization
 import Testing
 @testable import DBMySQL
 
@@ -41,6 +42,27 @@ private let text = FakeColumn(name: "name")
 
         let without = try await FakeServer { sql, _ in sql == "SET SESSION TRANSACTION READ ONLY" ? .error(1064, "syntax error") : nil }
         guard case .unsupported = await failure({ try await connect(without, .agent(readOnly: true)) }) else { Issue.record("it connected"); return }
+    }
+
+    /// Only what the server confirmed counts (D14).
+    @Test func saysWhoEnforcesIt() async throws {
+        #expect(await (try connect(FakeServer(), .agent(readOnly: true))).readOnlyGuarantee.isByServer)
+        #expect(await (try connect(FakeServer(), .interactive(readOnly: true))).readOnlyGuarantee.isByServer)
+        #expect(await (try connect(FakeServer())).readOnlyGuarantee == .unchecked)
+        #expect(await !(try connect(FakeServer(.init(confirmsReadOnly: false)), .agent(readOnly: true))).readOnlyGuarantee.isByServer)
+        let rejecting = try await FakeServer { sql, _ in sql == "START TRANSACTION READ ONLY" ? .error(1235, "not yet") : nil }
+        #expect(await !(try connect(rejecting, .agent(readOnly: true))).readOnlyGuarantee.isByServer)
+    }
+
+    /// `vtgate` answers with only the flags of a transaction and of autocommit: `fillInTxStatusFlags` in go/vt/vtgate/plugin_mysql_server.go.
+    @Test(arguments: [("8.0.30-Vitess", "MySQL Community Server - GPL"), ("8.0.30", "PlanetScale")])
+    func vitessIsExplained(version: String, comment: String) async throws {
+        let server = try await FakeServer(.init(version: version, comment: comment, confirmsReadOnly: false)), session = try await connect(server, .agent(readOnly: true))
+        let guarantee = await session.readOnlyGuarantee, error = await failure { try await session.execute("SELECT 1", options: ExecuteOptions()) }
+        #expect(!guarantee.isByServer && guarantee.reason.contains("PlanetScale for MySQL") && guarantee.reason.contains("nothing can run"))
+        guard case .nothingRuns = guarantee else { return #expect(Bool(false), "the form has to tell it from an app that only blocks changes") }
+        #expect(error?.localizedDescription.contains("PlanetScale for MySQL") == true && error?.localizedDescription.contains("agents cannot run statements") == true)
+        #expect(server.userStatements == Self.transaction)
     }
 
     /// With `ANSI_QUOTES` the server would read `"` as an identifier and the policy as a string.
@@ -107,7 +129,12 @@ private let text = FakeColumn(name: "name")
 
     /// A session that cannot roll back is not used again.
     @Test func failedRollbackClosesTheSession() async throws {
-        let server = try await FakeServer { sql, _ in sql == "ROLLBACK" ? .error(1105, "Unknown error") : nil }
+        // The first one ends the trial of the connection.
+        let count = Mutex(0)
+        let server = try await FakeServer { sql, _ in
+            guard sql == "ROLLBACK", count.withLock({ $0 += 1; return $0 }) > 1 else { return nil }
+            return .error(1105, "Unknown error")
+        }
         let session = try await connect(server, .agent(readOnly: true))
         #expect(try await session.execute("SELECT 1", options: ExecuteOptions()).count == 1)
         #expect(await !session.isAlive)

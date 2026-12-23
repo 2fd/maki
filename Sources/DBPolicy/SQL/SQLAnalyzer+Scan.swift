@@ -25,11 +25,14 @@ extension SQLAnalyzer {
                 enclosing.append(index)
             } else if isSymbol(")", index) || isSymbol("]", index) {
                 _ = enclosing.popLast()
-            } else if isSymbol(":=", index), dialect == .mysql {
+            } else if isSymbol(":=", index), dialect.has(.assignments) {
                 checkAssignment(at: index)
+            } else if isSymbol("|>", index), dialect.has(.pipes) {
+                checkPipe(at: index)
             }
         }
         checkAttributes(from: start)
+        if dialect.has(.pragmas) { checkSQLiteTables(from: start) }
     }
 
     /// `@n := @n + 1` numbers rows in MySQL 5.7. The variable is not data and ends with the session, so it is allowed.
@@ -44,9 +47,10 @@ extension SQLAnalyzer {
 
     private mutating func checkQueryHead(at index: Int) {
         switch keyword(index) {
-        case "SELECT", "TABLE": break
+        case "SELECT": break
+        case "TABLE" where dialect.has(.tableStatement), "FROM" where dialect.has(.pipes): break
         // PostgreSQL does not reserve this word, so it can also be the name of a column: `… SET values DELETE FROM t`.
-        case "VALUES" where isSymbol("(", index + 1) || (dialect == .mysql && keyword(index + 1) == "ROW"): break
+        case "VALUES" where dialect.has(.valuesStatement) && isSymbol("(", index + 1), "VALUES" where dialect.has(.valuesRow) && keyword(index + 1) == "ROW": break
         case "WITH": readCommonTables(at: index)
         case nil where isSymbol("(", index): expectedQueries.insert(index + 1)
         case let head? where Self.dataHeads.contains(head): recordChange(head, at: index)
@@ -56,7 +60,7 @@ extension SQLAnalyzer {
 
     private mutating func checkGroup(at index: Int) {
         guard !expectedQueries.contains(index + 1) else { return }
-        if keyword(index + 1) == "WITH" {
+        if keyword(index + 1) == "WITH", !isWithExpression(index + 1) {
             expectedQueries.insert(index + 1)
         } else {
             checkStatementStart(at: index + 1)
@@ -75,9 +79,17 @@ extension SQLAnalyzer {
         }
     }
 
-    /// CockroachDB runs any statement between brackets as a table: `SELECT * FROM [DELETE FROM t RETURNING *]`.
+    /// `WITH(a AS 1, a + 1)`
+    private func isWithExpression(_ index: Int) -> Bool { dialect.has(.withExpressions) && isSymbol("(", index + 1) }
+
+    /// CockroachDB runs any statement between brackets as a table: `SELECT * FROM [DELETE FROM t RETURNING *]`. In the legacy SQL of BigQuery
+    /// they are around the name of one.
     private mutating func checkBracket(at index: Int, isInsideArray: Bool) {
         let previous = index - 1
+        if dialect.has(.arrayLiterals) {
+            if ["FROM", "JOIN"].contains(keyword(previous)) { result.refuse("Brackets can only be used for arrays.", kind: .unknown) }
+            return checkStatementStart(at: index + 1)
+        }
         let isSubscript = isSymbol(")", previous) || isSymbol("]", previous) || tokens[max(0, previous)].kind == .parameter
             || (isName(previous) && !["FROM", "JOIN", "LATERAL", "ONLY", "USING", "SELECT", "WHERE"].contains(keyword(previous)))
         // Inside an array, `[` starts a nested one: `ARRAY[[1, 2], [3, 4]]`.
@@ -95,6 +107,12 @@ extension SQLAnalyzer {
     private static let withClauses: Set<String> = [
         "ORDINALITY", "TIME", "TIES", "ROLLUP", "QUERY", "UNIQUE", "WRAPPER", "CONDITIONAL", "UNCONDITIONAL", "ARRAY",
     ]
+    private static let googleWithClauses: Set<String> = ["OFFSET", "DEPTH", "DIFFERENTIAL_PRIVACY", "AGGREGATION_THRESHOLD"]
+
+    private func startsNoTables(_ with: Int) -> Bool {
+        guard let next = keyword(with + 1) else { return isWithExpression(with) }
+        return (dialect.has(.withExpressions) ? Self.googleWithClauses : Self.withClauses).contains(next)
+    }
 
     private mutating func checkClause(_ word: String, at index: Int, isShow: Bool) {
         let next = keyword(index + 1)
@@ -107,14 +125,15 @@ extension SQLAnalyzer {
             case .mysql where next == "OUTFILE" || next == "DUMPFILE":
                 result.refuseEffect("INTO \(next ?? "") writes a file on the server.", kind: .administration)
             case .mysql: result.refuseEffect("INTO stores the result.", kind: .write)
+            case .sqlite, .bigquery: result.refuse("INTO is not allowed in a query.", kind: .unknown)
             }
         case "FOR" where next == "UPDATE" || next == "SHARE" || next == "NO" || next == "KEY":
             result.refuseEffect("FOR \(next ?? "") locks the rows it reads.", kind: .write)
-        case "LOCK" where dialect == .mysql && next == "IN":
+        case "LOCK" where dialect.has(.lockInShareMode) && next == "IN":
             result.refuseEffect("LOCK IN SHARE MODE locks the rows it reads.", kind: .write)
-        case "PROCEDURE" where dialect == .mysql && !isShow:
+        case "PROCEDURE" where dialect.has(.procedureClause) && !isShow:
             result.refuse("PROCEDURE is not allowed in a query.", kind: .unknown)
-        case "NEXT" where dialect == .mysql && keyword(index - 1) != "FETCH":
+        case "NEXT" where dialect.has(.nextValue) && keyword(index - 1) != "FETCH":
             // `NEXT VALUE FOR s` in MariaDB and TiDB, `NEXT 5 VALUES` in Vitess.
             let following = tokens.indices.contains(index + 1) ? tokens[index + 1].kind : nil
             if next == "VALUE" || next == "VALUES" || following == .number || following == .parameter {
@@ -122,7 +141,7 @@ extension SQLAnalyzer {
             }
         case "UNION", "EXCEPT", "INTERSECT":
             checkStatementStart(at: next == "ALL" || next == "DISTINCT" ? index + 2 : index + 1)
-        case "WITH" where !expectedQueries.contains(index) && next.map(Self.withClauses.contains) != true:
+        case "WITH" where !expectedQueries.contains(index) && !startsNoTables(index) && !(dialect.has(.pipes) && isSymbol("|>", index - 1)):
             // `INSERT INTO t WITH … SELECT …`
             guard isWrite else { return result.refuse("There is a WITH clause in an unexpected place.", kind: .unknown) }
             readCommonTables(at: index)
@@ -174,7 +193,7 @@ private enum SQLCondition {
         }
         let end: Set<String> = ["RETURNING", "ORDER", "LIMIT"]
         let condition = level[(position + 1)...].prefix { !end.contains(statement.keyword($0) ?? "") && !statement.isSymbol(";", $0) }
-        let alternatives = condition.split { statement.keyword($0) == "OR" || (statement.dialect == .mysql && statement.isSymbol("||", $0)) }
+        let alternatives = condition.split { statement.keyword($0) == "OR" || (statement.dialect.has(.pipesAreOr) && statement.isSymbol("||", $0)) }
         self = alternatives.contains { Self.isAlwaysTrue($0, in: statement) } ? .alwaysTrue : .present
     }
 

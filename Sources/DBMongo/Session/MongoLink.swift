@@ -36,6 +36,7 @@ actor MongoLink {
         fileprivate let id: Int
         /// When the caller wants an answer. The server gets it as `maxTimeMS`.
         let deadline: ContinuousClock.Instant?
+        let product: MongoProduct
 
         /// What is left until `deadline`. At least 1, because 0 means no limit.
         var maxTimeMS: MongoValue? {
@@ -86,6 +87,7 @@ actor MongoLink {
     private var dialer: MongoDialer
     private var connection: MongoConnection
     private let purpose: SessionPurpose
+    private var product = MongoProduct.mongodb
     private var isClosed = false
     private var primaryMoved = false
     private var lastUse = ContinuousClock.now
@@ -95,14 +97,18 @@ actor MongoLink {
     private var isBusy = false
     private var waiting: [(id: Int, continuation: CheckedContinuation<Void, any Error>)] = []
 
-    init(dialer: MongoDialer, connection: MongoConnection, purpose: SessionPurpose) {
+    init(dialer: MongoDialer, connection: MongoConnection) {
         self.dialer = dialer
         self.connection = connection
-        self.purpose = purpose
+        purpose = dialer.purpose
     }
 
     var isAlive: Bool { !isClosed && connection.socket.isOpen }
     var server: ServerDescription { connection.server }
+    /// Nobody knows it of the next connection until it opens.
+    var guarantee: ReadOnlyGuarantee { isAlive ? connection.guarantee : .unchecked }
+
+    func recognize(_ product: MongoProduct) { self.product = product }
 
     /// Says that reads do not go where `readPreference` asks. One connection serves reads and writes, and only the primary
     /// takes writes.
@@ -129,7 +135,7 @@ actor MongoLink {
             }
         }
         defer { timer?.cancel() }
-        let operation = Operation(link: self, id: id, deadline: timeout.map { .now + $0 })
+        let operation = Operation(link: self, id: id, deadline: timeout.map { .now + $0 }, product: product)
         do {
             return try await withTaskCancellationHandler {
                 try await work(operation)
@@ -159,8 +165,8 @@ actor MongoLink {
         running?.interruption = reason
         running?.opening?.cancel()
         guard running?.isInterruptible == true else { return }
-        running?.stopper = Task { [dialer, connection] in
-            let isStopping = try? await withTimeout(Self.stopTimeout, "") { try await dialer.stopWork(of: connection) }
+        running?.stopper = Task { [dialer, connection, product] in
+            let isStopping = try? await withTimeout(Self.stopTimeout, "") { try await dialer.stopWork(of: connection, in: product) }
             if isStopping == true { try? await Task.sleep(for: Self.stopTimeout) }
             // Cancelled when the reply arrives. Servers stop the work of clients that hang up.
             if !Task.isCancelled { connection.socket.close() }
@@ -214,7 +220,10 @@ actor MongoLink {
         case .success(let reply):
             let document = reply.document
             if WriteOutcome.tellsThatThePrimaryMoved(document) { primaryMoved = true }
-            if effect == .write, let failure = WriteOutcome.interruption(in: document) { throw WriteOutcome.unknown(because: failure, in: document) }
+            if effect == .write, let failure = WriteOutcome.interruption(in: document) {
+                let mayGoOn = connection.server.role == .router && running?.interruption != nil
+                throw WriteOutcome.unknown(because: failure, in: document, mayGoOn: mayGoOn)
+            }
             guard let failure = ServerFailure(reply: document) else { return reply }
             // Whatever the server says after being told to stop, it is because of that.
             if effect == .read || effect == .harmless || effect == .counted, let interruption = running?.interruption { throw interruption }
@@ -277,8 +286,8 @@ actor MongoLink {
         guard !connection.socket.isOpen || isMisplaced else { return }
         guard case .interactive = purpose else { throw DBError.connection("The server closed the connection.") }
 
-        let opening = Task { [dialer, connection, purpose] in
-            try await dialer.reopen(after: connection.server, purpose: purpose)
+        let opening = Task { [dialer, connection] in
+            try await dialer.reopen(after: connection.server)
         }
         running?.opening = opening
         defer { running?.opening = nil }
@@ -321,36 +330,3 @@ actor MongoLink {
     }
 }
 
-private extension MongoDialer {
-    /// Behind a tunnel, other members cannot be reached from here.
-    var canFollowPrimary: Bool { config.ssh == nil && !options.isDirect }
-
-    /// The primary of a replica set may be another server by now.
-    func reopen(after server: ServerDescription, purpose: SessionPurpose) async throws -> (MongoDialer, MongoConnection) {
-        guard canFollowPrimary, server.replicaSet != nil else { return (self, try await open()) }
-        var known = config
-        known.hosts = [endpoint] + (config.usesSRV ? [] : config.hosts) + server.members
-        let host = try await MongoTopology.selectServer(for: known, purpose: purpose, connectTimeout: connectTimeout)
-        guard host != endpoint else { return (self, try await open()) }
-        let dialer = try MongoDialer(config: config, endpoint: host, tlsServerName: host.host, connectTimeout: connectTimeout)
-        return (dialer, try await dialer.open())
-    }
-
-    /// Finds what a connection is doing and stops it, from another connection (ENG-3).
-    /// - Returns: False when the server gives no way to do it.
-    func stopWork(of connection: MongoConnection) async throws -> Bool {
-        guard let id = connection.server.connectionID else { return false }
-        let helper = try await open()
-        defer { helper.socket.close() }
-        // Behind a load balancer it could be another server, where the same number is somebody else.
-        guard helper.server.processID == connection.server.processID else { return false }
-        // https://www.mongodb.com/docs/manual/reference/operator/aggregation/currentOp/
-        let scope: MongoDocument = helper.server.role == .router ? ["localOps": true] : [:]
-        let reply = try await helper.socket.run([
-            "aggregate": 1, "pipeline": [["$currentOp": .document(scope)], ["$match": ["connectionId": .int64(id)]]], "cursor": [:],
-        ])
-        let operations = (reply["cursor"]?.documentValue?["firstBatch"]?.arrayValue ?? []).compactMap { $0.documentValue?["opid"] }
-        for operation in operations { _ = try await helper.socket.run(["killOp": 1, "op": operation]) }
-        return !operations.isEmpty
-    }
-}

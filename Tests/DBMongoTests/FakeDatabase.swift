@@ -33,17 +33,20 @@ actor FakeDatabase {
     var version = "8.0.4"
     var snapshots = Snapshots()
     var surroundings = Surroundings()
+    /// Of the services of Atlas and others.
+    var service = Service()
     /// Extra fields of `hello`, such as `hosts`.
     private var hello: MongoDocument = [:]
     private var overrides: [String: FakeServer.Action] = [:]
 
     private var loggedIn: Set<Int> = []
     private var logins: [Int: ServerSCRAM] = [:]
+    private(set) var applicationNames: [Int: String] = [:]
     private var cursors: [Int64: (collection: String, rest: ArraySlice<MongoDocument>, session: MongoValue?)] = [:]
     private var lastCursor: Int64 = 1 << 40
     private var transaction: (session: MongoValue, before: [String: [MongoDocument]])?
     private(set) var committedTransactions = 0
-    private var slowOperations: [Int32: (connection: Int, continuation: CheckedContinuation<Void, Never>)] = [:]
+    private(set) var slowOperations: [Int32: (connection: Int, continuation: CheckedContinuation<Void, Never>)] = [:]
     private(set) var killedOperations: [Int32] = []
 
     init(role: Role = .standalone, user: User? = nil, collections: [String: [MongoDocument]] = [:]) {
@@ -73,7 +76,9 @@ actor FakeDatabase {
         overrides[collection.map { "\(command) \($0)" } ?? command] = action
     }
 
-    nonisolated func start() async throws -> FakeServer { try await FakeServer { await self.handle($0) } }
+    func configure(_ change: @Sendable (inout Service) -> Void) { change(&service) }
+
+    nonisolated func start(identity: SecIdentity? = nil) async throws -> FakeServer { try await FakeServer(identity: identity) { await self.handle($0) } }
 
     // MARK: Dispatch
 
@@ -102,6 +107,11 @@ actor FakeDatabase {
         let command = request.command
         switch request.name {
         case "isMaster": return describe(request)
+        case "hello": return try describeThroughLoadBalancer(describe(request), request)
+        case "authenticate":
+            guard service.logsInWithCertificate(request) else { throw Failure(code: 18, name: "AuthenticationFailed", message: "Authentication failed.") }
+            loggedIn.insert(request.connection)
+            return ["dbname": "$external", "user": "CN=ana", "ok": .double(1)]
         case "saslStart", "saslContinue": return try login(request)
         default: break
         }
@@ -118,7 +128,9 @@ actor FakeDatabase {
         let collection = command.first?.value.stringValue ?? ""
         switch request.name {
         case "ping": return ["ok": .double(1)]
-        case "buildInfo": return ["version": .string(version), "gitVersion": "abc", "ok": .double(1)]
+        case "buildInfo": return MongoDocument([.init(key: "version", value: .string(version))] + service.buildInfo.fields + [.init(key: "ok", value: .double(1))])
+        case "connectionStatus": return try status(command)
+        case "currentOp": return try ownOperations(request)
         case "listDatabases":
             guard request.database == "admin" else { throw Failure(code: 13, name: "Unauthorized", message: "listDatabases may only be run against the admin database.") }
             return ["databases": [["name": "shop"], ["name": "admin"]], "ok": .double(1)]
@@ -160,7 +172,7 @@ actor FakeDatabase {
         case "delete": return try write(command) { try delete(command, collection) }
         case "commitTransaction", "abortTransaction": return try finishTransaction(request)
         case "killOp":
-            guard request.database == "admin", case .int32(let id) = command["op"] else { throw Failure(code: 13, name: "Unauthorized", message: "admin only") }
+            guard request.database == "admin", let id = operationNumber(command["op"]) else { throw Failure(code: 13, name: "Unauthorized", message: "admin only") }
             killedOperations.append(id)
             slowOperations.removeValue(forKey: id)?.continuation.resume()
             return ["info": "attempting to kill op", "ok": .double(1)]
@@ -175,6 +187,7 @@ actor FakeDatabase {
     }
 
     private func describe(_ request: FakeServer.Request) -> MongoDocument {
+        applicationNames[request.connection] = request.command["client"]?.documentValue?["application"]?.documentValue?["name"]?.stringValue
         var reply: MongoDocument = [
             "helloOk": true, "ismaster": .bool(role != .secondary),
             "topologyVersion": ["processId": .objectID(processID), "counter": .int64(0)],
@@ -199,7 +212,7 @@ actor FakeDatabase {
     }
 
     private let processID = MongoObjectID.generate()
-    private func connectionID(_ index: Int) -> Int32 { Int32(100 + index) }
+    func connectionID(_ index: Int) -> Int32 { Int32(100 + index) }
 
     // MARK: Login
 
@@ -287,6 +300,9 @@ actor FakeDatabase {
         if stages.first?.first?.key == "$currentOp" {
             guard request.database == "admin", request.command.first?.value == 1 else { throw Failure(code: 73, name: "InvalidNamespace", message: "$currentOp") }
             let wanted = stages.last?["$match"]?.documentValue?["connectionId"]?.integerValue
+            if let operations = try serviceOperations(stages) {
+                return cursorReply(operations[...], id: 0, namespace: "admin.$cmd.aggregate")
+            }
             let running = slowOperations.filter { wanted == Int64(connectionID($0.value.connection)) }
                 .map { MongoDocument(dictionaryLiteral: ("type", "op"), ("opid", .int32($0.key)), ("connectionId", .int32(connectionID($0.value.connection)))) }
             return cursorReply(running[...], id: 0, namespace: "admin.$cmd.aggregate")

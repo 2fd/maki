@@ -25,6 +25,11 @@ final class StubPolicies: AgentPolicyProviding {
     init(_ policy: AgentPolicy) { self.policy = Mutex(policy) }
     func currentPolicy() async -> AgentPolicy { policy.withLock { $0 } }
     func change(_ body: (inout AgentPolicy) -> Void) { policy.withLock { body(&$0) } }
+    let alarms = Mutex<[AgentAlarm]>([])
+    func pause(because alarm: AgentAlarm) async {
+        alarms.withLock { $0.append(alarm) }
+        change { $0.isPaused = true }
+    }
 }
 
 /// Stands for a window with a question. The test answers it, or it closes when its task is cancelled.
@@ -133,46 +138,85 @@ final class StubSessions: SessionProviding {
     private struct State {
         var opened: [OpenedSession] = []
         var onOpen: @Sendable () async throws -> Void = {}
+        var onMark: @Sendable (ConnectionConfig) throws -> ConnectionConfig = { $0 }
         var onExecute: Execute = { _, _ in [ResultSet(columns: [ResultColumn(name: "n", typeName: "int8", kind: .integer)], rows: [[.int(1)]], commandTag: "SELECT 1")] }
         var onList: @Sendable () async throws -> [ObjectInfo] = { [] }
         var structure: ObjectStructure?
         var databases: [String] = []
+        var guarantee = ReadOnlyGuarantee.unchecked
+        /// Only for BigQuery. `nil` gives sessions that cannot estimate.
+        var onEstimate: Estimate? = { _ in QueryEstimate(scan: .atMost(3 << 20), billingProject: "acme", region: "EU", kind: .read, statementType: "SELECT") }
     }
+    typealias Estimate = @Sendable (String) async throws -> QueryEstimate
     private let state = Mutex(State())
 
     var opened: [OpenedSession] { state.withLock { $0.opened } }
+    func onMark(_ body: @escaping @Sendable (ConnectionConfig) throws -> ConnectionConfig) { state.withLock { $0.onMark = body } }
+    func marked(_ config: ConnectionConfig) async throws -> ConnectionConfig { try state.withLock { $0.onMark }(config) }
     func onOpen(_ body: @escaping @Sendable () async throws -> Void) { state.withLock { $0.onOpen = body } }
     func onExecute(_ body: @escaping Execute) { state.withLock { $0.onExecute = body } }
     func onList(_ body: @escaping @Sendable () async throws -> [ObjectInfo]) { state.withLock { $0.onList = body } }
     func set(structure: ObjectStructure) { state.withLock { $0.structure = structure } }
     func set(databases: [String]) { state.withLock { $0.databases = databases } }
+    func set(guarantee: ReadOnlyGuarantee) { state.withLock { $0.guarantee = guarantee } }
+    func onEstimate(_ body: Estimate?) { state.withLock { $0.onEstimate = body } }
 
     func openSession(for config: ConnectionConfig, purpose: SessionPurpose) async throws -> any DatabaseSession {
-        let session = state.withLock { state in
-            let session = StubSession(engine: config.engine, purpose: purpose, database: config.database, execute: state.onExecute,
-                                      list: state.onList, structure: state.structure, databases: state.databases)
+        let (session, canEstimate) = state.withLock { state in
+            let session = StubSession(engine: config.engine, purpose: purpose, database: config.database, execute: state.onExecute, estimate: state.onEstimate,
+                                      list: state.onList, structure: state.structure, databases: state.databases, guarantee: state.guarantee)
             state.opened.append(OpenedSession(config: config, purpose: purpose, session: session))
-            return session
+            return (session, state.onEstimate != nil)
         }
         try await state.withLock { $0.onOpen }()
-        return session
+        return canEstimate ? session : PlainSession(session)
     }
 }
 
-actor StubSession: DatabaseSession {
+/// Without anything that the other session can do besides being one, as a wrapper that forgets something.
+final class PlainSession: DatabaseSession {
+    private let base: StubSession
+    init(_ base: StubSession) { self.base = base }
+
+    var engine: Engine { base.engine }
+    var purpose: SessionPurpose { base.purpose }
+    var serverInfo: ServerInfo { get async { await base.serverInfo } }
+    var currentDatabase: String? { get async { await base.currentDatabase } }
+    var isAlive: Bool { get async { await base.isAlive } }
+    func execute(_ text: String, options: ExecuteOptions) async throws -> [ResultSet] { try await base.execute(text, options: options) }
+    func cancel() async {}
+    func ping() async throws {}
+    func close() async { await base.close() }
+    func listDatabases() async throws -> [String] { [] }
+    func useDatabase(_ name: String) async throws {}
+    func listSchemas() async throws -> [String] { [] }
+    func listObjects(schema: String?) async throws -> [ObjectInfo] { [] }
+    func describe(_ object: ObjectRef) async throws -> ObjectStructure { try await base.describe(object) }
+    func browse(_ request: BrowseRequest) async throws -> ResultSet { try await base.browse(request) }
+    func count(_ object: ObjectRef, filter: RowFilter) async throws -> RowCount { try await base.count(object, filter: filter) }
+    func preview(_ changes: ChangeSet) async throws -> [String] { [] }
+    func apply(_ changes: ChangeSet) async throws {}
+}
+
+actor StubSession: QueryEstimating {
     nonisolated let engine: Engine
     nonisolated let purpose: SessionPurpose
     private let body: StubSessions.Execute
     private let list: @Sendable () async throws -> [ObjectInfo]
     private let structure: ObjectStructure?
     private let databases: [String]
+    private let estimating: StubSessions.Estimate?
+    let readOnlyGuarantee: ReadOnlyGuarantee
+    private(set) var estimated: [String] = []
     private(set) var executed: [(text: String, options: ExecuteOptions)] = []
     private(set) var described: [ObjectRef] = []
     private(set) var currentDatabase: String?
     private(set) var closeCount = 0
 
-    init(engine: Engine, purpose: SessionPurpose, database: String?, execute: @escaping StubSessions.Execute, list: @escaping @Sendable () async throws -> [ObjectInfo],
-         structure: ObjectStructure?, databases: [String]) {
+    init(engine: Engine, purpose: SessionPurpose, database: String?, execute: @escaping StubSessions.Execute, estimate: StubSessions.Estimate? = nil,
+         list: @escaping @Sendable () async throws -> [ObjectInfo], structure: ObjectStructure?, databases: [String], guarantee: ReadOnlyGuarantee = .unchecked) {
+        estimating = estimate
+        readOnlyGuarantee = guarantee
         self.engine = engine
         self.purpose = purpose
         currentDatabase = database
@@ -188,6 +232,11 @@ actor StubSession: DatabaseSession {
     func execute(_ text: String, options: ExecuteOptions) async throws -> [ResultSet] {
         executed.append((text, options))
         return try await body(text, options)
+    }
+    func estimate(_ text: String) async throws -> QueryEstimate {
+        estimated.append(text)
+        guard let estimating else { throw DBError.unsupported("Not in the stub.") }
+        return try await estimating(text)
     }
     func cancel() async {}
     func ping() async throws {}

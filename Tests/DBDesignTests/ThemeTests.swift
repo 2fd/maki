@@ -30,8 +30,8 @@ struct ThemeTests {
         }
     }
 
-    @Test(arguments: Engine.allCases) func engineTilesAreReadable(engine: Engine) {
-        let color = EngineIcon.color(of: engine)
+    @Test(arguments: ServiceKind.allCases) func engineTilesAreReadable(kind: ServiceKind) {
+        let color = EngineIcon.color(of: kind)
         #expect(contrast(color.light, blend(color.light, over: Palette.surfaceBar.light, alpha: color.tint.lightAlpha)) >= 4.5)
         #expect(contrast(color.dark, blend(color.dark, over: Palette.surfaceBar.dark, alpha: color.tint.darkAlpha)) >= 4.5)
     }
@@ -47,7 +47,7 @@ struct ThemeTests {
         let styles = ConnectionEnvironment.allCases.map(EnvironmentStyle.init)
         #expect(Set(styles.map(\.label)).count == styles.count)
         #expect(Set(styles.map(\.symbol)).count == styles.count)
-        #expect(Set(Engine.allCases.map(EngineIcon.monogram)).count == Engine.allCases.count)
+        #expect(Set(ServiceKind.allCases.map(EngineIcon.monogram)).count == ServiceKind.allCases.count)
         #expect(EnvironmentStyle(.production).color == Palette.danger)
     }
 

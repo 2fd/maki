@@ -1,6 +1,7 @@
 import DBCore
 import Darwin
 import Foundation
+import System
 
 /// Listens on the agent socket and gives each client to the broker (SEC-1, SEC-4).
 ///
@@ -44,7 +45,10 @@ public actor AgentServer {
     private var arrivals = 0
     private var acceptLoop: Task<Void, Never>?
 
-    public init(broker: AgentBroker, inspector: any PeerInspecting = PeerInspector(), limits: Limits = Limits()) {
+    /// - Parameter isOpenDatabase: whether a session of this process has that very file open. The files that clients send stay open meanwhile, because
+    ///   closing them would take away the locks of the session. It is for the whole process, and for `OpenDatabases.close` too.
+    public init(broker: AgentBroker, inspector: any PeerInspecting = PeerInspector(), limits: Limits = Limits(), isOpenDatabase: (@Sendable (FileDescriptor) -> Bool)? = nil) {
+        if let isOpenDatabase { OpenDatabases.use(isOpenDatabase) }
         self.broker = broker
         self.inspector = inspector
         self.limits = limits

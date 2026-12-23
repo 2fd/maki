@@ -2,17 +2,18 @@ import Foundation
 
 /// Translates between `TLSConfig` and the names each ecosystem uses (CON-4).
 enum TLSParameters {
-    /// SQL servers negotiate TLS, so trying it costs nothing. The others cannot: the port either speaks TLS or it does not.
+    /// Trying it is only for servers that negotiate it: see `Engine.negotiatesTLS`.
     static func defaultMode(for engine: Engine, host: HostPort) -> TLSMode {
-        engine.isSQL && !host.isLoopback ? .prefer : .disable
+        if engine.negotiatesTLS { return host.isLoopback ? .disable : .prefer }
+        // Atlas has no port without TLS, and the options of `mongosh` that say so are easy to leave out of what is copied.
+        return engine == .mongodb && host.host.lowercased().hasSuffix(".mongodb.net") ? .verifyFull : .disable
     }
 
     static func take(from parameters: inout ConnectionParameters, engine: Engine, scheme: ConnectionScheme?, host: HostPort,
-                     notes: inout [String]) -> TLSConfig {
+                     notes: inout [String], missing: inout Set<MissingField>) -> TLSConfig {
         var requested = takeRequestedMode(from: &parameters, notes: &notes)
         var caPath = parameters.take("sslrootcert", "sslca", "tlscafile", "sslcacerts", "serversslcert")
-        // libpq: `sslrootcert=system` means the system roots and forces full verification.
-        if caPath == "system" { (caPath, requested) = (nil, (.verifyFull, false)) }
+        if let path = caPath { (caPath, requested) = authority(path, requested, host, &notes, &missing) }
 
         let impliesTLS = scheme?.impliesTLS == true
         var mode = requested?.mode ?? (impliesTLS ? .verifyFull : caPath != nil ? .verifyCA : defaultMode(for: engine, host: host))
@@ -21,13 +22,37 @@ enum TLSParameters {
         // libpq: with a CA, `require` is the same as `verify-ca`.
         let isRaised = engine == .postgres && caPath != nil && requested?.isPlainRequire == true
         if isRaised { mode = .verifyCA }
-        mode = takeVerificationFlags(from: &parameters, mode: mode)
+        mode = takeVerificationFlags(from: &parameters, mode: mode, isOff: mode == .disable && requested?.mode == .disable, hasOwnAuthority: caPath != nil)
         if isRaised, mode == .verifyCA {
             notes.append("The connection string names a CA certificate, so TLS is set to verify-ca instead of require, as in psql.")
         } else if caPath != nil, mode == .prefer || mode == .require {
             notes.append("The CA certificate is only checked with the TLS modes verify-ca and verify-full.")
         }
         return TLSConfig(mode: mode, caCertificatePath: caPath)
+    }
+
+    /// The file with the CA, or `nil` when its certificates are already here.
+    private static func authority(_ path: String, _ requested: (mode: TLSMode, isPlainRequire: Bool)?, _ host: HostPort, _ notes: inout [String],
+                                  _ missing: inout Set<MissingField>) -> (path: String?, requested: (mode: TLSMode, isPlainRequire: Bool)?) {
+        // With the authorities of everybody, only the name in the certificate says who the server is.
+        let checksAll = (mode: TLSMode.verifyFull, isPlainRequire: false)
+        let isUnchecked = requested.map { [.disable, .require].contains($0.mode) && !$0.isPlainRequire } ?? false
+        // libpq: `sslrootcert=system` means the system roots and forces full verification.
+        if path == "system" { return (nil, checksAll) }
+        if KnownAuthority.isSystem(path) {
+            notes.append("The text names the public certificates of a system. The ones of this Mac are used instead.")
+            return (nil, isUnchecked ? requested : checksAll)
+        }
+        if KnownAuthority.isAmazon(path, for: host) {
+            notes.append("The certificates of Amazon for this server come with the app, so the file is not needed.")
+            return (nil, isUnchecked ? requested : checksAll)
+        }
+        let whole = FilePath.expandingHome(path)
+        if !FilePath.isWhole(whole), !isUnchecked {
+            missing.insert(.caCertificate)
+            notes.append("The path of the CA certificate is relative to a folder that only the project knows. Choose the file.")
+        }
+        return (whole, requested)
     }
 
     /// `isPlainRequire` is false when the text also says not to check the certificate, as `no-verify` does.
@@ -66,18 +91,28 @@ enum TLSParameters {
         }
     }
 
-    private static func takeVerificationFlags(from parameters: inout ConnectionParameters, mode: TLSMode) -> TLSMode {
-        let verifies = parameters.takeFlag("verifyservercertificate")
+    /// - Parameters:
+    ///   - isOff: the text turns TLS off. The checks that it asks for as well stay in the parameters, and `parameterProblems` stops the connection.
+    ///   - hasOwnAuthority: with the authorities of everybody, the certificate says nothing without its name.
+    private static func takeVerificationFlags(from parameters: inout ConnectionParameters, mode: TLSMode, isOff: Bool, hasOwnAuthority: Bool) -> TLSMode {
+        let verifies = parameters.takeFlag("verifyservercertificate"), rejects = parameters.takeFlag("rejectunauthorized"), checksName = parameters.takeFlag("sslcheckhostname")
         let requirement = parameters.take("sslcertreqs")?.lowercased() ?? ""
-        let insecure = [parameters.takeFlag("tlsinsecure"), parameters.takeFlag("tlsallowinvalidcertificates"),
-                        parameters.takeFlag("trustservercertificate"), verifies.map(!)].contains(true)
+        let isUnchecked = [parameters.takeFlag("tlsinsecure"), parameters.takeFlag("tlsallowinvalidcertificates"),
+                           parameters.takeFlag("trustservercertificate"), verifies.map(!), rejects.map(!)].contains(true)
             || requirement.hasSuffix("none") || requirement.hasSuffix("optional")
-        let anyHostname = parameters.takeFlag("tlsallowinvalidhostnames") == true || parameters.takeFlag("sslcheckhostname") == false
+        let isAnyName = parameters.takeFlag("tlsallowinvalidhostnames") == true || checksName == false
+        guard !isOff else { return .disable }
+
+        // PyMySQL, the clients of TiDB and the ones of MariaDB.
+        let identity = [parameters.takeFlag("sslverifyidentity"), parameters.takeFlag("sslverifyservercert"), rejects, checksName].contains(true)
+        let certificate = [parameters.takeFlag("sslverifycert"), verifies].contains(true) || requirement.hasSuffix("required")
+        // Of two that say the opposite, the one that protects.
+        if identity { return .verifyFull }
+        if certificate { return (hasOwnAuthority && mode != .verifyFull) || isAnyName ? .verifyCA : .verifyFull }
         switch mode {
-        case .disable: return .disable
-        case .prefer, .require: return verifies == true && !insecure ? .verifyCA : mode
-        case .verifyCA: return insecure ? .require : .verifyCA
-        case .verifyFull: return insecure ? .require : anyHostname ? .verifyCA : .verifyFull
+        case .disable, .prefer, .require: return mode
+        case .verifyCA: return isUnchecked ? .require : .verifyCA
+        case .verifyFull: return isUnchecked ? .require : isAnyName ? .verifyCA : .verifyFull
         }
     }
 
@@ -113,17 +148,20 @@ enum TLSParameters {
             case .verifyCA: result += [("tls", "true"), ("tlsAllowInvalidHostnames", "true")]
             case .verifyFull: if !usesSRV { result.append(("tls", "true")) }
             }
+        // They are not reached by their address.
+        case .sqlite, .bigquery: return []
         }
         // libpq, and `take`, would check the certificate that `require` does not.
         let isUncheckedCA = engine == .postgres && tls.mode == .require
         if let path = tls.caCertificatePath, !isUncheckedCA {
-            let key = switch engine {
+            let key: String? = switch engine {
             case .postgres, .memcached: "sslrootcert"
             case .mysql: "ssl-ca"
             case .redis: "ssl_ca_certs"
             case .mongodb: "tlsCAFile"
+            case .sqlite, .bigquery: nil
             }
-            result.append((key, path))
+            if let key { result.append((key, path)) }
         }
         return result
     }

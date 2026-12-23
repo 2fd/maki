@@ -1,4 +1,3 @@
-import CryptoKit
 import DBCore
 import Foundation
 import Security
@@ -9,19 +8,41 @@ import Security
 /// database client applies them: Apple's extra rules for web servers (825 days at most, mandatory key usage) reject
 /// the certificates that MySQL generates and those made by following the PostgreSQL manual.
 struct CertificateVerifier: Sendable {
+    /// As `caCertificatePath`, the authorities of macOS. It is a name of libpq (PG-2), not a file.
+    static let systemAuthorities = "system"
+
+    private enum Authorities {
+        case system
+        case file([Data])
+        /// The ones of Amazon, which its databases use without saying it (PG-3).
+        case amazon([Data])
+    }
+
     private let checksChain: Bool
     /// Name to match, or `nil` when only the chain matters.
     private let serverName: String?
-    private let customAuthorities: [Data]?
+    private let authorities: Authorities
 
-    init(_ config: TLSConfig, serverName: String) throws(DBError) {
+    /// - Parameter amazonAuthorities: Only replaced by tests.
+    init(_ config: TLSConfig, serverName: String, amazonAuthorities: [Data] = AmazonAuthorities.certificates) throws(DBError) {
         checksChain = config.mode == .verifyCA || config.mode == .verifyFull
         self.serverName = config.mode == .verifyFull ? serverName : nil
         if config.mode == .verifyFull, serverName.isEmpty { throw .tls("A host name is required to verify the server certificate.") }
-        if checksChain, let path = config.caCertificatePath, !path.isEmpty {
-            customAuthorities = try PEMCertificates.load(path: path)
+        let path = config.caCertificatePath ?? ""
+        // Anybody can get a certificate of a public authority: without the name, it says nothing. libpq refuses it too.
+        guard config.mode == .verifyFull || path != Self.systemAuthorities && (config.mode != .verifyCA || !KnownAuthority.isSystem(path)) else {
+            throw .tls("The CA certificates of the system only protect with the TLS mode verify-full.")
+        }
+        if path == Self.systemAuthorities {
+            authorities = .system
+        } else if checksChain, !path.isEmpty {
+            authorities = .file(try PEMCertificates.load(path: path))
         } else {
-            customAuthorities = nil
+            // Any public certificate would be enough, and the ones of these servers are private.
+            guard config.mode != .verifyCA || !AmazonDatabaseHost.needsOwnAuthority(serverName) else {
+                throw .tls("The certificates of Amazon for this region do not come with the app. Choose their CA certificate file.")
+            }
+            authorities = checksChain && AmazonDatabaseHost.isCovered(serverName) ? .amazon(amazonAuthorities) : .system
         }
     }
 
@@ -29,12 +50,31 @@ struct CertificateVerifier: Sendable {
     func problem(with trust: SecTrust) -> DBError? {
         guard checksChain else { return nil }
         guard let leaf = Self.leafCertificate(of: trust) else { return .tls("The server did not present a certificate.") }
-        if let customAuthorities {
-            return problem(with: trust, leaf: leaf, authorities: customAuthorities)
+        switch authorities {
+        case .system:
+            return problem(withPublic: trust, leaf: leaf)?.error
+        case .file(let certificates):
+            return problem(with: trust, leaf: leaf, authorities: certificates)?.error
+        case .amazon(let certificates):
+            guard let problem = problem(with: trust, leaf: leaf, authorities: certificates) else { return nil }
+            // RDS Proxy has a certificate of a public authority. Those are only enough with the name (verify-full).
+            guard serverName != nil, problem.isUnknownAuthority else { return problem.error }
+            guard SecTrustSetAnchorCertificates(trust, nil) == errSecSuccess, SecTrustSetAnchorCertificatesOnly(trust, false) == errSecSuccess,
+                  SecTrustSetNetworkFetchAllowed(trust, true) == errSecSuccess else { return Self.unchecked.error }
+            return self.problem(withPublic: trust, leaf: leaf)?.error
         }
-        guard SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, serverName as CFString?)) == errSecSuccess else {
-            return .tls("The server certificate could not be checked.")
-        }
+    }
+
+    private struct Problem {
+        let error: DBError
+        /// Another set of authorities could accept the certificate.
+        var isUnknownAuthority = false
+    }
+
+    private static let unchecked = Problem(error: .tls("The server certificate could not be checked."))
+
+    private func problem(withPublic trust: SecTrust, leaf: SecCertificate) -> Problem? {
+        guard SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, serverName as CFString?)) == errSecSuccess else { return Self.unchecked }
         return evaluate(trust, leaf: leaf)
     }
 
@@ -42,30 +82,26 @@ struct CertificateVerifier: Sendable {
         (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first
     }
 
-    static func fingerprint(of certificate: SecCertificate) -> Data {
-        Data(SHA256.hash(data: SecCertificateCopyData(certificate) as Data))
-    }
-
-    private func problem(with trust: SecTrust, leaf: SecCertificate, authorities: [Data]) -> DBError? {
+    private func problem(with trust: SecTrust, leaf: SecCertificate, authorities: [Data]) -> Problem? {
         let anchors = authorities.compactMap { SecCertificateCreateWithData(nil, $0 as CFData) }
         guard !anchors.isEmpty,
               SecTrustSetPolicies(trust, SecPolicyCreateBasicX509()) == errSecSuccess,
               SecTrustSetAnchorCertificates(trust, anchors as CFArray) == errSecSuccess,
               SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
               SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess
-        else { return .tls("The server certificate could not be checked.") }
+        else { return Self.unchecked }
         if let problem = evaluate(trust, leaf: leaf) { return problem }
         let names = CertificateNames(leaf)
-        guard names.allowsServerUse else { return .tls("The server certificate is not meant for servers.") }
-        if let serverName, !names.matches(serverName) { return .tls(Self.nameMismatch(serverName, names)) }
+        guard names.allowsServerUse else { return Problem(error: .tls("The server certificate is not meant for servers.")) }
+        if let serverName, !names.matches(serverName) { return Problem(error: .tls(Self.nameMismatch(serverName, names))) }
         return nil
     }
 
-    private func evaluate(_ trust: SecTrust, leaf: SecCertificate) -> DBError? {
+    private func evaluate(_ trust: SecTrust, leaf: SecCertificate) -> Problem? {
         var error: CFError?
         if SecTrustEvaluateWithError(trust, &error) { return nil }
         let code = error.map { OSStatus(truncatingIfNeeded: CFErrorGetCode($0)) } ?? errSecNotTrusted
-        return .tls(message(for: code, leaf: leaf))
+        return Problem(error: .tls(message(for: code, leaf: leaf)), isUnknownAuthority: code == errSecNotTrusted || code == errSecCreateChainFailed)
     }
 
     private func message(for code: OSStatus, leaf: SecCertificate) -> String {
@@ -82,16 +118,19 @@ struct CertificateVerifier: Sendable {
         case errSecHostNameMismatch:
             if let serverName { return Self.nameMismatch(serverName, CertificateNames(leaf)) }
         case errSecNotTrusted, errSecCreateChainFailed:
-            return customAuthorities == nil
-                ? "The server certificate is not signed by an authority that this Mac trusts. Choose its CA certificate file."
-                : "The server certificate is not signed by the chosen CA certificate."
+            return switch authorities {
+            case .system: "The server certificate is not signed by an authority that this Mac trusts. Choose its CA certificate file."
+            case .file: "The server certificate is not signed by the chosen CA certificate."
+            case .amazon where serverName == nil: "The server certificate is not signed by the authorities of Amazon RDS. "
+                + "If this is an RDS Proxy, use the TLS mode verify-full."
+            case .amazon: "The server certificate is not signed by Amazon RDS nor by an authority that this Mac trusts. Choose its CA certificate file."
+            }
         default:
             break
         }
         let reason = SecCopyErrorMessageString(code, nil) as String? ?? "error \(code)"
-        return customAuthorities == nil
-            ? "macOS rejected the server certificate: \(reason) Choose its CA certificate file to use the standard checks."
-            : "The server certificate was rejected: \(reason)"
+        if case .file = authorities { return "The server certificate was rejected: \(reason)" }
+        return "macOS rejected the server certificate: \(reason) Choose its CA certificate file to use the standard checks."
     }
 
     private static func nameMismatch(_ serverName: String, _ names: CertificateNames) -> String {
@@ -161,6 +200,8 @@ struct CertificateNames {
 /// An IP address by value, so that the different spellings of an IPv6 address compare equal.
 struct IPAddress: Equatable {
     private let bytes: [UInt8]
+
+    var isLoopback: Bool { bytes.count == 4 ? bytes[0] == 127 : bytes.dropLast().allSatisfy { $0 == 0 } && bytes.last == 1 }
 
     init?(_ text: String) {
         var text = text

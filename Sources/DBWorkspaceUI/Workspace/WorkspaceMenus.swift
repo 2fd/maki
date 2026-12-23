@@ -42,6 +42,7 @@ public struct WorkspaceMenus: Commands {
             item(.previousPage)
             item(.nextPage)
             item(.lastPage)
+            if workspace?.context.chargesForReading == true { item(.countRows) }
             Divider()
             item(.refresh)
             item(.reconnect)

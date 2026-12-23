@@ -62,6 +62,8 @@ struct ScriptOrigin {
 
     /// The dialect that explains the text, if the other one explains almost nothing.
     private static func guess(from text: String) -> SQLDialect? {
+        // Every tool for SQLite starts with `PRAGMA foreign_keys=OFF`, and nobody else has this word.
+        if SQLLexer.tokenize(text, dialect: .sqlite).first(where: { !$0.isTrivia && !$0.isSymbol(";") })?.keyword == "PRAGMA" { return .sqlite }
         let postgres = SQLLexer.tokenize(text, dialect: .postgres).reduce(0) { $0 + postgresEvidence($1) }
         let mysql = SQLLexer.tokenize(text, dialect: .mysql).reduce(0) { $0 + mysqlEvidence($1) }
         if postgres > 4 * mysql { return .postgres }

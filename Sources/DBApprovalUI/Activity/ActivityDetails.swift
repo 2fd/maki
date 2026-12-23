@@ -39,6 +39,10 @@ struct ActivityDetails: Codable, Hashable, Sendable {
     /// The user approved it, and stopped it before its end.
     var wasStopped: Bool?
     var transfer: Transfer?
+    /// What it read, and what it was going to read (BQ-2, D1-4).
+    var usage: AuditRecord.Usage?
+    /// What `ServiceKind` calls it. The entry only has the engine, and D1 and Turso have the one of a file.
+    var service: String?
 
     init(kind: Kind, peer: PeerIdentity, reason: String? = nil, denial: DenialReason? = nil, wasApproved: Bool? = nil) {
         self.kind = kind
@@ -58,5 +62,7 @@ struct ActivityDetails: Codable, Hashable, Sendable {
         wasApproved = try? container.decodeIfPresent(Bool.self, forKey: .wasApproved)
         wasStopped = try? container.decodeIfPresent(Bool.self, forKey: .wasStopped)
         transfer = try? container.decodeIfPresent(Transfer.self, forKey: .transfer)
+        usage = try? container.decodeIfPresent(AuditRecord.Usage.self, forKey: .usage)
+        service = try? container.decodeIfPresent(String.self, forKey: .service)
     }
 }

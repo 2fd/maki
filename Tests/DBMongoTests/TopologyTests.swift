@@ -23,7 +23,7 @@ struct TopologyTests {
         let records = [SRVRecord(priority: 0, weight: 5, port: 27020, target: "one.db.example.com"), SRVRecord(priority: 0, weight: 5, port: 27017, target: "Two.db.example.com.")]
         let resolved = try MongoTopology.resolve(config, srv: records, txt: ["replicaSet=shop%2D1&authSource=people"])
         #expect(resolved.hosts == [HostPort(host: "one.db.example.com", port: 27020), HostPort(host: "two.db.example.com", port: 27017)])
-        #expect(!resolved.usesSRV && resolved.options == ["AuthSource": "mine", "replicaSet": "shop-1"])
+        #expect(!resolved.usesSRV && resolved.options["AuthSource"] == "mine" && resolved.options["replicaSet"] == "shop-1" && resolved.options["authSource"] == nil)
     }
 
     @Test(arguments: ["evil.com", "mongodb.net", "xmongodb.net", "cluster0.mongodb.net.evil.com", ""]) func refusesHostsOfOtherDomains(_ host: String) {
@@ -37,7 +37,7 @@ struct TopologyTests {
         #expect(try MongoTopology.resolve(srv("mongodb.local"), srv: [child], txt: []).hosts.count == 1)
     }
 
-    static let refusedTexts: [[String]] = [["authSource=a", "replicaSet=b"], ["tls=false"], ["authSource=a&ssl=false"], ["authSource"], ["authSource="], ["loadBalanced=true"]]
+    static let refusedTexts: [[String]] = [["authSource=a", "replicaSet=b"], ["tls=false"], ["authSource=a&ssl=false"], ["authSource"], ["authSource="], ["srvMaxHosts=1"]]
     @Test(arguments: refusedTexts) func refusesOtherOptions(_ text: [String]) {
         let record = SRVRecord(priority: 0, weight: 0, port: 27017, target: "a.mongodb.net")
         #expect(throws: DBError.self) { try MongoTopology.resolve(srv(), srv: [record], txt: text) }

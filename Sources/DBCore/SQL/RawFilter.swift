@@ -3,8 +3,32 @@ import Foundation
 /// Checks a `WHERE` body typed by the user, so that it stays inside the parentheses that wrap it (DAT-3).
 /// It is a guard against slips, not a sandbox: read-only sessions are enforced by the server.
 struct RawFilter {
+    /// What a dialect has besides strings in single quotes, names in double quotes, and `--` and `/* */` comments.
+    struct Syntax {
+        /// `# comment`
+        var hasHashComments = false
+        /// A backslash escapes the next character, in single and in double quotes.
+        var stringsHaveBackslashes = false
+        /// `` `name` ``
+        var hasBacktickNames = false
+        /// `` `na\`me` ``
+        var namesHaveBackslashes = false
+        /// `[name]`, which ends at the first bracket.
+        var hasBracketNames = false
+        /// `'''…'''` and `"""…"""`, and two quotes in a row are not an escape. A raw string, `r'…'`, ends in the same place as any other.
+        var hasTripleQuotes = false
+        /// `E'…'`
+        var hasEscapeStrings = false
+        /// `$tag$…$tag$`
+        var hasDollarQuotes = false
+        /// Strings separated by a line break are one, and the second one keeps the rules of the first.
+        var joinsStringsAcrossLines = false
+        /// What starts the name of a parameter. Nobody gives it a value, and in SQLite a parameter can have brackets in its name.
+        var parameterMarks: Set<Unicode.Scalar> = []
+    }
+
     private let text: Scalars
-    private let dialect: SQLDialect
+    private let syntax: Syntax
     private var index: Int
 
     /// The body without a leading `WHERE`, or `nil` when it is empty.
@@ -15,12 +39,12 @@ struct RawFilter {
             body = body.dropFirst(5).trimmingBlanks()
         }
         guard !body.isEmpty else { return nil }
-        var filter = RawFilter(text: whole[..<body.endIndex], dialect: dialect, index: body.startIndex)
+        var filter = RawFilter(text: whole[..<body.endIndex], syntax: dialect.writer.filterSyntax, index: body.startIndex)
         try filter.validate()
         return String(body)
     }
 
-    private init(text: Scalars, dialect: SQLDialect, index: Int) { self.text = text; self.dialect = dialect; self.index = index }
+    private init(text: Scalars, syntax: Syntax, index: Int) { self.text = text; self.syntax = syntax; self.index = index }
 
     private mutating func validate() throws {
         var openings: [Int] = []
@@ -35,19 +59,24 @@ struct RawFilter {
                 throw problem("A filter cannot contain “;”.", at: start)
             case "\0":
                 throw problem("A filter cannot contain a zero byte.", at: start)
-            case "#" where dialect == .mysql, "-" where peek(1) == "-", "/" where peek(1) == "*":
+            case "#" where syntax.hasHashComments, "-" where peek(1) == "-", "/" where peek(1) == "*":
                 // A comment could hide the closing parenthesis, and MySQL runs `/*! … */`.
                 throw problem("A filter cannot contain comments.", at: start)
             case "'":
-                try skipString(closedBy: "'", hasBackslashes: dialect == .mysql || isEscapeString(at: start))
+                try skipString(closedBy: "'", hasBackslashes: syntax.stringsHaveBackslashes || isEscapeString(at: start))
                 continue
             case "\"":
-                try skipString(closedBy: "\"", hasBackslashes: dialect == .mysql)
+                try skipString(closedBy: "\"", hasBackslashes: syntax.stringsHaveBackslashes)
                 continue
-            case "`" where dialect == .mysql:
-                try skipString(closedBy: "`", hasBackslashes: false)
+            case "`" where syntax.hasBacktickNames:
+                try skipString(closedBy: "`", hasBackslashes: syntax.namesHaveBackslashes)
                 continue
-            case "$" where dialect == .postgres && !isIdentifierPart(before: start):
+            case "[" where syntax.hasBracketNames:
+                guard let end = text[index...].firstIndex(of: "]") else { throw problem("A quote is not closed.", at: start) }
+                index = end
+            case let mark where syntax.parameterMarks.contains(mark) && !isIdentifierPart(before: start):
+                throw problem("A filter cannot have parameters. Write the value instead of “\(mark)”.", at: start)
+            case "$" where syntax.hasDollarQuotes && !isIdentifierPart(before: start):
                 try skipDollarQuote()
                 continue
             default:
@@ -62,7 +91,7 @@ struct RawFilter {
 
     /// `E'…'`, but not the end of a type name as in `date'2026-01-01'`.
     private func isEscapeString(at quote: Int) -> Bool {
-        quote > text.startIndex && (text[quote - 1] == "e" || text[quote - 1] == "E") && !isIdentifierPart(before: quote - 1)
+        syntax.hasEscapeStrings && quote > text.startIndex && (text[quote - 1] == "e" || text[quote - 1] == "E") && !isIdentifierPart(before: quote - 1)
     }
 
     private func isIdentifierPart(before position: Int) -> Bool {
@@ -73,24 +102,30 @@ struct RawFilter {
 
     private mutating func skipString(closedBy quote: Unicode.Scalar, hasBackslashes: Bool) throws {
         let start = index
-        index += 1
+        let isTriple = syntax.hasTripleQuotes && quote != "`" && peek(1) == quote && peek(2) == quote
+        index += isTriple ? 3 : 1
         while index < text.endIndex {
             if text[index] == "\\", hasBackslashes {
                 index += 2
             } else if text[index] != quote {
                 index += 1
-            } else if peek(1) == quote {
+            } else if isTriple {
+                if peek(1) == quote, peek(2) == quote {
+                    index += 3
+                    return
+                }
+                index += 1
+            } else if peek(1) == quote, !syntax.hasTripleQuotes {
                 index += 2
             } else {
                 index += 1
-                guard hasBackslashes, dialect == .postgres, let next = continuation() else { return }
+                guard hasBackslashes, syntax.joinsStringsAcrossLines, let next = continuation() else { return }
                 index = next + 1
             }
         }
         throw problem("A quote is not closed.", at: start)
     }
 
-    /// Postgres joins strings separated by a line break, and the second one keeps the rules of the first.
     private func continuation() -> Int? {
         guard let next = text[index...].firstIndex(where: { !$0.isBlank }), text[next] == "'", text[index..<next].contains(where: { $0 == "\n" || $0 == "\r" })
         else { return nil }

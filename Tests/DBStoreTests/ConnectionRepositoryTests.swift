@@ -91,7 +91,7 @@ import Testing
         await #expect(throws: ConnectionRepositoryError.notFound) { try await repository.duplicate(UUID()) }
         var hostless = shop
         hostless.hosts = []
-        await #expect(throws: ConnectionRepositoryError.missingHost) { try await repository.update(hostless) }
+        await #expect(throws: ConnectionRepositoryError.incomplete(.missingHost)) { try await repository.update(hostless) }
         #expect(repository.all == [shop])
     }
 

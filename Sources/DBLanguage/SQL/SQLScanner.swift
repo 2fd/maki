@@ -1,8 +1,8 @@
 import DBCore
 
 /// Resumable lexer over UTF-16 units. It copies the rules of each server's own scanner (`scan.l` for Postgres,
-/// `sql_lex.cc` for MySQL), because any disagreement about where a literal ends lets a statement hide code from the
-/// read-only policy. Every call consumes at least one unit.
+/// `sql_lex.cc` for MySQL, `tokenize.c` for SQLite), because any disagreement about where a literal ends lets a statement
+/// hide code from the read-only policy. Every call consumes at least one unit.
 ///
 /// A text that does not fit in memory is read through a window: `isWhole` is false until its end is in `units`, and `slide` moves it.
 struct SQLScanner {
@@ -12,7 +12,7 @@ struct SQLScanner {
         var defect: SQLToken.Defect?
     }
 
-    /// MySQL reads what follows `name.` as a plain name: `t.x'41'` is the column `x` and then a string.
+    /// MySQL and BigQuery read what follows `name.` as a plain name: `t.x'41'` is the column `x` and then a string.
     enum DotState { case none, dotIsSeparator, nameFollows }
 
     private(set) var units: [UInt16]
@@ -61,6 +61,8 @@ struct SQLScanner {
         return switch dialect {
         case .postgres: nextPostgres()
         case .mysql: nextMySQL()
+        case .sqlite: nextSQLite()
+        case .bigquery: nextBigQuery()
         }
     }
 
@@ -166,5 +168,5 @@ struct SQLQuoting: Sendable, Hashable {
     /// MySQL, for a script whose `character_set_client` is one of these. Only when the units are bytes.
     var wideCharacters: WideCharacterSet?
 
-    init(dialect: SQLDialect) { backslashEscapes = dialect == .mysql }
+    init(dialect: SQLDialect) { backslashEscapes = dialect.has(.backslashEscapes) }
 }

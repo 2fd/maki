@@ -4,12 +4,13 @@ import SwiftUI
 
 /// What the last run returned, with one tab for each statement (QRY-3).
 struct QueryResults: View {
+    @Environment(WorkspaceModel.self) private var workspace
     let query: QueryTabModel
 
     var body: some View {
         VStack(spacing: 0) {
             if let refusal = query.refusal {
-                FailureBanner(title: "Nothing was run", failure: refusal, dismiss: query.dismissRefusal)
+                FailureBanner(title: "Nothing was run", failure: refusal, retryTitle: "Edit connection…", retry: refusal.isOverLimit ? workspace.editConnection : nil, dismiss: query.dismissRefusal)
                 Hairline()
             }
             if query.results.count > 1 { ResultTabs(query: query) }
@@ -105,7 +106,10 @@ struct StatementResultView: View {
     }
 
     private func error(_ failure: Failure) -> some View {
-        let title = result.failedLine.map { "Error in line \($0.formatted())" } ?? (failure.isOutcomeUnknown ? "The result is unknown" : "The statement failed")
+        // Only when nothing else would run again with it.
+        let busyTitle = query.context.connection.busyTitle
+        if failure.isBusy, query.results.count == 1 { return ErrorState(busyTitle, message: failure.message, retryTitle: "Try again", retry: query.tryAgain) }
+        let title = result.failedLine.map { "Error in line \($0.formatted())" } ?? (failure.isOutcomeUnknown ? "The result is unknown" : failure.isBusy ? busyTitle : "The statement failed")
         let retry: (() -> Void)? = query.marker == nil ? nil : { query.revealError() }
         return ErrorState(title, message: failure.message, detail: failure.detail, retryTitle: "Show in the editor", retry: retry)
     }
@@ -159,7 +163,7 @@ struct StatementResultView: View {
                 Button("Run again for up to \(limit.formatted()) rows") { query.loadMore() }
                     .controlSize(.small)
                     .disabled(query.phase != .idle)
-                    .help("Runs the whole statement again with a higher limit. The data may have changed since the last time.")
+                    .help("Runs the whole statement again with a higher limit. The data may have changed since the last time." + (query.context.chargesForReading ? " It is charged again too." : ""))
             } else {
                 Text(result.kind == .read ? "Add conditions to the query to see others." : "Running it again to see more would also repeat what it changes.").foregroundStyle(Palette.textSecondary)
             }

@@ -27,13 +27,17 @@ enum SafeModeGate: Equatable {
 }
 
 extension SafeMode {
-    /// What the Read-only mode is worth in each engine. Redis, Memcached and MongoDB have nothing like a read-only session.
-    static func readOnlyExplanation(for engine: Engine) -> String {
+    /// What the Read-only mode is worth. Redis, Memcached and MongoDB have nothing like a read-only session.
+    /// - Parameter guarantee: what the session said once it was open (D14). It knows more than the engine.
+    static func readOnlyExplanation(for engine: Engine, guarantee: ReadOnlyGuarantee? = nil) -> String {
         let start = "The safe mode of this connection is Read-only."
+        if let guarantee, guarantee != .unchecked { return "\(start) \(guarantee.reason)" }
         return switch engine {
         case .postgres, .mysql: "\(start) The server refuses changes too."
         case .redis, .mongodb: "\(start) The app blocks changes, but the server has no read-only mode. For more protection, log in with a user that can only read."
         case .memcached: "\(start) The app blocks changes, but the server has no read-only mode."
+        // Who else blocks them depends on the service, and only its session knows: see `ReadOnlyGuarantee`.
+        case .sqlite, .bigquery: "\(start) The app blocks changes."
         }
     }
 }

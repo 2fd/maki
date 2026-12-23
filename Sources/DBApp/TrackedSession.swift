@@ -86,6 +86,9 @@ final class TrackedSession<Base: DatabaseSession>: DatabaseSession {
     var engine: Engine { base.engine }
     var purpose: SessionPurpose { base.purpose }
     var serverInfo: ServerInfo { get async { await base.serverInfo } }
+    // The protocol has an answer of its own for these two, so nothing else would notice that they are missing here.
+    var readOnlyGuarantee: ReadOnlyGuarantee { get async { await base.readOnlyGuarantee } }
+    var chargesForReading: Bool { get async { await base.chargesForReading } }
     var currentDatabase: String? { get async { await base.currentDatabase } }
     var isAlive: Bool { get async { await base.isAlive } }
 
@@ -109,6 +112,10 @@ extension TrackedSession: KeyValueSession where Base: KeyValueSession {
     }
     func readKey(_ key: Data, limit: Int) async throws -> KeyDetail? { try await run { try await $0.readKey(key, limit: limit) } }
     func mutate(_ mutation: KeyMutation) async throws { try await run { try await $0.mutate(mutation) } }
+}
+
+extension TrackedSession: QueryEstimating where Base: QueryEstimating {
+    func estimate(_ text: String) async throws -> QueryEstimate { try await run { try await $0.estimate(text) } }
 }
 
 extension TrackedSession: DumpingSession where Base: DumpingSession {

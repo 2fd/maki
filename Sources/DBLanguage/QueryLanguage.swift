@@ -14,6 +14,8 @@ public enum QueryLanguage: Sendable, Hashable {
         case .redis: self = .redis
         case .memcached: self = .memcached
         case .mongodb: self = .mongo
+        case .sqlite: self = .sql(.sqlite)
+        case .bigquery: self = .sql(.bigquery)
         }
     }
 

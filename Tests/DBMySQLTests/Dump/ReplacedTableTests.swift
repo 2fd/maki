@@ -30,7 +30,7 @@ private final class Migration: Sendable {
 
     private func respond(to sql: String, _ peer: FakeConnection) async throws -> FakeReply? {
         let shop = state.withLock { state in
-            let isStart = sql.hasPrefix("START TRANSACTION"), isTrigger = switch moment {
+            let isStart = sql.hasPrefix("START TRANSACTION WITH"), isTrigger = switch moment {
             case .beforeTheSnapshot: isStart
             case .afterTheSnapshot: sql.hasPrefix("SAVEPOINT")
             case .afterTheRows: sql.hasPrefix("ROLLBACK TO")
@@ -77,7 +77,7 @@ private final class Migration: Sendable {
         let statements = server.statements
         let times = statements.indices.filter { statements[$0] == FakeShop.creationTimes }
         #expect(times.count == 2)
-        let start = try #require(statements.firstIndex { $0.hasPrefix("START TRANSACTION") }), end = try #require(statements.firstIndex(of: "ROLLBACK"))
+        let start = try #require(statements.firstIndex { $0.hasPrefix("START TRANSACTION WITH") }), end = try #require(statements[start...].firstIndex(of: "ROLLBACK"))
         let setting = try #require(statements.firstIndex(of: "SET SESSION information_schema_stats_expiry = 0"))
         #expect(setting < times[0] && times[0] < start && end < times[1])
         #expect(statements[start..<end].contains { $0.hasSuffix("FROM `u`") })

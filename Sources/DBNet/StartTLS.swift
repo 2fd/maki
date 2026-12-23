@@ -38,7 +38,8 @@ final class TLSAttempt: Sendable {
         var failure: DBError?
         /// What the prelude captured, by server address: racing connections to a name with several addresses each run it.
         var captures: [NWEndpoint?: Data] = [:]
-        var peerCertificateSHA256: Data?
+        /// DER.
+        var peerCertificate: Data?
         var isVerified = false
     }
 

@@ -19,7 +19,10 @@ enum SchemaReader {
     static func reference(to text: String, engine: Engine) throws(DBError) -> ObjectRef {
         // Names of collections may have dots.
         guard let dialect = SQLDialect(engine: engine) else { return ObjectRef(name: text, kind: .collection) }
-        let quote: Unicode.Scalar = dialect == .postgres ? "\"" : "`"
+        let quote: Unicode.Scalar = switch dialect {
+        case .postgres, .sqlite: "\""
+        case .mysql, .bigquery: "`"
+        }
         var parts = [String.UnicodeScalarView()]
         var isQuoted = false, previousClosed = false
         for scalar in text.unicodeScalars {
@@ -35,7 +38,8 @@ enum SchemaReader {
         }
         let names = parts.map { String($0) }
         guard !isQuoted, names.count <= 2, let name = names.last, names.allSatisfy({ !$0.isEmpty }) else {
-            throw .unsupported("Write the object as name or schema.name. Quote names that have dots.")
+            // The project is the one of the connection.
+            throw .unsupported(dialect == .bigquery ? "Write the object as dataset.table, without the project." : "Write the object as name or schema.name. Quote names that have dots.")
         }
         return ObjectRef(schema: names.count == 2 ? names[0] : nil, name: name)
     }

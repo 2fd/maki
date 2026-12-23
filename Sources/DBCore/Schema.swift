@@ -14,7 +14,7 @@ public enum ObjectKind: String, Sendable, Hashable, Codable {
 
 /// A table, view or collection.
 public struct ObjectRef: Sendable, Hashable, Identifiable, Codable {
-    /// Postgres schema. `nil` for MySQL and MongoDB, where the session database applies.
+    /// Postgres schema, or BigQuery dataset. `nil` for MySQL, SQLite and MongoDB, where the session database applies.
     public var schema: String?
     public var name: String
     public var kind: ObjectKind

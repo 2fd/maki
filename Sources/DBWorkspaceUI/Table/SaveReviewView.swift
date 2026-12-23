@@ -21,11 +21,19 @@ struct SaveReviewView: View {
     private var failure: Failure? { if case .failed(let failure) = review.phase { failure } else { nil } }
     private var changes: String { review.summary.total == 1 ? "1 change" : "\(review.summary.total.formatted()) changes" }
 
+    private var transactionNote: String {
+        switch review.connection.engine {
+        case .sqlite where review.connection.serviceKind == .d1: "D1 saves all the statements together. If one does not change exactly one row, nothing is saved."
+        case .postgres, .mysql, .sqlite: "The statements run in one transaction. If one does not change exactly one row, nothing is saved."
+        case .bigquery, .redis, .memcached, .mongodb:
+            "The statements run in one transaction if the server has them. If not, they run in order, and the first failure stops the rest."
+        }
+    }
+
     @ViewBuilder private var notes: some View {
         VStack(alignment: .leading, spacing: Spacing.xSmall) {
             GateNotes(gate: review.gate)
-            Text(review.connection.engine.isSQL ? "The statements run in one transaction. If one does not change exactly one row, nothing is saved."
-                : "The statements run in one transaction if the server has them. If not, they run in order, and the first failure stops the rest.").foregroundStyle(Palette.textSecondary)
+            Text(transactionNote).foregroundStyle(Palette.textSecondary)
         }
         .font(.system(size: 12))
         .fixedSize(horizontal: false, vertical: true)

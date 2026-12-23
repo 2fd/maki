@@ -17,7 +17,7 @@ import Testing
         var message: String { error?.localizedDescription ?? "" }
     }
 
-    private static let start = ["SET standard_conforming_strings = on", "SET client_min_messages = warning", "SET statement_timeout = 0"]
+    private static let start = ["SELECT pg_catalog.pg_backend_pid()", "SET standard_conforming_strings = on", "SET client_min_messages = warning", "SET statement_timeout = 0"]
 
     private static func accept(_ text: String) -> Reply {
         if text.hasPrefix("COPY"), text.uppercased().hasSuffix("STDIN") { return .copyRows() }

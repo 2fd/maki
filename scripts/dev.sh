@@ -3,7 +3,8 @@
 # suite outside of them: it gives each module a process of its own. `swift test` without a filter puts all of them in one, where the
 # heavy suites delay the others until their time limits fail.
 #
-#   scripts/dev.sh build [Module...]     build modules (and their dependencies); default: all
+#   scripts/dev.sh build [Module...]     build modules (and their dependencies); default: all. The kind of each one is in modules.txt:
+#                                        lib (Swift), exe, or c (C, with a module map in Sources/<Module>/include)
 #   scripts/dev.sh test <Module> [args]  build and run Tests/<Module>Tests (args go to swift-testing, e.g. --filter X)
 #   scripts/dev.sh test-all [jobs]       build everything, then run every suite (default: 6 at a time)
 #   scripts/dev.sh run <exe> [args]      build and run an executable
@@ -23,6 +24,8 @@ mkdir -p "$OUT"
 DEVELOPER="$(xcode-select -p)"; PLATFORM="$DEVELOPER/Platforms/MacOSX.platform/Developer"
 TESTING_PLUGINS="$DEVELOPER/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
+# Not through xcrun, which complains in a sandbox where it cannot write its cache.
+TOOLS="$DEVELOPER/Toolchains/XcodeDefault.xctoolchain/usr/bin"; [[ -x "$TOOLS/clang" ]] || TOOLS="$DEVELOPER/usr/bin"
 FLAGS=(-sdk "$SDK" -target arm64-apple-macos26.0 -swift-version 6 -disable-sandbox -module-cache-path "$OUT/ModuleCache" -I "$OUT" -L "$OUT")
 if [[ "$CONFIG" = release ]]; then FLAGS+=(-O -wmo); else FLAGS+=(-Onone -g -enable-testing -wmo -D DEBUG); fi
 
@@ -47,24 +50,41 @@ newer_than() { # stamp, paths... → true if anything is newer than the stamp
   [[ -n "$(find "$@" -newer "$stamp" 2>/dev/null | head -1)" ]]
 }
 links() { local d; for d in $(closure "$1"); do printf ' -l%s' "$d"; done; }
+# Where the C modules that it uses, also through others, have their headers and module maps.
+headers() { local d; for d in $(closure "$1"); do if [[ "$(kind "$d")" = c ]]; then printf " -I %s" "Sources/$d/include"; fi; done; }
 
 compile() {
   local m="$1" stamp="$OUT/$1.stamp" d inputs=("Sources/$1") sources=()
   for d in $(deps "$m"); do inputs+=("$OUT/$d.stamp"); done
   newer_than "$stamp" "${inputs[@]}" scripts/modules.txt || return 0
-  while IFS= read -r f; do sources+=("$f"); done < <(find "Sources/$m" -name '*.swift' | sort)
+  local extension=swift; [[ "$(kind "$m")" = c ]] && extension=c
+  while IFS= read -r f; do sources+=("$f"); done < <(find "Sources/$m" -name "*.$extension" | sort)
   [[ ${#sources[@]} -gt 0 ]] || { echo "no sources in Sources/$m" >&2; exit 1; }
   echo "• $m" >&2
   touch "$stamp.tmp"
-  if [[ "$(kind "$m")" = lib ]]; then
-    swiftc "${FLAGS[@]}" -parse-as-library -module-name "$m" -emit-module -emit-module-path "$OUT/$m.swiftmodule" \
+  if [[ "$(kind "$m")" = c ]]; then
+    compile_c "$m" "${sources[@]}"
+  elif [[ "$(kind "$m")" = lib ]]; then
+    # shellcheck disable=SC2046
+    swiftc "${FLAGS[@]}" $(headers "$m") -parse-as-library -module-name "$m" -emit-module -emit-module-path "$OUT/$m.swiftmodule" \
       -emit-library -static -o "$OUT/lib$m.a" "${sources[@]}"
   else
     local lib=(); [[ -e "Sources/$m/main.swift" ]] || lib=(-parse-as-library)
     # shellcheck disable=SC2046
-    swiftc "${FLAGS[@]}" ${lib[@]+"${lib[@]}"} -module-name "$m" -o "$OUT/$m" "${sources[@]}" $(links "$m") -lsqlite3
+    swiftc "${FLAGS[@]}" $(headers "$m") ${lib[@]+"${lib[@]}"} -module-name "$m" -o "$OUT/$m" "${sources[@]}" $(links "$m") -lsqlite3
   fi
   mv "$stamp.tmp" "$stamp"
+}
+# A module map in `include` is all that Swift needs to import it, here and in SwiftPM.
+compile_c() {
+  local m="$1" f objects=() flags=(-isysroot "$SDK" -target arm64-apple-macos26.0 -std=c17 -Wall -Wextra -Werror -fmodules -fmodules-cache-path="$OUT/ModuleCache" -I "Sources/$1/include"); shift
+  if [[ "$CONFIG" = release ]]; then flags+=(-O2); else flags+=(-O0 -g); fi
+  mkdir -p "$OUT/$m-objects"; rm -f "$OUT/$m-objects"/*.o "$OUT/lib$m.a"
+  for f in "$@"; do
+    objects+=("$OUT/$m-objects/$(basename "$f" .c).o")
+    "$TOOLS/clang" "${flags[@]}" -c "$f" -o "${objects[${#objects[@]} - 1]}"
+  done
+  "$TOOLS/libtool" -static -o "$OUT/lib$m.a" "${objects[@]}"
 }
 build() { local m d; for m in "$@"; do for d in $(closure "$m"); do compile "$d"; done; compile "$m"; done; }
 
@@ -75,7 +95,7 @@ run_tests() {
   local gen="$OUT/$m-tests"; mkdir -p "$gen"
   printf 'import Testing\nawait Testing.__swiftPMEntryPoint() as Never\n' > "$gen/main.swift"
   # shellcheck disable=SC2046
-  swiftc "${FLAGS[@]}" -module-name "${m}Tests" -F "$PLATFORM/Library/Frameworks" -I "$PLATFORM/usr/lib" -L "$PLATFORM/usr/lib" \
+  swiftc "${FLAGS[@]}" $(headers "$m") -module-name "${m}Tests" -F "$PLATFORM/Library/Frameworks" -I "$PLATFORM/usr/lib" -L "$PLATFORM/usr/lib" \
     -plugin-path "$TESTING_PLUGINS" -Xlinker -rpath -Xlinker "$PLATFORM/Library/Frameworks" -Xlinker -rpath -Xlinker "$PLATFORM/usr/lib" \
     -o "$gen/run" "${sources[@]}" "$gen/main.swift" -l"$m" $(links "$m") -lsqlite3
   local shards=1
@@ -131,5 +151,5 @@ case "${1:-}" in
     actual="$(CLANG_MODULE_CACHE_PATH="$OUT/ModuleCache" swift package --disable-sandbox dump-package 2>/dev/null | jq -r '.targets[] | select(.type != "test") | "\(.name):\([.dependencies[].byName[0]] | sort | join(" "))"' | LC_ALL=C sort)"
     LC_ALL=C sort <<<"$expected" >"$OUT/expected.txt"; echo "$actual" >"$OUT/actual.txt"
     diff "$OUT/expected.txt" "$OUT/actual.txt" && echo "Package.swift matches modules.txt" ;;
-  *) sed -n '2,16p' "$0"; exit 2 ;;
+  *) sed -n '2,17p' "$0"; exit 2 ;;
 esac

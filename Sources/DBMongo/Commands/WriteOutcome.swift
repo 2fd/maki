@@ -7,13 +7,24 @@ enum WriteOutcome {
     /// The error that ended a write halfway, if any. A router answers `ok: 1` and puts what happened in a shard in
     /// `writeErrors`, and so does a primary that steps down.
     static func interruption(in reply: MongoDocument) -> ServerFailure? {
-        if ServerFailure.isFailure(reply) { return code(of: reply, isIn: ServerFailure.Code.halfway) ? ServerFailure(details: reply) : nil }
-        let codes = ServerFailure.Code.halfway.union(ServerFailure.Code.notPrimary)
-        return writeErrors(in: reply).first { code(of: $0, isIn: codes) }.map { ServerFailure(details: $0) }
+        let failure: ServerFailure?
+        if ServerFailure.isFailure(reply) {
+            let whole = ServerFailure(details: reply)
+            // Without another label, having too much work does not say that the command did not start.
+            failure = whole.isAny(of: ServerFailure.Code.halfway) || whole.isOverload && !whole.wroteNothing ? whole : nil
+        } else {
+            let codes = ServerFailure.Code.halfway.union(ServerFailure.Code.notPrimary)
+            failure = writeErrors(in: reply).first { code(of: $0, isIn: codes) }.map { ServerFailure(details: $0, in: reply) }
+        }
+        // The label is only good when the numbers agree with it.
+        guard let failure, !failure.wroteNothing || changed(in: reply) != 0 else { return nil }
+        return failure
     }
 
     /// Outside a transaction, nothing undoes what was written before the interruption.
-    static func unknown(because failure: ServerFailure, in reply: MongoDocument) -> DBError {
+    /// - Parameter mayGoOn: The write was stopped in a router, which does not stop it in the shards:
+    ///   https://www.mongodb.com/docs/manual/reference/command/killOp/
+    static func unknown(because failure: ServerFailure, in reply: MongoDocument, mayGoOn: Bool = false) -> DBError {
         let count = changed(in: reply)
         // A minimum: the server leaves out what the interrupted part had changed.
         let effect = switch count {
@@ -21,7 +32,8 @@ enum WriteOutcome {
         case 1: "At least 1 document was changed, and it stays changed."
         default: "At least \(count) documents were changed, and they stay changed."
         }
-        return .outcomeUnknown("The write stopped before its end: \(DBError.server(failure.error).localizedDescription). \(effect)")
+        return .outcomeUnknown("The write stopped before its end: \(DBError.server(failure.error).localizedDescription). \(effect)"
+            + (mayGoOn ? " The shards of the cluster may still be working on it." : ""))
     }
 
     /// Why the replica set did not confirm a write that was done, if it did not. A new primary may not have it.

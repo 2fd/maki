@@ -34,7 +34,7 @@ enum CommandResult {
     static func checkWrites(in reply: MongoDocument) throws {
         guard let details = reply["writeErrors"]?.arrayValue?.first?.documentValue else { return }
         let done = reply["n"]?.integerValue ?? 0
-        throw ServerFailure(details: details, detail: done == 0 ? nil : "\(done) \(done == 1 ? "document was" : "documents were") written.")
+        throw ServerFailure(details: details, detail: done == 0 ? nil : "\(done) \(done == 1 ? "document was" : "documents were") written.", in: reply)
     }
 
     private static func written(_ reply: MongoDocument, kind: MongoCommand.Kind) -> ResultSet {

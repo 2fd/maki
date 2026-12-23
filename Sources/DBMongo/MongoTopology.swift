@@ -9,16 +9,21 @@ public enum MongoTopology {
     // MARK: Seed list from DNS
     // https://github.com/mongodb/specifications/blob/master/source/initial-dns-seedlist-discovery/initial-dns-seedlist-discovery.md
 
+    /// Looks up the name of a connection again and gives what `resolve` says now. After maintenance or a change of size, Atlas can give a cluster
+    /// other names (ATL-2). Nothing in the connection itself says that it came from a name: whoever wrote its text could then choose another one,
+    /// and the login would go there.
+    public typealias ServerLookup = @Sendable (_ limit: Duration) async throws -> ConnectionConfig
+
     /// `_mongodb._tcp.<host>`.
     public static func srvRecordName(for config: ConnectionConfig) -> String {
         let service = config.options.first { $0.key.lowercased() == "srvservicename" && !$0.value.isEmpty }?.value ?? "mongodb"
-        return "_\(service)._tcp.\(normalized(config.primaryHost.host))"
+        return "_\(service)._tcp.\(normalized(config.primaryHost?.host ?? ""))"
     }
 
-    /// Replaces the SRV name with the real hosts, and adds the options that DNS gives for `authSource` and `replicaSet`.
-    /// The ones of the connection win.
+    /// Replaces the SRV name with the real hosts, and adds the options that DNS gives for `authSource`, `replicaSet` and `loadBalanced`.
+    /// The ones of the connection win. A session that has to reconnect can do it again: see `ServerLookup`.
     public static func resolve(_ config: ConnectionConfig, srv: [SRVRecord], txt: [String]) throws(DBError) -> ConnectionConfig {
-        let name = normalized(config.primaryHost.host)
+        let name = normalized(config.primaryHost?.host ?? "")
         guard !srv.isEmpty else { throw .connection("DNS has no MongoDB servers for “\(name)”.") }
 
         // Without this check, a DNS answer could send the credentials to another domain.
@@ -40,10 +45,11 @@ public enum MongoTopology {
         for pair in (txt.first ?? "").split(separator: "&") {
             let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
             guard parts.count == 2, let value = parts[1].removingPercentEncoding, !value.isEmpty,
-                  let option = ["authSource", "replicaSet"].first(where: { $0.lowercased() == parts[0].lowercased() }) else {
-                throw .connection("DNS has options for “\(name)” that are not allowed there. Only authSource and replicaSet are.")
+                  let option = ["authSource", "replicaSet", "loadBalanced"].first(where: { $0.lowercased() == parts[0].lowercased() }) else {
+                throw .connection("DNS has options for “\(name)” that are not allowed there. Only authSource, replicaSet and loadBalanced are.")
             }
-            if !config.options.contains(where: { $0.key.lowercased() == option.lowercased() }) { result.options[option] = value }
+            guard !config.options.contains(where: { $0.key.lowercased() == option.lowercased() }) else { continue }
+            result.options[option] = value
         }
         return result
     }
@@ -57,7 +63,7 @@ public enum MongoTopology {
 
     /// Asks the hosts of the connection, and the ones they name, until one can serve this session: the primary, any router
     /// of a sharded cluster, or a standalone server. Read-only sessions follow `readPreference` and may get a secondary.
-    /// With `directConnection=true`, the only host is returned without asking.
+    /// With `directConnection=true` or `loadBalanced=true`, the only host is returned without asking.
     ///
     /// - Parameter reach: Where to connect for a server address, e.g. the local end of a tunnel. TLS uses the server address.
     /// - Returns: The server address, not the reachable one.
@@ -66,16 +72,16 @@ public enum MongoTopology {
         reach: @escaping @Sendable (HostPort) async throws -> HostPort = { $0 }
     ) async throws -> HostPort {
         let options = try MongoOptions(config)
-        if options.isDirect {
-            guard config.hosts.count == 1 else { throw DBError.connection("directConnection=true needs exactly one host.") }
-            return config.primaryHost
+        if options.isDirect || options.isLoadBalanced {
+            guard config.hosts.count == 1, let host = config.primaryHost else { throw DBError.connection("directConnection=true needs exactly one host.") }
+            return host
         }
         return try await withTimeout(connectTimeout, "The servers did not answer in time.") {
-            try await ask(config, Selection(options: options, isReadOnly: purpose.isReadOnly), connectTimeout, reach)
+            try await ask(config, Selection(options: options, isReadOnly: purpose.isReadOnly), purpose, connectTimeout, reach)
         }
     }
 
-    private static func ask(_ config: ConnectionConfig, _ initial: Selection, _ timeout: Duration,
+    private static func ask(_ config: ConnectionConfig, _ initial: Selection, _ purpose: SessionPurpose, _ timeout: Duration,
                             _ reach: @escaping @Sendable (HostPort) async throws -> HostPort) async throws -> HostPort {
         var selection = initial
         // Leaves time for two rounds: the hosts of the connection and the ones that they name.
@@ -86,8 +92,8 @@ public enum MongoTopology {
                 for host in hosts where selection.shouldAsk(host) {
                     group.addTask {
                         do {
-                            let dialer = try MongoDialer(config: config, endpoint: try await reach(host), tlsServerName: host.host,
-                                                         connectTimeout: probeTimeout)
+                            let dialer = try MongoDialer(config: config, purpose: purpose, endpoint: try await reach(host),
+                                                         tlsServerName: host.host, connectTimeout: probeTimeout)
                             return (host, .success(try await dialer.describeServer()))
                         } catch {
                             return (host, .failure(error))
@@ -111,7 +117,7 @@ public enum MongoTopology {
 }
 
 /// The rules of https://github.com/mongodb/specifications/blob/master/source/server-selection/server-selection.md for a
-/// single choice: the first suitable server to answer is also the nearest one.
+/// single choice: among equals, the first server to answer is also the nearest one.
 private struct Selection {
     private static let maximumServers = 50
 
@@ -119,7 +125,8 @@ private struct Selection {
     let isReadOnly: Bool
     var failures: [(host: HostPort, error: any Error)] = []
     private var asked: Set<HostPort> = []
-    private var fallback: HostPort?
+    /// The best server that is not good enough to stop asking, because another one may be better.
+    private var fallback: (host: HostPort, rank: Int)?
     private var reportedPrimary: HostPort?
     private var foundSets: Set<String> = []
 
@@ -144,31 +151,39 @@ private struct Selection {
         if let name = server.replicaSet { foundSets.insert(name) }
         reportedPrimary = server.primary ?? reportedPrimary
 
-        let mode = isReadOnly ? options.readPreference.mode : .primary
-        let hasTags = options.readPreference.tags.allSatisfy { server.tags[$0.key] == $0.value }
+        let preference = options.readPreference, mode = isReadOnly ? preference.mode : .primary
         switch server.role {
         case .standalone, .router: return true
         case .other: return false
         case .primary:
             switch mode {
             case .primary, .primaryPreferred: return true
-            case .nearest: return hasTags
-            case .secondaryPreferred: fallback = host
-            case .secondary: break
+            case .nearest: return isBest(host, preference.rank(of: server.tags))
+            case .secondaryPreferred: return isBest(host, .max)
+            case .secondary: return false
             }
         case .secondary:
             switch mode {
-            case .secondary, .secondaryPreferred, .nearest: return hasTags
-            case .primaryPreferred: if hasTags { fallback = fallback ?? host }
-            case .primary: break
+            case .secondary, .secondaryPreferred, .nearest: return isBest(host, preference.rank(of: server.tags))
+            case .primaryPreferred:
+                // Even the best secondary has to wait for a primary.
+                _ = isBest(host, preference.rank(of: server.tags))
+                return false
+            case .primary: return false
             }
         }
-        return false
+    }
+
+    /// Remembers the server when it is better than the others. With rank 0, no other can be.
+    private mutating func isBest(_ host: HostPort, _ rank: Int?) -> Bool {
+        guard let rank else { return false }
+        if rank < fallback?.rank ?? .max || fallback == nil { fallback = (host, rank) }
+        return rank == 0
     }
 
     /// Once every server answered or failed.
     func best() throws -> HostPort {
-        if let fallback { return fallback }
+        if let fallback { return fallback.host }
         guard let set = foundSets.first else {
             throw failures.first?.error ?? DBError.connection("None of the servers can serve queries.")
         }

@@ -147,12 +147,12 @@ struct RenderingTests {
                     AgentConnection(alias: "cache", name: "Cache", engine: .redis, environment: .local, access: .readWrite)]
         #expect(try Rendering(list, as: .json).output == """
             [
-              {"alias": "shop", "name": "Shop, main", "engine": "postgres", "environment": "production", "access": "read-only"},
-              {"alias": "cache", "name": "Cache", "engine": "redis", "environment": "local", "access": "read-write"}
+              {"alias": "shop", "name": "Shop, main", "engine": "postgres", "service": "postgres", "environment": "production", "access": "read-only"},
+              {"alias": "cache", "name": "Cache", "engine": "redis", "service": "redis", "environment": "local", "access": "read-write"}
             ]
 
             """)
-        #expect(try Rendering(list, as: .csv).output.hasPrefix("alias,name,engine,environment,access\r\nshop,\"Shop, main\",postgres,production,read-only\r\n"))
+        #expect(try Rendering(list, as: .csv).output.hasPrefix("alias,name,engine,service,environment,access\r\nshop,\"Shop, main\",postgres,postgres,production,read-only\r\n"))
         let none = try Rendering([AgentConnection](), as: .json)
         #expect(none.output == "[]\n" && none.remarks.count == 1)
     }

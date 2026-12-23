@@ -17,7 +17,7 @@ public struct SQLScriptInspection: Sendable, Hashable {
 
     static func isLeftOut(_ blocker: String) -> Bool { ["BEGIN", "START", "COMMIT", "END"].contains { blocker.hasSuffix(": \($0)") } }
 
-    /// Joins what the two dialects see in the same file.
+    /// Joins what the dialects see in the same file.
     fileprivate mutating func add(_ other: SQLScriptInspection) {
         dump.objects.addMissing(other.dump.objects)
         dump.isDestructive = dump.isDestructive || other.dump.isDestructive
@@ -38,10 +38,10 @@ public enum SQLScriptInspector {
     public static func inspect(_ input: DumpReader, dialect: SQLDialect? = nil) async throws -> SQLScriptInspection {
         let origin = try ScriptOrigin(input)
         if let dialect = dialect ?? origin.dialect {
-            return inspection([try await survey(input, dialect).result(from: origin, engine: dialect == .postgres ? .postgres : .mysql)])
+            return inspection([try await survey(input, dialect).result(from: origin, engine: dialect.engine)])
         }
         var readings: [ScriptSurvey.Result] = [], failure: (any Error)?
-        for dialect in SQLDialect.allCases {
+        for dialect in SQLDialect.allCases where dialect.has(.scripts) {
             do {
                 readings.append(try await survey(input, dialect).result(from: origin, engine: nil))
             } catch DBError.cancelled {
@@ -52,7 +52,7 @@ public enum SQLScriptInspector {
         }
         guard !readings.isEmpty else { throw failure ?? DBError.file("The file cannot be read.") }
         var inspection = inspection(readings)
-        inspection.dump.warnings.append("The file does not say whether it is for PostgreSQL or MySQL.")
+        inspection.dump.warnings.append("The file does not say whether it is for PostgreSQL, MySQL or SQLite.")
         return inspection
     }
 

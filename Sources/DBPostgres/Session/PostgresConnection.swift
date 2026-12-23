@@ -5,6 +5,8 @@ import Foundation
 /// One connection: messages over a stream, and what the server said about itself. Confined to the actor of its session.
 final class PostgresConnection {
     let stream: ByteStream
+    /// To the server at the other end.
+    let route: ServerRoute
     private(set) var transaction = TransactionStatus.idle
     private(set) var backendKey: BackendKey?
     private(set) var lastUsed = ContinuousClock.now
@@ -16,9 +18,16 @@ final class PostgresConnection {
     /// More than any server reports. It decides what they are, so it could fill the memory.
     private static let maximumParameters = 200, maximumValue = 4096
 
-    init(stream: ByteStream) { self.stream = stream }
+    init(stream: ByteStream, route: ServerRoute) {
+        self.stream = stream
+        self.route = route
+    }
 
     var isOpen: Bool { stream.isOpen }
+    /// Without a key there is no way to stop a statement but to leave. RDS Proxy gives one, and ignores the requests.
+    var canCancel: Bool { backendKey != nil && !route.service.isRDSProxy }
+    /// Something that may give each transaction another session of the server, as far as its address or itself say.
+    var pooler: TransactionPooler? { TransactionPooler(route.server.server, parameters: parameters) }
     var serverVersion: String? { parameters["server_version"] }
     var hasStandardStrings: Bool { parameters["standard_conforming_strings"] != "off" }
     /// False after the user changed `client_encoding`: any text sent from then on would be misread.

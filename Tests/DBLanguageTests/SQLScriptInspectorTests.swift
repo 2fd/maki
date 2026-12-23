@@ -350,7 +350,7 @@ private let mysqldump = #"""
         #expect(inspection.dump.engine == nil)
         #expect(inspection.dump.isDestructive)
         #expect(inspection.dump.objects == ["a", "b"])
-        #expect(inspection.dump.warnings.contains("The file does not say whether it is for PostgreSQL or MySQL."))
+        #expect(inspection.dump.warnings.contains("The file does not say whether it is for PostgreSQL, MySQL or SQLite."))
         // Only MySQL can read this one.
         #expect(try await inspect(#"INSERT INTO a VALUES ('it\'s');"#).dump.objects == ["a"])
         #expect(try await inspect("").dump.engine == nil)

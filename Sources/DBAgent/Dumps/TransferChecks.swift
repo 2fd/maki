@@ -6,17 +6,21 @@ enum TransferChecks {
 
     /// The user has to know where a restore writes, so it is never left to the server.
     static func database(for job: AgentJob, on connection: ConnectionConfig) throws(Refusal) -> String {
-        guard !DumpFormat.supported(by: connection.engine).isEmpty else {
-            throw .blocked(.unsupported, "\(connection.engine.displayName) has no dumps, because its servers do not list all their keys.")
+        if let reason = connection.engine.missingDumpsReason { throw .blocked(.unsupported, reason) }
+        guard connection.hasDatabases else {
+            guard job.database == nil else { throw .blocked(.unsupported, RequestChecks.hint(aboutDatabasesOf: connection)) }
+            return connection.onlyDatabaseName ?? ""
         }
         if let database = job.database ?? connection.database, !database.isEmpty { return database }
         guard connection.engine == .redis else { throw .blocked(.malformedRequest, "This connection has no default database. Choose one with --database.") }
         return "0"
     }
 
-    /// `DumpProviding` always connects to the database of the connection.
+    /// `DumpProviding` always connects to the database of the connection. It opens the session as one of an agent, so whoever opens it checks and
+    /// chooses the login: `agentCredentials` have to stay here (D13).
     static func config(_ connection: ConnectionConfig, database: String?) -> ConnectionConfig {
         var config = connection
+        guard connection.hasDatabases else { return config }
         config.database = database
         // MongoDB looks for the user in the database of the connection, unless another option says where. With SRV, that option can also
         // come from DNS.
@@ -29,10 +33,10 @@ enum TransferChecks {
     // MARK: Dumps
 
     static func dump(format: DumpFormat?, objects: [String]?, content: DumpContent, of connection: ConnectionConfig, database: String) throws(Refusal) -> DumpRequest {
-        let engine = connection.engine, formats = DumpFormat.supported(by: engine)
+        let engine = connection.engine, formats = connection.dumpFormats
         guard let format = format ?? formats.first, formats.contains(format) else {
             let known = formats.map(\.commandName).joined(separator: " or ")
-            throw .blocked(.unsupported, "\(engine.displayName) has no dumps with that format. Its format is \(known).")
+            throw .blocked(.unsupported, "\(connection.serviceKind.displayName) has no dumps with that format. Its format is \(known).")
         }
         guard engine != .redis || (objects == nil && content == .structureAndData) else {
             throw .blocked(.unsupported, "Redis has keys, not tables. Its dump always has all of them.")
@@ -60,11 +64,16 @@ enum TransferChecks {
 
     // MARK: Restores
 
-    static func check(_ inspection: DumpInspection, _ options: RestoreOptions, for engine: Engine) throws(Refusal) {
-        let formats = DumpFormat.supported(by: engine)
+    static func check(_ inspection: DumpInspection, _ options: RestoreOptions, for connection: ConnectionConfig) throws(Refusal) {
+        let engine = connection.engine, formats = connection.dumpFormats
         guard inspection.engine == nil || inspection.engine == engine, formats.contains(inspection.format) else {
+            let service = connection.serviceKind.displayName
+            // Of the right engine, and a service that cannot take a database file.
+            guard inspection.format != .sqliteDatabase || engine != .sqlite else {
+                throw .blocked(.invalidFile, "The file is a SQLite database, and \(service) only takes SQL. Dump the file with “--format sql” first.")
+            }
             let origin = inspection.engine?.displayName ?? Engine.allCases.first { DumpFormat.supported(by: $0).contains(inspection.format) }?.displayName ?? "another engine"
-            throw .blocked(.invalidFile, "The file is a dump of \(origin), and this connection is \(engine.displayName).")
+            throw .blocked(.invalidFile, "The file is a dump of \(origin), and this connection is \(service).")
         }
         // The restore would refuse it too, but after an approval that was good for nothing.
         guard !options.replacesExisting || inspection.canReplace else {
@@ -120,6 +129,7 @@ extension DumpFormat {
         case .sql: "sql"
         case .mongoArchive: "archive"
         case .redisKeys: "redisdump"
+        case .sqliteDatabase: "db"
         }
     }
 }

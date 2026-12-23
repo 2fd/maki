@@ -107,7 +107,7 @@ struct Killer: Sendable {
     /// Never abandoned halfway, not even when nobody needs it any more: MySQL blocks a host that leaves many logins
     /// unfinished (`max_connect_errors`).
     func connect() async -> MySQLLink? {
-        await Task { try? await MySQLLink.connect(settings, database: nil, timeout: .seconds(5)) }.value
+        await Task { try? await MySQLLink.connect(settings, as: try await settings.credentials(), database: nil, timeout: .seconds(5)) }.value
     }
 
     func order(on connection: MySQLLink) async -> Outcome {

@@ -51,7 +51,7 @@ struct ConnectionStringAmbiguityTests {
         let parsed = try ConnectionStringParser.parse(item.text)
         #expect(parsed.config.username == item.user)
         #expect(parsed.config.password == item.password)
-        #expect(parsed.config.primaryHost.host == item.host)
+        #expect(parsed.config.primaryHost?.host == item.host)
         #expect(parsed.config.database == item.database)
         #expect(note(parsed, contains: "more than one way") == item.isAmbiguous)
         if let password = item.password, password.count > 2 {

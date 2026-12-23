@@ -76,6 +76,7 @@ struct Hairline: View {
 struct FailureBanner: View {
     let title: String
     let failure: Failure
+    var retryTitle = "Try again"
     var retry: (() -> Void)?
     var dismiss: (() -> Void)?
 
@@ -88,7 +89,7 @@ struct FailureBanner: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: Spacing.small)
-            if let retry { Button("Try again", action: retry).controlSize(.small) }
+            if let retry { Button(retryTitle, action: retry).controlSize(.small) }
             if let dismiss {
                 Button("Dismiss", systemImage: "xmark", action: dismiss).labelStyle(.iconOnly).buttonStyle(.bar).help("Dismiss")
             }

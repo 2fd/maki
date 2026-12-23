@@ -1,8 +1,6 @@
 /// Splits a statement into just enough tokens to find credentials. It accepts any input: a literal that is not closed
 /// runs to the end of the text.
 struct StatementScanner {
-    enum Dialect: CaseIterable { case postgres, mysql, mongo }
-
     struct Token {
         enum Kind { case word, number, string, comment, symbol
             /// A quoted name.
@@ -19,11 +17,11 @@ struct StatementScanner {
     }
 
     private let bytes: [UInt8]
-    private let dialect: Dialect
+    private let dialect: StatementDialect
     private var position: Int
     private let end: Int
 
-    init(bytes: [UInt8], range: Range<Int>, dialect: Dialect) {
+    init(bytes: [UInt8], range: Range<Int>, dialect: StatementDialect) {
         self.bytes = bytes
         self.dialect = dialect
         position = range.lowerBound
@@ -39,13 +37,14 @@ struct StatementScanner {
             if let comment = comment() { return comment }
             switch byte {
             case UInt8(ascii: "'"):
-                return literal(.string, from: start, hasBackslashEscapes: dialect != .postgres)
+                return literal(.string, from: start, hasBackslashEscapes: dialect.stringsHaveBackslashes)
             case UInt8(ascii: "\""):
-                return literal(dialect == .postgres ? .identifier : .string, from: start, hasBackslashEscapes: dialect != .postgres)
-            case UInt8(ascii: "`") where dialect != .postgres:
-                return literal(dialect == .mysql ? .identifier : .string, from: start, hasBackslashEscapes: dialect == .mongo)
-            case UInt8(ascii: "$") where dialect == .postgres:
+                return literal(dialect.doubleQuotesAreNames ? .identifier : .string, from: start, hasBackslashEscapes: dialect.stringsHaveBackslashes)
+            case UInt8(ascii: "`"):
+                if let kind = dialect.backticks { return literal(kind, from: start, hasBackslashEscapes: dialect.backticksHaveBackslashes) }
+            case UInt8(ascii: "$") where dialect.hasDollarQuotes:
                 if let quoted = dollarQuoted() { return quoted }
+            case UInt8(ascii: "[") where dialect.bracketsAreNames: return bracketed()
             default: break
             }
             if byte.isWordByte { return word() }
@@ -61,10 +60,10 @@ struct StatementScanner {
         let start = position
         while position < end, bytes[position].isWordByte { position += 1 }
         let range = start..<position
-        if peek(0) == UInt8(ascii: "'"), dialect != .mongo {
+        if peek(0) == UInt8(ascii: "'") || (dialect.hasTripleQuotes && peek(0) == UInt8(ascii: "\"")), range.count <= 32 {
             let prefix = String(decoding: bytes[range], as: UTF8.self).lowercased()
-            if ["e", "n", "b", "x"].contains(prefix) || (dialect == .mysql && prefix.hasPrefix("_")) {
-                return literal(.string, from: start, hasBackslashEscapes: dialect == .mysql || prefix == "e")
+            if dialect.stringPrefixes.contains(prefix) || (dialect.hasCharacterSetPrefixes && prefix.hasPrefix("_")) {
+                return literal(.string, from: start, hasBackslashEscapes: dialect.stringsHaveBackslashes || prefix == "e")
             }
         }
         return Token(kind: (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(bytes[start]) ? .number : .word, range: range, content: range)
@@ -73,25 +72,33 @@ struct StatementScanner {
     /// Reads a literal whose opening quote is at `position`; `start` is where its prefix begins.
     private mutating func literal(_ kind: Token.Kind, from start: Int, hasBackslashEscapes: Bool) -> Token {
         let quote = bytes[position]
-        position += 1
-        let contentStart = position
+        let isTriple = dialect.hasTripleQuotes && quote != UInt8(ascii: "`") && peek(1) == quote && peek(2) == quote
+        position += isTriple ? 3 : 1
+        let contentStart = min(position, end)
         var contentEnd = end
         while position < end {
             if bytes[position] == UInt8(ascii: "\\"), hasBackslashEscapes {
                 position += 2
-            } else if bytes[position] != quote {
+            } else if bytes[position] != quote || (isTriple && !(peek(1) == quote && peek(2) == quote)) {
                 position += 1
-            } else if dialect != .mongo, peek(1) == quote {
+            } else if dialect.doublesQuotes, peek(1) == quote {
                 position += 2
             } else {
                 contentEnd = position
-                position += 1
+                position += isTriple ? 3 : 1
                 break
             }
         }
         position = min(position, end)
-        return Token(kind: kind, range: start..<position, content: contentStart..<contentEnd, doubledQuote: dialect == .mongo ? nil : quote,
+        return Token(kind: kind, range: start..<position, content: contentStart..<contentEnd, doubledQuote: dialect.doublesQuotes ? quote : nil,
                      hasBackslashEscapes: hasBackslashEscapes)
+    }
+
+    private mutating func bracketed() -> Token {
+        let start = position
+        let close = bytes[start..<end].firstIndex(of: UInt8(ascii: "]"))
+        position = close.map { $0 + 1 } ?? end
+        return Token(kind: .identifier, range: start..<position, content: start + 1..<(close ?? end))
     }
 
     private mutating func dollarQuoted() -> Token? {
@@ -115,7 +122,7 @@ struct StatementScanner {
 
     /// MySQL runs what is inside `/*! */` and `/*M! */`, so it is read as code. The closing `*/` is left as symbols.
     private mutating func skipExecutableCommentOpening() -> Bool {
-        guard dialect == .mysql, peek(0) == UInt8(ascii: "/"), peek(1) == UInt8(ascii: "*") else { return false }
+        guard dialect.hasExecutableComments, peek(0) == UInt8(ascii: "/"), peek(1) == UInt8(ascii: "*") else { return false }
         let mark = peek(2) == UInt8(ascii: "M") ? 3 : 2
         guard peek(mark) == UInt8(ascii: "!") else { return false }
         position += mark + 1
@@ -132,7 +139,7 @@ struct StatementScanner {
                 if peek(0) == UInt8(ascii: "*"), peek(1) == UInt8(ascii: "/") {
                     depth -= 1
                     position += 2
-                } else if dialect == .postgres, peek(0) == UInt8(ascii: "/"), peek(1) == UInt8(ascii: "*") {
+                } else if dialect.nestsComments, peek(0) == UInt8(ascii: "/"), peek(1) == UInt8(ascii: "*") {
                     depth += 1
                     position += 2
                 } else {
@@ -142,10 +149,11 @@ struct StatementScanner {
             // An unclosed comment has no end mark to leave out.
             return Token(kind: .comment, range: start..<position, content: min(start + 2, position)..<(depth == 0 ? position - 2 : position))
         }
-        let isLineComment = switch dialect {
-        case .postgres: peek(0) == UInt8(ascii: "-") && peek(1) == UInt8(ascii: "-")
-        case .mysql: peek(0) == UInt8(ascii: "#") || (peek(0) == UInt8(ascii: "-") && peek(1) == UInt8(ascii: "-") && (peek(2) ?? 0) <= 0x20)
-        case .mongo: peek(0) == UInt8(ascii: "/") && peek(1) == UInt8(ascii: "/")
+        let isLineComment = switch dialect.lineComment {
+        case .dashes: peek(0) == UInt8(ascii: "-") && peek(1) == UInt8(ascii: "-")
+        case .hashOrDashes: peek(0) == UInt8(ascii: "#") || (peek(0) == UInt8(ascii: "-") && peek(1) == UInt8(ascii: "-") && (peek(2) ?? 0) <= 0x20)
+        case .hashOrPlainDashes: peek(0) == UInt8(ascii: "#") || (peek(0) == UInt8(ascii: "-") && peek(1) == UInt8(ascii: "-"))
+        case .slashes: peek(0) == UInt8(ascii: "/") && peek(1) == UInt8(ascii: "/")
         }
         guard isLineComment else { return nil }
         while position < end, bytes[position] != UInt8(ascii: "\n") { position += 1 }

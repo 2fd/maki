@@ -77,14 +77,14 @@ final class WatchedSessions: SessionProviding {
 struct PostgresSessions: SessionProviding {
     let tools: PostgresTools
     func openSession(for config: ConnectionConfig, purpose: SessionPurpose) async throws -> any DatabaseSession {
-        try await PostgresSession.connect(config: config, purpose: purpose, endpoint: config.primaryHost, tlsServerName: "", connectTimeout: .seconds(5), tools: tools)
+        try await PostgresSession.connect(config: config, purpose: purpose, endpoint: try #require(config.primaryHost), tlsServerName: "", connectTimeout: .seconds(5), tools: tools)
     }
 }
 
 extension DumpService {
     /// - Parameter free: Bytes in the disk.
-    static func test(_ sessions: any SessionProviding, tools: PostgresTools = PostgresTools(), free: Int64? = nil) -> DumpService {
-        DumpService(sessions: sessions, tools: tools, space: DiskSpace(available: { _ in free }, patience: .milliseconds(300)))
+    static func test(_ sessions: any SessionProviding, tools: PostgresTools = PostgresTools(), free: Int64? = nil, folder: URL = FileManager.default.temporaryDirectory) -> DumpService {
+        DumpService(sessions: sessions, tools: tools, space: DiskSpace(available: { _ in free }, patience: .milliseconds(300)), folder: folder)
     }
 
     // The descriptor closes with its file, and its number would soon be of the file of another test.

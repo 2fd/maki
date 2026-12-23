@@ -19,7 +19,7 @@ struct ConnectionStringTLSTests {
         ("mysql://db.acme.io/x?ssl-mode=VERIFY_IDENTITY", .verifyFull), ("jdbc:mysql://db.acme.io/x?sslMode=VERIFY_IDENTITY", .verifyFull),
         ("jdbc:mariadb://db.acme.io/x?sslMode=trust", .require), ("mysql://db.acme.io/x?ssl_mode=required", .require),
         ("jdbc:mysql://db.acme.io/x?useSSL=false", .disable), ("jdbc:mysql://db.acme.io/x?useSSL=true", .require),
-        ("jdbc:mysql://db.acme.io/x?useSSL=true&requireSSL=true&verifyServerCertificate=true", .verifyCA),
+        ("jdbc:mysql://db.acme.io/x?useSSL=true&requireSSL=true&verifyServerCertificate=true", .verifyFull),
         ("jdbc:mysql://db.acme.io/x?useSSL=true&verifyServerCertificate=false", .require),
         ("jdbc:mariadb://db.acme.io/x?useSSL=true&trustServerCertificate=true", .require),
         ("mysql://db.acme.io/x?sslaccept=strict", .verifyFull), ("mysql://db.acme.io/x?sslaccept=accept_invalid_certs", .require),
@@ -89,5 +89,42 @@ struct ConnectionStringTLSTests {
         let parsed = try ConnectionStringParser.parse("postgres://db.acme.io/x?sslmode=verify-ful")
         #expect(parsed.config.tls.mode == .verifyFull)
         #expect(note(parsed, contains: "sslmode"))
+    }
+
+    // MARK: Checks that the text asks for
+
+    /// PyMySQL, the clients of TiDB and MariaDB, and others that name each check apart. A public authority proves nothing without the name (SVC-2).
+    @Test(arguments: [
+        ("mysql+pymysql://db.acme.io/x?ssl_verify_cert=true&ssl_verify_identity=true", .verifyFull), ("mysql+pymysql://db.acme.io/x?ssl_verify_cert=true", .verifyFull),
+        ("mysql+pymysql://db.acme.io/x?ssl_verify_cert=True&ssl_verify_identity=True", .verifyFull), ("mysql://localhost/x?ssl_verify_identity=true", .verifyFull),
+        ("mysql://db.acme.io/x?ssl-mode=REQUIRED&ssl_verify_identity=true", .verifyFull), ("mysql://db.acme.io/x?ssl-mode=VERIFY_CA&ssl_verify_identity=1", .verifyFull),
+        ("mysql://db.acme.io/x?ssl_ca=/a/ca.pem&ssl_verify_cert=true", .verifyCA), ("mysql://db.acme.io/x?ssl_ca=/a/ca.pem&ssl_verify_cert=true&ssl_verify_identity=true", .verifyFull),
+        ("mysql://db.acme.io/x?ssl_ca=/a/ca.pem&ssl-mode=REQUIRED&ssl_verify_cert=true", .verifyCA), ("mysql://db.acme.io/x?ssl_ca=/a/ca.pem&ssl_check_hostname=true", .verifyFull),
+        ("jdbc:mariadb://db.acme.io/x?ssl-verify-server-cert=true", .verifyFull), ("mysql+mysqldb://db.acme.io/x?ssl_cert_reqs=CERT_REQUIRED", .verifyFull),
+        ("mysql://db.acme.io/x?rejectUnauthorized=true", .verifyFull), ("mysql://db.acme.io/x?ssl=true&rejectUnauthorized=false", .require),
+        // Of two that say the opposite.
+        ("mysql://db.acme.io/x?trustServerCertificate=true&ssl_verify_identity=true", .verifyFull),
+        // A “no” does not turn anything on, and does not turn off what is there.
+        ("mysql://db.acme.io/x?ssl_verify_cert=false&ssl_verify_identity=false", .prefer), ("mysql://db.acme.io/x?ssl-mode=REQUIRED&ssl_verify_cert=0", .require),
+        ("mysql://db.acme.io/x?ssl_ca=/a/ca.pem&ssl_verify_identity=false", .verifyCA), ("jdbc:mariadb://localhost/x?ssl-verify-server-cert=0", .disable),
+        ("postgres://db.acme.io/x?sslmode=verify-ca", .verifyCA),
+    ] as [(String, TLSMode)])
+    func checksOfOtherClients(_ text: String, _ mode: TLSMode) throws {
+        let config = try ConnectionStringParser.parse(text).config
+        #expect(config.tls.mode == mode && config.options.isEmpty && config.parameterProblems.isEmpty)
+    }
+
+    /// The bundle of public authorities, wherever each system has it: with it, only the name says who the server is.
+    @Test(arguments: [
+        "/etc/ssl/cert.pem", "/private/etc/ssl/cert.pem", "/opt/homebrew/etc/openssl@3/cert.pem", "/opt/homebrew/etc/ca-certificates/cert.pem", "/usr/local/etc/openssl@3/cert.pem",
+        "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/Users/ana/app/.venv/lib/python3.13/site-packages/certifi/cacert.pem",
+    ])
+    func publicAuthoritiesNeedTheName(_ path: String) throws {
+        for text in ["mysql+pymysql://ana:pw@gateway01.us-east-1.prod.aws.tidbcloud.com:4000/test?ssl_ca=\(path)&ssl_verify_cert=true&ssl_verify_identity=true", "mysql://db.acme.io/x?ssl_ca=\(path)",
+                     "mysql://db.acme.io/x?ssl-mode=VERIFY_CA&ssl-ca=\(path)", "postgres://db.acme.io/x?sslmode=verify-ca&sslrootcert=\(path)", "postgres://db.acme.io/x?sslmode=require&sslrootcert=\(path)",
+                     "psql 'host=db.acme.io sslmode=verify-ca sslrootcert=\(path)'", "mysql -h db.acme.io --ssl-ca=\(path) --ssl-mode=VERIFY_CA"] {
+            let parsed = try ConnectionStringParser.parse(text)
+            #expect(parsed.config.tls == TLSConfig(mode: .verifyFull) && parsed.config.options.isEmpty && note(parsed, contains: "ones of this Mac"), "\(text)")
+        }
     }
 }

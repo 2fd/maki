@@ -9,8 +9,10 @@ public struct SourceStatement: Sendable, Hashable {
 public enum StatementSplitter {
     /// Statements in order; pieces with only whitespace and comments are left out.
     ///
-    /// - SQL: top level semicolons. The bodies of routines stay whole: `BEGIN ATOMIC … END` for Postgres, and `BEGIN … END`, also of
-    ///   triggers and events, for MySQL. There, `DELIMITER` lines work as in the `mysql` client and are not part of any statement.
+    /// - SQL: top level semicolons. The bodies of routines stay whole: `BEGIN ATOMIC … END` for Postgres, `BEGIN … END` of triggers for
+    ///   SQLite, and of anything else too for MySQL. There, `DELIMITER` lines work as in the `mysql` client and are not part of any statement.
+    ///   For BigQuery every block stays whole, and what follows a `DECLARE` or a `CREATE TEMP` is one statement with it, because it only
+    ///   means something in the same request.
     /// - Redis and Memcached: one command per line.
     /// - MongoDB: semicolons, or a new line that starts a new command. Comments after a command are left out.
     public static func split(_ text: String, language: QueryLanguage) -> [SourceStatement] {

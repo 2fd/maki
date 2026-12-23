@@ -8,7 +8,7 @@ struct DemoDatabase: Sendable {
     var random = SeededGenerator(seed: 7)
 
     func query(_ table: DemoTable) -> RowQuery {
-        RowQuery(columns: table.columnInfos, ignoresCase: dialect == .mysql, sortsNullFirst: dialect == .mysql)
+        RowQuery(columns: table.columnInfos, ignoresCase: dialect.demo.ignoresCase, sortsNullFirst: dialect.demo.sortsNullFirst)
     }
 
     func index(of object: ObjectRef) throws -> Int {
@@ -17,14 +17,14 @@ struct DemoDatabase: Sendable {
     }
 
     func index(schema: String?, name: String) -> Int? {
-        tables.firstIndex { $0.ref.name == name && (dialect == .mysql || $0.ref.schema == schema ?? "public") }
+        tables.firstIndex { $0.ref.name == name && (dialect.demo.mainSchema == nil || $0.ref.schema == schema ?? dialect.demo.mainSchema) }
     }
 
     func rows(of table: DemoTable) -> [ResultRow] { table.view?.rows(self) ?? table.rows }
 
     // MARK: Structure
 
-    var schemas: [String] { Set(tables.compactMap(\.ref.schema)).union(dialect == .postgres ? ["public"] : []).sorted() }
+    var schemas: [String] { Set(tables.compactMap(\.ref.schema)).union([dialect.demo.mainSchema].compactMap(\.self)).sorted() }
 
     func objects(schema: String?) -> [ObjectInfo] {
         tables
@@ -32,8 +32,10 @@ struct DemoDatabase: Sendable {
             .map { table in
                 let count = rows(of: table).count
                 let isStored = table.ref.kind != .view
+                // The free lists of BigQuery only have names, and SQLite has nowhere to write a comment.
+                guard dialect != .bigquery else { return ObjectInfo(ref: table.ref) }
                 return ObjectInfo(ref: table.ref, estimatedRows: isStored ? count : nil,
-                                  sizeBytes: isStored ? 16_384 + count * table.columns.count * 24 : nil, comment: table.comment)
+                                  sizeBytes: isStored ? 16_384 + count * table.columns.count * 24 : nil, comment: dialect == .sqlite ? nil : table.comment)
             }
             .sorted { $0.ref.qualifiedName < $1.ref.qualifiedName }
     }
@@ -50,7 +52,10 @@ struct DemoDatabase: Sendable {
         let table = tables[try index(of: request.object)]
         for order in request.sort { try check(order.column, in: table) }
         let matching = try rows(of: table, filter: request.filter, sort: request.sort)
-        return ResultSet(columns: table.resultColumns, rows: Array(matching.dropFirst(max(0, request.offset)).prefix(max(0, request.limit))))
+        let page = Array(matching.dropFirst(max(0, request.offset)).prefix(max(0, request.limit)))
+        // An order or a filter needs all of them, and a page needs the ones before it.
+        let isWhole = !request.sort.isEmpty || request.filter != .none || table.view != nil
+        return ResultSet(columns: table.resultColumns, rows: page, rowsRead: isWhole ? rows(of: table).count : page.count + min(max(0, request.offset), matching.count))
     }
 
     func count(_ object: ObjectRef, filter: RowFilter) throws -> RowCount {

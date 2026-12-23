@@ -221,6 +221,7 @@ extension PostgresSession: DumpingSession {
     func readyForDump() async throws -> PostgresConnection {
         let connection = try await ready()
         guard connection.transaction == .idle else { throw DBError.unsupported("There is an open transaction. Commit it or roll it back first.") }
+        if let pooler = try await findPooler(on: connection) { throw DBError.unsupported(pooler.refusal) }
         return connection
     }
 

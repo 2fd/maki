@@ -12,8 +12,11 @@ let modules: [(name: String, dependencies: [String])] = [
     ("DBRedis", ["DBCore", "DBLanguage", "DBNet"]),
     ("DBMemcached", ["DBCore", "DBLanguage", "DBNet"]),
     ("DBMongo", ["DBCore", "DBLanguage", "DBNet"]),
-    ("DBDrivers", ["DBCore", "DBNet", "DBPostgres", "DBMySQL", "DBRedis", "DBMemcached", "DBMongo"]),
-    ("DBDump", ["DBCore", "DBLanguage", "DBNet", "DBPostgres", "DBMySQL", "DBRedis", "DBMongo", "DBDrivers"]),
+    ("DBSQLite", ["DBCore", "DBLanguage", "CSQLiteShim"]),
+    ("DBRemoteSQLite", ["DBCore", "DBLanguage", "DBNet", "DBSQLite"]),
+    ("DBBigQuery", ["DBCore", "DBLanguage", "DBNet"]),
+    ("DBDrivers", ["DBCore", "DBNet", "DBPostgres", "DBMySQL", "DBRedis", "DBMemcached", "DBMongo", "DBSQLite", "DBRemoteSQLite", "DBBigQuery"]),
+    ("DBDump", ["DBCore", "DBLanguage", "DBNet", "DBPostgres", "DBMySQL", "DBRedis", "DBMongo", "DBSQLite", "DBRemoteSQLite", "DBDrivers"]),
     ("DBStore", ["DBCore"]),
     ("DBAgent", ["DBCore", "DBLanguage", "DBPolicy"]),
     ("DBDemo", ["DBCore", "DBLanguage"]),
@@ -23,6 +26,9 @@ let modules: [(name: String, dependencies: [String])] = [
     ("DBApprovalUI", ["DBCore", "DBLanguage", "DBPolicy", "DBStore", "DBAgent", "DBDesign"]),
     ("DBApp", ["DBCore", "DBDrivers", "DBDump", "DBStore", "DBAgent", "DBDesign", "DBConnectionsUI", "DBWorkspaceUI", "DBApprovalUI"]),
 ]
+
+/// In C: only what Swift cannot call. Their headers and module map are in `include`.
+let shims = ["CSQLiteShim"]
 
 let executables: [(name: String, dependencies: [String])] = [
     ("Maki", ["DBApp"]),
@@ -42,7 +48,8 @@ let package = Package(
     name: "Maki",
     platforms: [.macOS(.v26)],
     products: executables.map { .executable(name: $0.name, targets: [$0.name]) },
-    targets: modules.map { .target(name: $0.name, dependencies: dependencies($0.dependencies),
+    targets: shims.map { .target(name: $0) }
+        + modules.map { .target(name: $0.name, dependencies: dependencies($0.dependencies),
                                 swiftSettings: $0.name == "DBCore" ? channelSettings : []) }
         + executables.map { .executableTarget(name: $0.name, dependencies: dependencies($0.dependencies)) }
         + modules.map { .testTarget(name: "\($0.name)Tests", dependencies: dependencies([$0.name])) }

@@ -145,7 +145,7 @@ extension WindowTests {
             await harness.settle()
             #expect(harness.visibleText.contains("db.example.com"))
             #expect(!harness.visibleText.contains { $0.contains("hunter2") })
-            form.isPasswordVisible = true
+            form.visibleSecrets = [.password]
             await harness.settle()
             #expect(harness.visibleText.contains("hunter2"))
             form.focusRequest = .password
@@ -191,6 +191,45 @@ extension WindowTests {
             let labels = harness.content.descendants(NSTextField.self).filter(\.isEditable).map { $0.cell?.accessibilityLabel() ?? "" }
             #expect(labels == ["Connection string", "Name", "Host", "Port", "User", "Password", "Database", "Group", "CA certificate", "SSH host", "SSH port",
                                "SSH user", "SSH key", "Parameter name", "Value of sslpassword", "Parameter name", "Value of application_name", "Alias"])
+        }
+
+        @Test(arguments: [
+            (ServiceKind.sqlite, ["File"]),
+            (.d1, ["Account ID", "Database ID", "Token", "Agent token"]),
+            (.turso, ["Host", "Port", "Token", "Encryption key", "Agent token"]),
+            (.bigquery, ["Project", "Dataset", "Region", "Billing project", "Service account", "Limit per query"]),
+            (.memcached, ["Host", "Port"]),
+        ])
+        func eachServiceHasOnlyItsFields(_ kind: ServiceKind, _ fields: [String]) async throws {
+            let form = try await Fixture().form()
+            form.change(to: kind)
+            form.fields.server.usesEncryptionKey = true
+            form.fields.server.login.impersonates = true
+            form.fields.hasAgentLogin = true
+            let harness = Harness(ConnectionForm(form), size: CGSize(width: 600, height: 1600))
+            await harness.turnAccessibilityOn()
+            let labels = harness.content.descendants(NSTextField.self).filter(\.isEditable).map { $0.cell?.accessibilityLabel() ?? "" }
+            #expect(Set(labels) == Set(["Connection string", "Name", "Group", "Alias"] + fields))
+        }
+
+        @Test func whatIsMissingGetsTheFocusOnScreen() async throws {
+            let fixture = try await Fixture()
+            let form = try fixture.form()
+            let harness = Harness(ConnectionForm(form), size: CGSize(width: 600, height: 420))
+            await harness.turnAccessibilityOn()
+            fixture.clipboard = "CLOUDFLARE_ACCOUNT_ID=\(Samples.account)\nCLOUDFLARE_DATABASE_ID=\(Samples.database)"
+            #expect(harness.paste())
+            await harness.settle()
+            #expect(harness.field("Token")?.currentEditor() != nil)
+        }
+
+        @Test func keysAreNeverOnScreen() async throws {
+            let folder = try TemporaryFolder(), form = try await Fixture().form()
+            await form.take(.file(try folder.file("key.json", Samples.keyFile))).value
+            let harness = Harness(ConnectionForm(form), size: CGSize(width: 600, height: 1600))
+            await harness.turnAccessibilityOn()
+            #expect(harness.visibleText.contains("acme-analytics"))
+            #expect(!harness.visibleText.contains { $0.contains("PRIVATE") || $0.contains("MIG") })
         }
 
         @Test func escapeCancelsTheForm() async throws {

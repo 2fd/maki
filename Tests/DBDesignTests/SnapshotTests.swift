@@ -12,7 +12,7 @@ extension WindowTests {
         @Test func smallComponents() async throws {
             try await snapshot("components", size: CGSize(width: 720, height: 440)) {
                 VStack(alignment: .leading, spacing: Spacing.large) {
-                    HStack { ForEach(Engine.allCases) { EngineIcon($0, size: 28) }; ForEach(Engine.allCases) { EngineIcon($0) } }
+                    HStack { ForEach(ServiceKind.allCases) { EngineIcon($0, size: 28) }; ForEach(ServiceKind.allCases) { EngineIcon($0) } }
                     HStack { ForEach(ConnectionEnvironment.allCases, id: \.self) { EnvironmentBadge($0) } }
                     HStack {
                         StatusPill("Connected", tone: .success)

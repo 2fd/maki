@@ -46,9 +46,9 @@ struct TokenCursor {
     /// `schema.table` as its parts; empty when there is no name here.
     mutating func name() -> [String] {
         var parts: [String] = []
-        while let token = current, token.kind == .word || token.kind == .quotedIdentifier {
+        while let token = current, token.kind == .word || token.kind == .quotedIdentifier || (token.kind == .string && dialect.has(.stringsAreNames)) {
             // `U&"…"` has escapes that nobody writes in a dump. After it, Postgres accepts the character that starts them.
-            let name = token.name(in: dialect)
+            let name = token.kind == .string ? token.quotedText : token.name(in: dialect)
             parts.append(name ?? token.text)
             index += 1
             if name == nil, skip("UESCAPE"), current?.kind == .string { index += 1 }
@@ -70,12 +70,14 @@ struct StatementSubject: Sendable, Hashable {
     var names: [[String]] { [name] + otherNames }
     /// The table of a trigger, an index, a policy or a rule.
     var owner: [String] = []
-    /// `CREATE OR REPLACE`
+    /// `CREATE OR REPLACE`, `INSERT OR REPLACE`
     var replaces = false
     /// `CREATE … IF NOT EXISTS`
     var isConditional = false
     /// `CREATE TEMPORARY`, `DROP TEMPORARY`
     var isTemporary = false
+    /// `CREATE VIRTUAL TABLE`
+    private(set) var isVirtual = false
     /// How many tokens of the outline this has read.
     private(set) var length = 0
 
@@ -91,7 +93,7 @@ struct StatementSubject: Sendable, Hashable {
             readKind(&cursor)
             readOwner(&cursor)
         case "ALTER":
-            if dialect == .mysql {
+            if dialect.has(.definitionOptions) {
                 _ = cursor.skip("IGNORE")
                 // `ALTER ALGORITHM=MERGE DEFINER=a SQL SECURITY INVOKER VIEW v`
                 skipModifiers(&cursor)
@@ -124,9 +126,12 @@ struct StatementSubject: Sendable, Hashable {
             name = cursor.name()
             if first == "TRUNCATE" { readOtherNames(&cursor) }
         case "INSERT", "REPLACE":
+            replaces = first == "REPLACE" && dialect.has(.conflictClauses)
+            skipConflictClause(&cursor)
             while cursor.skip(anyOf: ["LOW_PRIORITY", "DELAYED", "HIGH_PRIORITY", "IGNORE", "INTO"]) {}
             name = cursor.name()
         case "UPDATE", "DELETE":
+            skipConflictClause(&cursor)
             while cursor.skip(anyOf: ["LOW_PRIORITY", "QUICK", "IGNORE", "FROM", "ONLY"]) {}
             name = cursor.name()
         case "COPY":
@@ -147,6 +152,13 @@ struct StatementSubject: Sendable, Hashable {
         }
     }
 
+    /// `OR REPLACE`, `OR IGNORE`…
+    private mutating func skipConflictClause(_ cursor: inout TokenCursor) {
+        guard cursor.dialect.has(.conflictClauses), cursor.skip("OR") else { return }
+        if cursor.keyword == "REPLACE" { replaces = true }
+        cursor.advance()
+    }
+
     private mutating func skipModifiers(_ cursor: inout TokenCursor) {
         while true {
             if cursor.skip("OR", "REPLACE") {
@@ -159,8 +171,10 @@ struct StatementSubject: Sendable, Hashable {
                 cursor.advance()
             } else if cursor.skip("SQL", "SECURITY") {
                 cursor.advance()
-            } else if cursor.dialect == .mysql, cursor.skip("AGGREGATE") || cursor.skip("JSON", "RELATIONAL", "DUALITY") {
+            } else if cursor.dialect.has(.definitionOptions), cursor.skip("AGGREGATE") || cursor.skip("JSON", "RELATIONAL", "DUALITY") {
                 continue
+            } else if cursor.dialect.has(.virtualTables), cursor.skip("VIRTUAL") {
+                isVirtual = true
             } else if cursor.skip(anyOf: ["TEMPORARY", "TEMP"]) {
                 isTemporary = true
             } else if !cursor.skip(anyOf: Self.modifiers) {

@@ -52,6 +52,8 @@ final class ExportModel: Identifiable {
     let isFiltered: Bool
     let hasUnsavedChanges: Bool
     let formats: [Format]
+    /// Reading all the rows costs money, also the ones that are on screen already.
+    let costNote: String?
 
     /// How to read the rest of a table. A query result only has the rows on screen.
     @ObservationIgnored private let request: BrowseRequest?
@@ -82,6 +84,10 @@ final class ExportModel: Identifiable {
         isFiltered = request.filter != .none
         scope = selection.rows.count > 1 ? .selection : .all
         formats = context.connection.engine.isSQL ? Format.allCases : [.csv, .json]
+        let kind = context.connection.serviceKind
+        // BigQuery lists the rows of a table for free. Anything else is a query.
+        let isFree = kind == .bigquery && table.kind == .table && request.filter == .none && request.sort.isEmpty
+        costNote = context.chargesForReading && !isFree ? "\(context.chargingService) charges for reading them\(kind == .bigquery ? " again" : "")." : nil
     }
 
     init(result: ResultSet, name: String, table: ObjectRef, selection: ResultSet, context: WorkspaceContext, onClose: @escaping @MainActor () -> Void) {
@@ -90,7 +96,7 @@ final class ExportModel: Identifiable {
         page = result
         self.selection = selection
         (request, key, database) = (nil, [], nil)
-        (total, isFiltered, hasUnsavedChanges) = (.unknown, false, false)
+        (total, isFiltered, hasUnsavedChanges, costNote) = (.unknown, false, false, nil)
         self.context = context
         self.onClose = onClose
         scope = selection.rows.count > 1 ? .selection : .page

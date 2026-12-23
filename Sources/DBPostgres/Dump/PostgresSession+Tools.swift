@@ -105,7 +105,7 @@ extension PostgresSession {
             let details = [error.detail].compactMap { $0 } + context + [log.failedEntry.map { "It was restoring \($0)." }].compactMap { $0 }
             error.detail = details.isEmpty ? nil : details.joined(separator: "\n")
             error.message = error.message.asSentence + result
-            error.hint = error.hint ?? source.flatMap(hint)
+            error.hint = error.hint ?? source.flatMap(hint) ?? proxyHint
             return .server(error)
         }
         guard ending.wasServed || !ending.exit.isClean else {
@@ -122,7 +122,12 @@ extension PostgresSession {
         }
         if reason.contains("No space left on device") { return .file("There is not enough space on the disk.") }
         if let newer = PostgresArchive.newerFormat(reason, job.tool) { return newer }
-        return .server(ServerError(message: "\(job.tool.name) failed: \(reason.asSentence)\(result)"))
+        return .server(ServerError(message: "\(job.tool.name) failed: \(reason.asSentence)\(result)", hint: proxyHint))
+    }
+
+    /// It keeps one session of the server for a tool like this, but it has rules of its own.
+    private var proxyHint: String? {
+        connection?.route.service.isRDSProxy == true ? "The connection goes through RDS Proxy. For dumps and restores, use the endpoint of the database itself." : nil
     }
 
     /// An older server may not know what a newer one writes.

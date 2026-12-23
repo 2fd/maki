@@ -320,8 +320,11 @@ struct RestoreTests {
 
     // MARK: At the end
 
-    @Test func theWindowShowsWhatWasRestored() async throws {
-        let fixture = try Fixture(FakeServer(tables))
+    /// The three that are one database have no name for it in their sessions.
+    @Test(arguments: [nil, Services.file, Services.d1, .libSQL] as [ConnectionService?])
+    func theWindowShowsWhatWasRestored(_ service: ConnectionService?) async throws {
+        let fixture = if let service { try Fixture(FakeServer(tables), service) } else { try Fixture(FakeServer(tables)) }
+        if service != nil { fixture.dumps.set(\.inspection, DumpInspection(format: .sql, engine: .sqlite, objects: ["users", "orders"])) }
         let users = try await fixture.open("users"), edited = try await fixture.open("orders")
         fixture.edit { edited.addRow() }
         let draft = try await fixture.openDump()

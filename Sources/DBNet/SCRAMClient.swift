@@ -3,7 +3,7 @@ import CryptoKit
 import DBCore
 import Foundation
 
-/// Client side of SCRAM (RFC 5802, RFC 7677) without channel binding, for PostgreSQL and MongoDB.
+/// Client side of SCRAM (RFC 5802, RFC 7677), for PostgreSQL and MongoDB.
 ///
 /// Call `clientFirstMessage`, `clientFinalMessage(serverFirst:)` and `verify(serverFinal:)` in that order. The server is only
 /// authenticated once `isServerVerified` is true: a driver must not accept a login that skipped that step.
@@ -18,15 +18,21 @@ public struct SCRAMClient: Sendable {
 
     public let mechanism: Mechanism
     public private(set) var isServerVerified = false
+    /// The server proved that it knows the password, and that it is the other end of this TLS connection. With `ChannelBinding.require`,
+    /// no login is good without this one.
+    public var isChannelBound: Bool { if case .serverEndPoint = binding { isServerVerified } else { false } }
+    /// How the server knows this mechanism.
+    public var name: String { if case .serverEndPoint = binding { mechanism.rawValue + Self.boundSuffix } else { mechanism.rawValue } }
 
     private enum Step {
         case start, awaitingServerFirst, failed
         case awaitingServerFinal(serverSignature: Data)
     }
 
-    private static let header = "n,,"
+    static let boundSuffix = "-PLUS"
     private static let maximumMessageBytes = 16384
     private var step = Step.start
+    private let binding: Binding
     private let nonce: String
     private let firstMessageBare: String
     private let password: Data
@@ -34,9 +40,11 @@ public struct SCRAMClient: Sendable {
     /// - Parameters:
     ///   - username: Sent as given. PostgreSQL ignores it (it uses the one of the startup message) and MongoDB wants it unprepared.
     ///   - password: Prepared with SASLprep. For MongoDB with SHA-1, pass its hexadecimal MD5 digest.
+    ///   - binding: See `ChannelBinding.choose`. Protocols without channel binding, as the one of MongoDB, leave the default.
     ///   - nonce: Printable ASCII without commas. Only tests pass one.
-    public init(_ mechanism: Mechanism, username: String, password: String, nonce: String = Self.randomNonce()) {
+    public init(_ mechanism: Mechanism, username: String, password: String, binding: Binding = .unsupported, nonce: String = Self.randomNonce()) {
         self.mechanism = mechanism
+        self.binding = binding
         self.nonce = nonce
         self.password = Data(SASLprep.prepare(password).utf8)
         let escaped = username.unicodeScalars.map { $0 == "=" ? "=3D" : $0 == "," ? "=2C" : String($0) }.joined()
@@ -50,7 +58,7 @@ public struct SCRAMClient: Sendable {
 
     public mutating func clientFirstMessage() -> Data {
         step = .awaitingServerFirst
-        return Data((Self.header + firstMessageBare).utf8)
+        return Data((binding.header + firstMessageBare).utf8)
     }
 
     /// Computes the proof. Slow on purpose (PBKDF2).
@@ -73,7 +81,7 @@ public struct SCRAMClient: Sendable {
 
         let saltedPassword = try mechanism.pbkdf2(password: password, salt: salt, iterations: iterations)
         let clientKey = mechanism.hmac(key: saltedPassword, "Client Key")
-        let finalWithoutProof = "c=\(Data(Self.header.utf8).base64EncodedString()),r=\(combinedNonce)"
+        let finalWithoutProof = "c=\(binding.proof.base64EncodedString()),r=\(combinedNonce)"
         let authMessage = "\(firstMessageBare),\(message),\(finalWithoutProof)"
         let clientSignature = mechanism.hmac(key: mechanism.hash(clientKey), authMessage)
         let proof = Data(zip(clientKey, clientSignature).map { $0 ^ $1 })
@@ -124,9 +132,9 @@ public struct SCRAMClient: Sendable {
 
 // Default printing would leak the password (CON-9).
 extension SCRAMClient: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
-    public var description: String { "SCRAMClient(\(mechanism.rawValue))" }
+    public var description: String { "SCRAMClient(\(name))" }
     public var debugDescription: String { description }
-    public var customMirror: Mirror { Mirror(self, children: ["mechanism": mechanism.rawValue]) }
+    public var customMirror: Mirror { Mirror(self, children: ["mechanism": name]) }
 }
 
 private extension SCRAMClient.Mechanism {

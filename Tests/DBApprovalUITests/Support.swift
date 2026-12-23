@@ -151,6 +151,7 @@ final class StubPolicies: AgentPolicyProviding {
     private let policy: Mutex<AgentPolicy>
     init(_ policy: AgentPolicy = AgentPolicy()) { self.policy = Mutex(policy) }
     func currentPolicy() async -> AgentPolicy { policy.withLock { $0 } }
+    func pause(because alarm: AgentAlarm) async { policy.withLock { $0.isPaused = true } }
 }
 
 // MARK: Samples
@@ -164,7 +165,7 @@ func makePeer(_ names: [String] = [AppIdentity.cliName, "zsh", "claude", "zsh", 
 
 func makeConnection(_ name: String = "Shop", engine: Engine = .postgres, database: String? = "shop", environment: ConnectionEnvironment = .local,
                     access: AgentAccess = .readOnly, alias: String = "shop") -> ConnectionConfig {
-    ConnectionConfig(name: name, engine: engine, hosts: [HostPort(host: "db.example.com", port: engine.defaultPort)], username: "ada", password: "hunter2",
+    ConnectionConfig(name: name, engine: engine, hosts: [HostPort(host: "db.example.com", port: engine.defaultPort ?? 0)], username: "ada", password: "hunter2",
                      database: database, environment: environment, alias: alias, agentAccess: access)
 }
 

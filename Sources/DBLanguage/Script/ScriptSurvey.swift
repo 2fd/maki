@@ -42,19 +42,23 @@ struct ScriptSurvey {
         switch item {
         case .statement(let statement), .copy(let statement):
             // The connection speaks UTF-8. MySQL takes any bytes, because its dumps have binary values.
-            if dialect == .postgres { try statement.checkText() }
+            if dialect.has(.textScripts) { try statement.checkText() }
             if let reason = statement.refusalReason { refusals.add(reason, line: statement.line) }
             if !statement.isTerminated { unfinishedLine = statement.line }
-            if let relation = statement.relation { addObject(relation) }
             quoting.observe(statement.readings.main)
             let readings = statement.readings.all.map { Statement(line: statement.line, outline: $0, subject: StatementSubject($0, dialect: dialect)) }
+            let isInternal = dialect.has(.internalTables) && readings.first?.isOfSQLite == true
+            if !isInternal, let relation = statement.relation { addObject(relation) }
             for reading in readings {
                 switch dialect {
                 case .postgres: applyPostgresRules(to: reading)
                 case .mysql: applyMySQLRules(to: reading)
+                case .sqlite: applySQLiteRules(to: reading)
+                case .bigquery: break
                 }
             }
-            if dialect == .mysql, let first = readings.first, first.verb == "CREATE", first.kind == "SEQUENCE", !statement.readings.hasVersions { hasSequence = true }
+            if isInternal { return }
+            if dialect.has(.sequencesInSomeServers), let first = readings.first, first.verb == "CREATE", first.kind == "SEQUENCE", !statement.readings.hasVersions { hasSequence = true }
             followEffects(of: readings)
         case .clientCommand(let command):
             if let reason = command.refusalReason { refusals.add(reason.forDisplay, line: command.line) }
@@ -80,8 +84,8 @@ struct ScriptSurvey {
     mutating func block(_ statement: Statement) {
         let summary = statement.subject.summary.forDisplay
         blockers.add(summary, line: statement.line)
-        // MySQL cannot undo a restore anyway.
-        if dialect == .postgres, !SQLScriptInspection.isLeftOut(": \(summary)") {
+        // Where a restore cannot be undone anyway, it does not matter.
+        if dialect.has(.restoresInTransaction), !SQLScriptInspection.isLeftOut(": \(summary)") {
             note(statement, .transaction, "does not work inside a transaction. If the restore fails, part of it will stay.")
         }
     }
@@ -131,7 +135,7 @@ struct ScriptSurvey {
     /// `WITH old AS (…) DELETE …`, `EXPLAIN ANALYZE UPDATE …`, `COPY (DELETE …) TO stdout`
     func hidesChanges(_ statement: Statement) -> Bool {
         let canHide = ["EXPLAIN", "PREPARE", "WITH"].contains(statement.verb) || (statement.verb == "COPY" && statement.subject.name.isEmpty)
-            || (dialect == .mysql && statement.verb == "ANALYZE" && Self.analyzesStatement(statement.outline))
+            || (dialect.has(.analyzeStatement) && statement.verb == "ANALYZE" && Self.analyzesStatement(statement.outline))
         return canHide && !statement.outline.words.isDisjoint(with: ["DELETE", "MERGE", "UPDATE"])
     }
 
@@ -154,7 +158,7 @@ struct ScriptSurvey {
         effects.addWarnings(to: &warnings)
         let runsOwnCode = code.addWarnings(to: &warnings), isDestructive = isDestructive || runsOwnCode
         let dump = DumpInspection(format: .sql, engine: engine, source: origin.source, database: origin.database ?? database, objects: objects,
-                                  isDestructive: isDestructive, warnings: first, canReplace: engine != .postgres || isDestructive, addsRows: effects.addsRows,
+                                  isDestructive: isDestructive, warnings: first, canReplace: engine?.replacesExisting(with: .sql) != false || isDestructive, addsRows: effects.addsRows,
                                   replacement: effects.replacement)
         let inspection = SQLScriptInspection(dump: dump, refusals: refusals.texts, transactionBlockers: blockers.texts)
         return Result(inspection: inspection, warnings: warnings)

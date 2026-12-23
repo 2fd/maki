@@ -26,6 +26,8 @@ public enum AgentErrorCode: String, Sendable, Hashable, CaseIterable {
     case queueFull = "queue_full"
     case connectionChanged = "connection_changed"
     case approvalMismatch = "approval_mismatch"
+    /// It costs more than what the user approved, or the server does not refuse changes any more.
+    case termsChanged = "terms_changed"
     case authenticationUnavailable = "authentication_unavailable"
     case appLocked = "app_locked"
     case requesterDisconnected = "requester_disconnected"
@@ -50,7 +52,7 @@ public enum AgentErrorCode: String, Sendable, Hashable, CaseIterable {
         switch self {
         case .connectionFailed, .serverError, .syntaxError, .unsupported, .fileError, .internalError: 1
         case .malformedRequest, .messageTooLarge, .connectionNotFound, .invalidFile: 2
-        case .denied, .expired, .queueFull, .connectionChanged, .approvalMismatch, .authenticationUnavailable, .appLocked,
+        case .denied, .expired, .queueFull, .connectionChanged, .approvalMismatch, .termsChanged, .authenticationUnavailable, .appLocked,
              .requesterDisconnected, .stoppedByUser: 3
         case .blockedByPolicy, .agentAccessPaused: 4
         case .appNotRunning, .appUnreachable, .unsupportedProtocol, .tooManyClients: 5
@@ -90,6 +92,7 @@ extension AgentError {
         case .queueFull: AgentError(.queueFull, "Too many requests are waiting for approval. Try again later.")
         case .connectionChanged: AgentError(.connectionChanged, "The connection changed while the request was waiting. Send it again.")
         case .approvalMismatch: AgentError(.approvalMismatch, "The approval was for another request. Send it again.")
+        case .termsChanged: AgentError(.termsChanged, "What the user approved was not true any more, such as how much it reads. It was not run. Send it again.")
         case .authenticationUnavailable: AgentError(.authenticationUnavailable, "\(app) could not authenticate the user.")
         case .agentAccessPaused: AgentError(.agentAccessPaused, "Agent access is paused in \(app).")
         case .appLocked: AgentError(.appLocked, "\(app) is locked.")

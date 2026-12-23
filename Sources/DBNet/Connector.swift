@@ -9,14 +9,14 @@ struct Connector: Sendable {
     final class Transport: Sendable {
         let connection: NWConnection
         /// `nil` in plaintext.
-        let peerCertificateSHA256: Data?
+        let peerCertificate: Data?
         let isEncrypted: Bool
         let preludeData: Data?
 
         init(_ connection: NWConnection, encryptedBy record: TLSAttempt.Record? = nil) {
             self.connection = connection
             isEncrypted = record != nil
-            peerCertificateSHA256 = record?.peerCertificateSHA256
+            peerCertificate = record?.peerCertificate
             guard let captures = record?.captures, !captures.isEmpty else { preludeData = nil; return }
             preludeData = captures.count == 1 ? captures.first?.value : captures[connection.currentPath?.remoteEndpoint]
         }
@@ -33,6 +33,8 @@ struct Connector: Sendable {
     let tls: TLSConfig
     let serverName: String
     let prelude: (any StartTLSPrelude)?
+    /// For ALPN.
+    let applicationProtocol: String?
     let timeout: Duration
 
     /// Milliseconds that a server may ignore a TLS handshake in `prefer` mode before it counts as one without TLS. Redis does that:
@@ -42,16 +44,46 @@ struct Connector: Sendable {
     func open() async throws -> Transport {
         guard !endpoint.host.isEmpty else { throw DBError.connection("The host is empty.") }
         guard (1...65535).contains(endpoint.port) else { throw DBError.connection("\(endpoint.port) is not a valid port.") }
+        guard tls.mode == .verifyFull || tls.caCertificatePath != CertificateVerifier.systemAuthorities else {
+            throw DBError.tls("The CA certificates of the system only protect with the TLS mode verify-full.")
+        }
+        // Without the negotiation, nothing says whether the server refused TLS or somebody in the middle did.
+        guard applicationProtocol == nil || prelude != nil || tls.mode != .prefer && tls.mode != .disable else {
+            throw DBError.tls("Starting with TLS right away needs the TLS mode require or a stricter one.")
+        }
         guard tls.mode != .disable else { return try await limited { try await openPlaintext() } }
 
         let verifier = try CertificateVerifier(tls, serverName: serverName)
         let attempt = TLSAttempt(prelude: prelude, silenceLimit: tls.mode == .prefer && prelude == nil ? Self.silenceLimit : nil)
         return try await limited(attempt) {
-            switch try await openTLS(attempt, verifier) {
+            let certificate = if let identity = tls.clientIdentity { try await ClientCertificate.load(identity) } else { ClientCertificate?.none }
+            switch try await openTLS(attempt, verifier, certificate) {
             case .connected(let transport): return transport
             case .refused where tls.mode == .prefer: return try await openPlaintext()
             case .refused: throw DBError.tls("The server at \(endpoint) does not support TLS.")
             }
+        }
+    }
+
+    static func openSocket(_ path: String, timeout: Duration) async throws -> Transport {
+        let name = ServerText.clean(path, limit: 200)
+        // The system would cut a longer one and connect to another socket.
+        guard path.hasPrefix("/"), !path.utf8.contains(0), path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) else {
+            throw DBError.connection("“\(name)” is not a valid path for a socket.")
+        }
+        let connection = NWConnection(to: .unix(path: path), using: .tcp)
+        return try await withTimeout(timeout, "The program that listens at “\(name)” did not answer in time.") {
+            do {
+                try await start(connection, on: makeQueue())
+            } catch let error as NWError {
+                throw switch error {
+                case .posix(.ENOENT): DBError.connection("There is no socket at “\(name)”. Check that its program is running.")
+                case .posix(.ECONNREFUSED): DBError.connection("Nothing listens at “\(name)”. Check that its program is running.")
+                case .posix(.EACCES), .posix(.EPERM): DBError.connection("The socket “\(name)” belongs to another user.")
+                default: DBError.connection("Could not connect to the socket “\(name)”.")
+                }
+            }
+            return Transport(connection)
         }
     }
 
@@ -64,18 +96,20 @@ struct Connector: Sendable {
     private func openPlaintext() async throws -> Transport {
         let connection = makeConnection([])
         do {
-            try await start(connection, on: Self.makeQueue())
+            try await Self.start(connection, on: Self.makeQueue())
         } catch let error as NWError {
             throw explain(error, connection)
         }
         return Transport(connection)
     }
 
-    private func openTLS(_ attempt: TLSAttempt, _ verifier: CertificateVerifier) async throws -> TLSOutcome {
+    private func openTLS(_ attempt: TLSAttempt, _ verifier: CertificateVerifier, _ certificate: ClientCertificate?) async throws -> TLSOutcome {
         let queue = Self.makeQueue()
-        let connection = makeConnection([tlsOptions(attempt, verifier, queue), StartTLSFramer.options(for: attempt)])
+        let options = tlsOptions(attempt, verifier, queue)
+        try certificate?.apply(to: options.securityProtocolOptions)
+        let connection = makeConnection([options, StartTLSFramer.options(for: attempt)])
         do {
-            try await start(connection, on: queue)
+            try await Self.start(connection, on: queue)
         } catch let error as NWError {
             let record = attempt.snapshot
             if let failure = record.failure { throw failure }
@@ -89,11 +123,22 @@ struct Connector: Sendable {
         let transport = Transport(connection, encryptedBy: record)
         // Fail closed if TLS was ever set up without asking the verifier.
         guard record.isVerified else { throw DBError.tls("The server certificate was not checked.") }
+        // A server of another protocol could take the bytes of this one for its own (ALPACA). libpq asks for the same.
+        guard applicationProtocol == nil || prelude != nil || Self.negotiatedProtocol(of: connection) == applicationProtocol else {
+            throw DBError.tls("The server at \(endpoint) does not accept TLS right away for this protocol. Use the normal negotiation.")
+        }
         return .connected(transport)
     }
 
+    private static func negotiatedProtocol(of connection: NWConnection) -> String? {
+        guard let metadata = connection.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata,
+              let name = sec_protocol_metadata_copy_negotiated_protocol(metadata.securityProtocolMetadata) else { return nil }
+        defer { free(UnsafeMutableRawPointer(mutating: name)) }
+        return String(cString: name)
+    }
+
     /// Throws `NWError` when the connection fails and `DBError` when it is cancelled.
-    private func start(_ connection: NWConnection, on queue: DispatchQueue) async throws {
+    private static func start(_ connection: NWConnection, on queue: DispatchQueue) async throws {
         let outcome = OneShot<NWError?>()
         connection.stateUpdateHandler = { state in
             switch state {
@@ -153,12 +198,13 @@ struct Connector: Sendable {
         if !serverName.isEmpty, IPAddress(serverName) == nil {
             sec_protocol_options_set_tls_server_name(security, serverName)
         }
+        if let applicationProtocol { sec_protocol_options_add_tls_application_protocol(security, applicationProtocol) }
         sec_protocol_options_set_verify_block(security, { _, trustReference, complete in
             let trust = sec_trust_copy_ref(trustReference).takeRetainedValue()
             let problem = verifier.problem(with: trust)
-            let fingerprint = CertificateVerifier.leafCertificate(of: trust).map(CertificateVerifier.fingerprint)
+            let certificate = CertificateVerifier.leafCertificate(of: trust).map { SecCertificateCopyData($0) as Data }
             attempt.update {
-                $0.peerCertificateSHA256 = fingerprint
+                $0.peerCertificate = certificate
                 $0.failure = problem
                 $0.isVerified = problem == nil
             }

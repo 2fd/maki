@@ -95,6 +95,33 @@ struct StatementTokens {
     }
 }
 
+// MARK: - Declarations, and keys of encrypted files
+
+extension StatementTokens {
+    /// `DECLARE api_key STRING DEFAULT 'secret'`
+    mutating func markDeclaration() {
+        guard isWord(0, ["declare"]), announcesSecret.contains(true) else { return }
+        tokens.indices.forEach { markLiteral($0) }
+    }
+
+    /// The PRAGMAs of the extensions that encrypt SQLite, and of the one in macOS.
+    private static let keyPragmas: Set = ["key", "rekey", "hexkey", "hexrekey", "textkey", "textrekey"]
+
+    /// Marks everything after `PRAGMA [schema.]key`, and after the `KEY` of an `ATTACH`.
+    mutating func markDatabaseKey() {
+        guard let start = tokens.indices.first(where: { !isWord($0, ["explain", "query", "plan"]) }) else { return }
+        var name: Int?
+        if isWord(start, ["pragma"]) {
+            let last = isSymbol(start + 2, ".") ? start + 3 : start + 1
+            if last < count, Self.keyPragmas.contains(names[last]) { name = last }
+        } else if isWord(start, ["attach"]) {
+            name = tokens.indices.first { $0 > start + 1 && isWord($0, ["key"]) }
+        }
+        guard let name else { return }
+        for index in tokens.indices where index > name && tokens[index].kind != .symbol { isSecret[index] = true }
+    }
+}
+
 // MARK: - Values announced by a column in another place
 
 extension StatementTokens {

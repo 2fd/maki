@@ -18,7 +18,7 @@ struct URIBody {
         var hosts: [HostToken]
         /// The `@` that follows, if any.
         var nextSeparator: Int?
-        var hasHost: Bool { hosts.contains { !$0.host.isEmpty } }
+        var hasHost: Bool { hosts.contains { !$0.host.isEmpty || $0.isPlaceholder } }
     }
 
     init(_ text: Scalars) throws(HostList.Problem) {

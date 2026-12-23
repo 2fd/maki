@@ -36,7 +36,7 @@ struct LocationMenus: View {
                 menu("Database", symbol: "cylinder", current: database, options: options, name: workspace.connection.engine.databaseTitle, choose: workspace.useDatabase)
                     .disabled(workspace.isChangingDatabase || workspace.link.isWriting)
             }
-            if let schema = catalog.schema { menu("Schema", symbol: "square.stack.3d.up", current: schema, options: catalog.schemas, choose: catalog.selectSchema) }
+            if let schema = catalog.schema { menu(workspace.connection.schemaNoun.singular, symbol: "square.stack.3d.up", current: schema, options: catalog.schemas, choose: catalog.selectSchema) }
         }
     }
 
@@ -52,11 +52,6 @@ struct LocationMenus: View {
         .accessibilityLabel(title)
         .accessibilityValue(label)
     }
-}
-
-extension ConnectionConfig {
-    /// The server, without the port that every server of its kind has: the start of the name is what tells one from another.
-    var serverName: String { usesSRV || primaryHost.port == engine.defaultPort ? primaryHost.host : primaryHost.description }
 }
 
 /// The state of the connection, and a way to open it again.
@@ -80,14 +75,16 @@ struct ConnectionStatusMenu: View {
         .accessibilityLabel("Connection: \(state.text)")
     }
 
-    private var host: String { workspace.connection.primaryHost.description }
+    private var host: String { workspace.connection.placeDetail }
 
     private var state: (text: String, tone: Tone, symbol: String?, detail: String) {
-        switch workspace.link.status {
-        case .connected(let server): ("Connected", .success, nil, "\(server.product) \(server.version) at \(host)")
-        case .connecting: ("Connecting…", .neutral, "ellipsis", "Connecting to \(host)")
-        case .disconnected: ("Not connected", .neutral, "bolt.horizontal", "It connects again when it is needed")
-        case .failed(let failure): ("Disconnected", .danger, nil, failure.message)
+        // With the safe mode on, also who else stops the changes (D14).
+        let guarantee = workspace.link.guarantee.map { "\n\($0.reason)" } ?? "", isFile = workspace.connection.isFile
+        return switch workspace.link.status {
+        case .connected(let server): (isFile ? "Open" : "Connected", .success, nil, "\(server.product) \(server.version) \(isFile ? "in" : "at") \(host)\(guarantee)")
+        case .connecting: (isFile ? "Opening…" : "Connecting…", .neutral, "ellipsis", "\(isFile ? "Opening" : "Connecting to") \(host)")
+        case .disconnected: (isFile ? "Not open" : "Not connected", .neutral, "bolt.horizontal", "It \(isFile ? "opens" : "connects") again when it is needed")
+        case .failed(let failure): (isFile ? "Not open" : "Disconnected", .danger, nil, failure.message)
         }
     }
 }

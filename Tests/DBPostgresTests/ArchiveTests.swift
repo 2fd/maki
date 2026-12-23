@@ -138,8 +138,7 @@ struct ArchiveTests {
     @Test(.timeLimit(.minutes(1))) func tellsWhenPartOfItCouldStay() async throws {
         var archive = FakeArchive.shop
         archive.entries.insert(FakeArchive.Entry(kind: "FUNCTION", name: "f", definition: "DO $$ COMMIT $$;\n"), at: 3)
-        let end = Bytes.message("C", Bytes().string("DO")) + Bytes.message("Z", Bytes().byte("I"))
-        let outcome = try await restore(archive) { $0.hasPrefix("DO") ? .raw(end) : $0.hasPrefix("CREATE TABLE") ? .error(code: "42P07", message: "it exists") : Self.accept($0) }
+        let outcome = try await restore(archive) { $0.hasPrefix("CREATE TABLE") ? .error(code: "42P07", message: "it exists") : Self.accept($0) }
         #expect(outcome.error?.serverError?.message == "it exists. Part of the archive may have been restored, because it ends the transaction by itself.")
     }
 

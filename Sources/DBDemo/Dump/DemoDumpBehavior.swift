@@ -45,15 +45,25 @@ public struct DemoDumpBehavior: Sendable, Hashable {
 }
 
 extension DemoData {
-    /// What a normal dump of the demo data says. `engine` only matters for SQL, the format that PostgreSQL and MySQL share.
+    /// What a normal dump of the demo data says. `engine` only matters for SQL, the format that several share.
     public static func inspection(of format: DumpFormat, engine: Engine = .postgres) -> DumpInspection { contents(of: format, engine: engine).inspection }
+
+    /// The others have no SQL files.
+    private static func sqlOrigin(_ engine: Engine) -> Engine {
+        switch engine {
+        case .mysql: .mysql
+        case .sqlite: .sqlite
+        case .postgres, .bigquery, .redis, .memcached, .mongodb: .postgres
+        }
+    }
 
     static func contents(of format: DumpFormat, engine: Engine = .postgres) -> DemoDumpContents {
         let source: Engine = switch format {
         case .postgresCustom: .postgres
-        case .sql: engine == .mysql ? .mysql : .postgres
+        case .sql: sqlOrigin(engine)
         case .mongoArchive: .mongodb
         case .redisKeys: .redis
+        case .sqliteDatabase: .sqlite
         }
         // Only a wrong selection of objects can fail.
         return try! DemoDumpContents(DumpRequest(format: format), engine: source)

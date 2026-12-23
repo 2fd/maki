@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import DBCore
 
@@ -108,5 +109,82 @@ struct ConnectionMaskTests {
                 _ = Self.hide(String(repeating: piece, count: 8_000 / piece.unicodeScalars.count), hosts: ["::1", "db.example.com", ""], subject)
             }
         }
+    }
+}
+
+/// Services have other names that must not stay on the disk (D7).
+@Suite struct ServiceMaskTests {
+    private func hidden(_ message: String, _ config: ConnectionConfig) -> [String] {
+        [DBError.connection(message), .file(message), .server(ServerError(message: message)), .unsupported(message)].map { ConnectionMask(config).message(of: $0) }
+    }
+
+    @Test func hidesTheFileAndItsFolderInEveryMessage() {
+        let config = ConnectionServiceTests.file
+        #expect(Set(hidden("unable to open /Users/ada/notes.db", config)) == ["unable to open <file>"])
+        #expect(Set(hidden("“/users/ADA/Notes.db-wal” is locked", config)) == ["“<file>-wal” is locked"])
+        #expect(Set(hidden("The folder /Users/ada cannot be written.", config)) == ["The folder <folder> cannot be written."])
+        #expect(Set(hidden("/Users/ada/other.db", config)) == ["<folder>/other.db"])
+    }
+
+    /// `users` can be a file, and it is also a table.
+    @Test func theNameOfTheFileAloneIsOnlyHiddenInWhatIsAboutTheConnection() {
+        let config = ConnectionConfig(name: "x", engine: .sqlite, service: .file(SQLiteFile(path: "/data/users")))
+        #expect(ConnectionMask(config).message(of: .connection("users is encrypted")) == "<file> is encrypted")
+        #expect(ConnectionMask(config).message(of: .server(ServerError(message: "no such table: users"))) == "no such table: users")
+    }
+
+    @Test func hidesPathsWithAccentsAndTheOnesOfTheHomeFolder() {
+        let decomposed = "/datos/Peque\u{6E}\u{303}o/\u{130}.db", composed = decomposed.precomposedStringWithCanonicalMapping
+        let config = ConnectionConfig(name: "x", engine: .sqlite, service: .file(SQLiteFile(path: decomposed)))
+        #expect(Set(hidden("a \(composed) b \(decomposed) c", config)) == ["a <file> b <file> c"])
+        let home = ConnectionConfig(name: "x", engine: .sqlite, service: .file(SQLiteFile(path: NSHomeDirectory() + "/a/b.db")))
+        #expect(Set(hidden("see ~/a/b.db", home)) == ["see <file>"])
+    }
+
+    @Test func aShopEndingIsNotADomain() {
+        #expect(ConnectionMask(ConnectionServiceTests.file).message(of: .connection("other.sqlite is not a database")) == "other.sqlite is not a database")
+    }
+
+    @Test func hidesAccountsDatabasesAndProjects() {
+        #expect(Set(hidden("GET /accounts/acc0unt/d1/database/d4tabase failed", ConnectionServiceTests.d1)) == ["GET /accounts/<account>/d1/database/<database> failed"])
+        let missing = "Not found: Table sales-prod:shop.orders"
+        #expect(ConnectionMask(ConnectionServiceTests.bigQuery).message(of: .server(ServerError(message: missing))) == "Not found: Table <project>:shop.orders")
+        #expect(hidden(missing, ConnectionServiceTests.bigQuery).allSatisfy { !$0.contains("sales-prod") })
+        #expect(ConnectionMask(ConnectionServiceTests.turso).message(of: .connection("bookings.turso.io refused it")) == "<server> refused it")
+    }
+
+    /// In GoogleSQL the project comes before a point, and in legacy SQL before a colon.
+    @Test(arguments: [
+        ("The view “acme-prod-1234.sales.v” uses legacy SQL.", "The view “<project>.sales.v” uses legacy SQL."), ("Table acme-prod-1234.sales.v was not found", "Table <project>.sales.v was not found"),
+        ("Table acme-prod-1234:sales.v", "Table <project>:sales.v"), ("It is acme-prod-1234.", "It is <project>."), ("acme-prod-12345.a and my-acme-prod-1234.b", "acme-prod-12345.a and my-acme-prod-1234.b"),
+        ("acme-prod-1234_old", "acme-prod-1234_old"),
+    ])
+    func hidesTheProjectBeforeAnotherName(_ message: String, _ expected: String) {
+        let mask = ConnectionMask(ConnectionConfig(name: "Sales", engine: .bigquery, service: .bigQuery(BigQueryProject(project: "acme-prod-1234"))))
+        for subject in [ConnectionMask.Subject.connection, .statement] where message.contains("“") || subject == .statement { #expect(mask.hide(in: message, subject) == expected) }
+    }
+
+    /// The CLI of AWS says who is logged in, and the connection does not know it.
+    @Test func hidesTheAccountOfAWS() {
+        var connection = ConnectionConfig(name: "Shop", engine: .postgres, hosts: [HostPort(host: "db.example.com", port: 5432)], username: "app")
+        let text = "User: arn:aws:iam::123456789012:user/frami is not authorized to perform: sts:AssumeRole on resource: arn:aws-us-gov:iam::210987654321:role/admin. Open https://acme.awsapps.com/start for 123456789012."
+        #expect(ConnectionMask(connection).hide(in: text, .statement) == text, "without a login of AWS it can be data")
+        for isForAgents in [false, true] {
+            connection.authentication = isForAgents ? nil : .awsIAM(AWSIdentity())
+            connection.agentCredentials = isForAgents ? AgentCredentials(username: "agent", authentication: .awsIAM(AWSIdentity())) : nil
+            let mask = ConnectionMask(connection)
+            #expect(mask.message(of: .authentication(text)) == "User: arn:aws:iam::<account> is not authorized to perform: sts:AssumeRole on resource: arn:aws-us-gov:iam::<account>. "
+                + "Open https://<account>/start for <account>.")
+            #expect(mask.hide(in: "(arn:aws:sts::123456789012:assumed-role/Admin/ada@example.com) 123456789012", .statement) == "(arn:aws:sts::<account>) 123456789012")
+            for odd in ["arn:", "arn:aws", "arn:aws:iam:", "arn:::::", "arn:aws:iam::", "arn::::."] { _ = mask.hide(in: odd, .connection) }
+        }
+    }
+
+    @Test func hidesWhoLogsIn() {
+        let config = ConnectionServiceTests.full
+        #expect(Set(hidden("app@sales.iam.gserviceaccount.com cannot act as reader@sales.iam.gserviceaccount.com in quota-project", config))
+            == ["<user> cannot act as <user> in <project>"])
+        #expect(Set(hidden("password authentication failed for user \"agent\"", config)) == ["password authentication failed for user \"<user>\""])
+        #expect(ConnectionMask(config).message(of: .authentication("The profile prod is not in the settings of aws.")) == "The profile <profile> is not in the settings of aws.")
     }
 }

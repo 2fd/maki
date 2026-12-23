@@ -49,8 +49,11 @@ final class FakeListener: Sendable {
 
     deinit {
         listener.cancel()
-        connections.connections.withLock { $0.forEach { $0.forceCancel() } }
+        dropConnections()
     }
+
+    /// New ones are welcome.
+    func dropConnections() { connections.connections.withLock { $0.forEach { $0.forceCancel() } } }
 }
 
 /// The server side of one connection.

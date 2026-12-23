@@ -32,6 +32,10 @@ public struct ServerError: Error, Sendable, Hashable {
     /// UTF-16 offset in the statement, when the server reports it.
     public var position: Int?
 
+    /// The `code` of a statement that had to only read, and that changed the database. The change is saved. Whoever runs statements of agents has to
+    /// pause their access when it sees it (D1-2).
+    public static let readChangedDatabase = "READ_CHANGED_DATABASE"
+
     public init(message: String, code: String? = nil, detail: String? = nil, hint: String? = nil, position: Int? = nil) {
         self.message = message
         self.code = code
@@ -39,6 +43,12 @@ public struct ServerError: Error, Sendable, Hashable {
         self.hint = hint
         self.position = position
     }
+}
+
+extension DBError {
+    /// The end of an `unsupported` that says what the rows of a table cost, instead of giving them. Asking for the same again is how the user says yes
+    /// (BQ-5).
+    public static let nothingRanYet = "Nothing ran yet: ask for it again to run it."
 }
 
 extension DBError: LocalizedError {

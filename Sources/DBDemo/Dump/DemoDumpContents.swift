@@ -9,13 +9,14 @@ struct DemoDumpContents: Sendable {
     /// One for each step, never empty.
     let chunks: [Data]
     let inspection: DumpInspection
-    /// Rows, documents or keys. `nil` for PostgreSQL, because `pg_dump` does not say.
+    /// Rows, documents or keys. `nil` for PostgreSQL, because `pg_dump` does not say, and for a copy of a whole database file.
     let items: Int?
 
     /// A Redis dump has no objects to go one by one.
     static let redisSteps = 5
     static let postgresMagic = Data("PGDMP".utf8)
     static let mongoMagic = Data([0x6D, 0xE2, 0x99, 0x81])
+    static let sqliteMagic = Data("SQLite format 3\0".utf8)
 
     /// `database` is `nil` for the main one of the demo data.
     init(_ request: DumpRequest, engine: Engine, database: String? = nil) throws {
@@ -24,7 +25,7 @@ struct DemoDumpContents: Sendable {
         case .postgresCustom, .sql:
             guard let dialect = SQLDialect(engine: engine) else { throw DBError.unsupported("\(engine.displayName) has no SQL dumps.") }
             let parts = try Self.tables(request, dialect: dialect)
-            chunks = Self.framed(parts.map(\.data), format: request.format, dialect: dialect)
+            chunks = try Self.framed(parts.map(\.data), format: request.format, dialect: dialect)
             (objects, count) = (parts.map(\.name), parts.reduce(0) { $0 + $1.rows })
         case .mongoArchive:
             let parts = try Self.collections(request)
@@ -34,16 +35,27 @@ struct DemoDumpContents: Sendable {
             guard request.objects == nil else { throw DBError.unsupported("A Redis dump always has every key.") }
             (chunks, count) = try Self.keys()
             objects = []
+        case .sqliteDatabase:
+            guard engine == .sqlite else { throw DBError.unsupported("\(engine.displayName) is not in database files.") }
+            guard request.content != .dataOnly else {
+                throw DBError.unsupported("A database file always has the structure of its tables. Copy only the data to an SQL file.")
+            }
+            let parts = try Self.tables(request, dialect: .sqlite)
+            chunks = [Self.sqliteMagic + parts[0].data] + parts.dropFirst().map(\.data)
+            (objects, count) = (parts.map(\.name), parts.reduce(0) { $0 + $1.rows })
         }
-        let server = ServerInfo.demo(engine)
+        let server = ServerInfo.demo(engine), isFile = request.format == .sqliteDatabase
         self.chunks = chunks
-        items = engine == .postgres ? nil : count
+        items = engine == .postgres || isFile ? nil : count
         let hasOnlyRows = SQLDialect(engine: engine) != nil && request.content == .dataOnly
-        inspection = DumpInspection(format: request.format, engine: engine, source: "\(server.product) \(server.version)",
-                                    database: database ?? (engine == .redis ? "0" : "shop"), objects: objects, items: engine == .redis ? count : nil,
-                                    warnings: hasOnlyRows && request.format == .sql ? [Self.warning(aboutRowsOf: objects)] : [],
-                                    canReplace: engine != .postgres || (request.format == .postgresCustom && !hasOnlyRows), addsRows: hasOnlyRows)
+        inspection = DumpInspection(format: request.format, engine: engine, source: engine == .sqlite && !isFile ? nil : "\(server.product) \(server.version)",
+                                    database: engine == .sqlite ? nil : database ?? (engine == .redis ? "0" : "shop"), objects: objects, items: engine == .redis ? count : nil,
+                                    isDestructive: isFile, warnings: isFile ? [Self.replacesEverything] : hasOnlyRows && request.format == .sql ? [Self.warning(aboutRowsOf: objects)] : [],
+                                    canReplace: engine.replacesExisting(with: request.format) && !(engine == .postgres && hasOnlyRows), addsRows: hasOnlyRows)
     }
+
+    /// As the driver of SQLite says it.
+    private static let replacesEverything = "Everything in the database is replaced, also what the file does not have."
 
     /// As `SQLScriptInspector` says it.
     private static func warning(aboutRowsOf tables: [String]) -> String {
@@ -57,6 +69,7 @@ struct DemoDumpContents: Sendable {
     private typealias Part = (name: String, rows: Int, data: Data)
 
     private static let nothingToDump = DBError.unsupported("There is nothing to dump: choose at least one object that has data.")
+    private static func missing(_ dialect: SQLDialect) -> DBError { .unsupported("The demo data has no dumps of \(dialect.engine.displayName).") }
 
     // MARK: SQL
 
@@ -88,6 +101,9 @@ struct DemoDumpContents: Sendable {
                 "(" + (try zip(row, table.columnInfos).map { try dialect.literal($0, typeName: $1.typeName, kind: $1.kind) }).joined(separator: ",") + ")"
             }
             return "INSERT INTO \(name) (\(columns)) VALUES\n\(values.joined(separator: ",\n"));"
+        case .sqlite:
+            return try rows.map { row in "INSERT INTO \(name) VALUES(\(try row.map { try dialect.literal($0) }.joined(separator: ",")));" }.joined(separator: "\n")
+        case .bigquery: throw missing(dialect)
         }
     }
 
@@ -104,8 +120,8 @@ struct DemoDumpContents: Sendable {
     }
 
     /// Adds what goes before the first table and after the last one.
-    private static func framed(_ parts: [Data], format: DumpFormat, dialect: SQLDialect) -> [Data] {
-        let version = ServerInfo.demo(dialect == .postgres ? .postgres : .mysql).version
+    private static func framed(_ parts: [Data], format: DumpFormat, dialect: SQLDialect) throws -> [Data] {
+        let version = ServerInfo.demo(dialect.engine).version
         let start: String, end: String
         switch dialect {
         case .postgres:
@@ -134,6 +150,8 @@ struct DemoDumpContents: Sendable {
 
                 """
             end = "SET FOREIGN_KEY_CHECKS = 1;\n\n-- Dump completed on \(DemoClock.text(DemoClock.now))\n"
+        case .sqlite: (start, end) = ("PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\n", "COMMIT;\n")
+        case .bigquery: throw missing(dialect)
         }
         // Version 1.16 of the format, with integers of 4 bytes and offsets of 8.
         let header = format == .postgresCustom ? postgresMagic + [1, 16, 0, 4, 8, 1] : Data()

@@ -11,12 +11,24 @@ struct DemoShop {
         let users = shop.users(), products = shop.products()
         let (orders, items) = shop.orders(users: users, products: products)
         var tables = [users, products, orders, items, shop.orderSummaries()]
-        // MySQL has neither schemas nor materialized views.
-        if dialect == .postgres { tables.append(shop.dailyRevenue()) }
+        if dialect.demo.hasMaterializedViews { tables.append(shop.dailyRevenue()) }
+        for index in tables.indices {
+            tables[index].rows = tables[index].rows.map { $0.map(dialect.stored) }
+            if dialect == .bigquery { tables[index].indexes = layout(of: tables[index]) }
+        }
         return DemoDatabase(dialect: dialect, tables: tables)
     }
 
     private init(dialect: SQLDialect) { self.dialect = dialect }
+
+    /// BigQuery has no indexes: it says how the rows are kept, and takes note of a key that nobody checks.
+    private static func layout(of table: DemoTable) -> [IndexInfo] {
+        let isPartitioned = table.ref.name == "orders"
+        let parts = [IndexInfo(name: "partitions", columns: ["placed_at"], method: "partition by day"),
+                     IndexInfo(name: "clustering", columns: ["status", "user_id"], method: "cluster")]
+        return (isPartitioned ? parts : [])
+            + table.indexes.filter(\.isPrimary).map { IndexInfo(name: "primary key", columns: $0.columns, method: "primary key, not enforced") }
+    }
 
     // MARK: Tables
 
@@ -165,10 +177,10 @@ struct DemoShop {
         table.view = DemoTable.View(definition: """
         SELECT o.id AS order_id, o.order_number, u.full_name AS customer, u.email,
                count(i.line) AS items, o.total, o.status, o.placed_at
-          FROM orders o
-          JOIN users u ON u.id = o.user_id
-          LEFT JOIN order_items i ON i.order_id = o.id
-         GROUP BY o.id, u.id
+          FROM \(source("orders")) o
+          JOIN \(source("users")) u ON u.id = o.user_id
+          LEFT JOIN \(source("order_items")) i ON i.order_id = o.id
+         GROUP BY \(dialect == .bigquery ? "ALL" : "o.id, u.id")
         """) { database in
             let users = Dictionary(database.rows(named: "users").map { ($0[0], $0) }) { first, _ in first }
             let itemCounts = Dictionary(database.rows(named: "order_items").map { ($0[0], 1) }, uniquingKeysWith: +)
@@ -188,8 +200,8 @@ struct DemoShop {
         ])
         table.indexes = [IndexInfo(name: "daily_revenue_day_idx", columns: ["day"], isUnique: true, method: "btree")]
         table.view = DemoTable.View(definition: """
-        SELECT placed_at::date AS day, count(*) AS orders, sum(total) AS revenue
-          FROM public.orders
+        SELECT \(dialect == .bigquery ? "DATE(placed_at)" : "placed_at::date") AS day, count(*) AS orders, sum(total) AS revenue
+          FROM \(dialect.demo.mainSchema ?? "").orders
          WHERE status NOT IN ('cancelled', 'refunded')
          GROUP BY 1
         """) { database in
@@ -203,8 +215,11 @@ struct DemoShop {
 
     // MARK: Pieces
 
+    /// A table in the text of a view. BigQuery has no schema to look in by itself.
+    private func source(_ table: String) -> String { dialect == .bigquery ? "shop.\(table)" : table }
+
     private func ref(_ name: String, kind: ObjectKind = .table) -> ObjectRef {
-        ObjectRef(schema: dialect == .postgres ? "public" : nil, name: name, kind: kind)
+        ObjectRef(schema: dialect.demo.mainSchema, name: name, kind: kind)
     }
 
     private func column(_ name: String, _ type: DemoType, isNullable: Bool = false, isPrimaryKey: Bool = false, default fallback: DemoDefault? = nil,
@@ -212,8 +227,16 @@ struct DemoShop {
         DemoColumn(name, type, dialect, isNullable: isNullable, isPrimaryKey: isPrimaryKey, default: fallback, comment: comment)
     }
 
+    private func primaryKeyName(of table: String) -> String {
+        switch dialect {
+        case .postgres, .bigquery: "\(table)_pkey"
+        case .mysql: "PRIMARY"
+        case .sqlite: "sqlite_autoindex_\(table)_1"
+        }
+    }
+
     private func primaryKey(_ table: String, _ columns: [String]) -> IndexInfo {
-        IndexInfo(name: dialect == .postgres ? "\(table)_pkey" : "PRIMARY", columns: columns, isUnique: true, isPrimary: true, method: "btree")
+        IndexInfo(name: primaryKeyName(of: table), columns: columns, isUnique: true, isPrimary: true, method: "btree")
     }
 
     private func index(_ table: String, _ columns: [String], isUnique: Bool = false) -> IndexInfo {

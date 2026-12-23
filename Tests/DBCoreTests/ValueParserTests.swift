@@ -5,7 +5,7 @@ import Testing
 @Suite("Value parser")
 struct ValueParserTests {
     private func parse(_ text: String, _ kind: ValueKind, _ typeName: String = "", nullable: Bool = true, values: [String] = []) throws -> DBValue {
-        try ValueParser.parse(text, for: ColumnInfo(name: "c", typeName: typeName, kind: kind, isNullable: nullable, enumValues: values))
+        try ValueParser.parse(text, for: ColumnInfo(name: "c", typeName: typeName, kind: kind, isNullable: nullable, enumValues: values), dialect: .postgres)
     }
 
     @Test func text() throws {

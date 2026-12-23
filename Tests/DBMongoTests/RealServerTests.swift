@@ -159,7 +159,7 @@ enum RealServer {
         let config = try ConnectionStringParser.parse(url ?? "").config
         guard config.usesSRV else { return config }
         async let srv = DNSResolver.srv(MongoTopology.srvRecordName(for: config))
-        async let txt = DNSResolver.txt(config.primaryHost.host)
+        async let txt = DNSResolver.txt(try #require(config.primaryHost).host)
         return try MongoTopology.resolve(config, srv: try await srv, txt: try await txt)
     }
 

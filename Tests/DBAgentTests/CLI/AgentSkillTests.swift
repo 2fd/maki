@@ -120,6 +120,12 @@ struct AgentSkillTests {
         #expect(text.contains("EXPLAIN ANALYZE of a read is allowed too"))
         for engine in [Engine.postgres, .mysql] { for statement in [String(several), "EXPLAIN SELECT 1", "EXPLAIN ANALYZE SELECT * FROM orders"] { check(statement, engine) } }
         check(String(try #require(text.firstMatch(of: /`(db\.[^`]+)`/)).output.1), .mongodb)
+        for statement in ["SELECT name, sql FROM sqlite_schema", "PRAGMA table_info(orders)"] {
+            #expect(text.contains("`\(statement)`"))
+            check(statement, .sqlite)
+        }
+        for statement in ["VALUES (1)", "EXPLAIN QUERY PLAN SELECT 1", "SELECT CAST(id AS TEXT) FROM orders"] { check(statement, .sqlite) }
+        check("WITH a AS (SELECT id FROM shop.orders) SELECT * FROM a", .bigquery)
         for command in ["GET key", "HGETALL key", "SCAN 0 MATCH user:* COUNT 100"] {
             #expect(text.contains("`\(command)`"))
             check(command, .redis)
@@ -204,7 +210,8 @@ struct AgentSkillTests {
         let session = StubSession(engine: .postgres, purpose: .agent(readOnly: true), database: "shop", execute: { _, _ in [] }, list: { [ObjectInfo(ref: ObjectRef(schema: "public", name: "users"))] },
                                   structure: nil, databases: [])
         #expect(try await fields("- The list of tables") == Set(SchemaReader.read(nil, from: session)[0].columns.map(\.name)))
-        #expect(AgentSkill.text.contains("A change also has `affectedRows`"))
+        #expect(AgentSkill.text.contains("A change also has `affectedRows`") && AgentSkill.text.contains("add `rowsRead`"))
+        #expect(try keys(Rendering(AgentResult(results: [ResultSet(rowsRead: 1)]), as: .json, isList: false).output).contains("rowsRead"))
         #expect(try keys(Rendering(AgentResult(results: [ResultSet(affectedRows: 1)]), as: .json, isList: false).output).contains("affectedRows"))
         let transfer = AgentTransfer(path: "/a", format: .sql, bytes: 1, objects: 1)
         #expect(try fields("- A dump or a restore:") == keys(Rendering(transfer, as: .json).output))
@@ -225,6 +232,8 @@ struct AgentSkillTests {
         "Use it only if the user said to replace it. If a restore fails because something exists, ask them.", "do not send it again on your own", "or if it was a restore",
         "must have the same engine as the dump", "if you do not know the file, ask", "outside of repositories and of temporary folders",
         "write it without apostrophes",
+        // It would read as much, and the user would approve the cost in parts without seeing the sum.
+        "LIMIT and `--limit` do not lower it.", "Do not split the statement to get under the limit: only the user can raise it.",
     ])
     func whatItMustSay(_ words: String) {
         #expect(AgentSkill.text(for: .prod).replacing(/\s+/, with: " ").contains(words))

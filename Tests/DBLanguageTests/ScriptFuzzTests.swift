@@ -62,7 +62,7 @@ private let samples: [(SQLDialect, String)] = [
         var generator = SplitMix(state: UInt64(seed) &+ 1_000)
         for _ in 0..<300 {
             let text = randomText(&generator, fragments + scriptFragments, upTo: 60)
-            for dialect in SQLDialect.allCases {
+            for dialect in [SQLDialect.postgres, .mysql] {
                 let limit = Bool.random(using: &generator) ? Int.random(in: 1...120, using: &generator) : 1 << 20
                 try expectSameItems(text, dialect, limit: limit, chunkSize: chunkSizes.randomElement(using: &generator)!)
             }
@@ -90,7 +90,7 @@ private let samples: [(SQLDialect, String)] = [
             for _ in 0..<Int.random(in: 1...6, using: &generator) {
                 bytes.insert(UInt8.random(in: 0...255, using: &generator), at: Int.random(in: 0...bytes.count, using: &generator))
             }
-            for dialect in SQLDialect.allCases {
+            for dialect in [SQLDialect.postgres, .mysql] {
                 let expected = try ScriptContent(bytes, dialect)
                 #expect(try ScriptContent(bytes, dialect, chunkSize: chunkSizes.randomElement(using: &generator)!) == expected, "\(Array(bytes))")
                 for case .statement(let statement) in expected.items { _ = try? statement.text() }
@@ -106,7 +106,7 @@ private let samples: [(SQLDialect, String)] = [
             let bytes = Data(randomText(&generator, fragments + scriptFragments.filter { $0 != "\0" }, upTo: 12).utf8)
             let file = try temporaryFile(bytes)
             defer { try? file.close() }
-            for dialect in SQLDialect.allCases {
+            for dialect in [SQLDialect.postgres, .mysql] {
                 let content = try ScriptContent(bytes, dialect)
                 do {
                     let inspection = try await SQLScriptInspector.inspect(DumpReader(file), dialect: dialect)
@@ -131,7 +131,7 @@ private let samples: [(SQLDialect, String)] = [
         var compared = 0
         for _ in 0..<800 {
             var text = randomText(&generator, fragments + ["\nDELIMITER $$\n", "\nDELIMITER >;;\n", "<=>;;", "$$", "\nDELIMITER ;\n"], upTo: 40)
-            for dialect in SQLDialect.allCases {
+            for dialect in [SQLDialect.postgres, .mysql] {
                 if dialect == .postgres { text = text.replacing("DELIMITER", with: "D") }
                 // `--` starts a comment at the end of a text, but not before the terminator.
                 if dialect == .mysql, text.contains("--;") || text.contains("--$$") { continue }

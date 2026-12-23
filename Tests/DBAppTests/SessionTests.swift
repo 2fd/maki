@@ -39,6 +39,12 @@ struct SessionTests {
         query.cancel()
     }
 
+    /// The protocol answers by itself, and then an approval would be for any file at that path (APR-8).
+    @Test func theMarkOfAFileGoesThrough() async throws {
+        let config = ConnectionConfig(name: "Notes", engine: .sqlite, service: .file(SQLiteFile(path: "/notes.db")))
+        #expect(try await registry(RemoteServer()).marked(config).service == .file(SQLiteFile(path: "/notes.db", mark: "of the server")))
+    }
+
     @Test func everybodyWaitsForTheSameEnd() async throws {
         let server = RemoteServer(stopDelay: .milliseconds(200)), registry = registry(server)
         let session = try await registry.openSession(for: makeConnection(), purpose: .agent(readOnly: true))
@@ -94,6 +100,19 @@ struct SessionTests {
         let keys = try #require(try await registry.openSession(for: makeConnection(engine: .redis), purpose: .interactive(readOnly: false)) as? any KeyValueSession)
         try await keys.mutate(.delete(keys: []))
         #expect(server.journal.contains("mutated"))
+    }
+
+    /// Both have an answer by default, so forgetting them would only show as “nobody checked it” and “cost unknown” (BQ-2, D14).
+    @Test func whatTheDriverSaysOfItselfReachesTheApp() async throws {
+        let server = RemoteServer(), registry = registry(server)
+        let session = try await registry.openSession(for: makeConnection(engine: .mongodb), purpose: .agent(readOnly: true))
+        #expect(await session.readOnlyGuarantee == .server(reason: "The stub refuses changes."))
+        #expect(await session.chargesForReading)
+        #expect(session as? any QueryEstimating == nil)
+        let project = makeService(.bigQuery(BigQueryProject(project: "acme"))), warehouse = try await registry.openSession(for: project, purpose: .agent(readOnly: true))
+        #expect(try await (warehouse as? any QueryEstimating)?.estimate("SELECT 1") == RemoteWarehouse.estimate)
+        await registry.closeAll()
+        await #expect(throws: DBError.cancelled) { try await (warehouse as? any QueryEstimating)?.estimate("SELECT 1") }
     }
 
     /// Closing one waits for the server too.

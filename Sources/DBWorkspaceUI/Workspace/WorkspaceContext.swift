@@ -62,17 +62,18 @@ final class WorkspaceContext {
         keys = KeyBrowserModel(link: link)
         queries = SavedQueryList(store: services.savedQueries, connection: connection)
         history = HistoryList(store: services.history, connectionID: connection.id)
+        catalog.usualSchema = { [weak self] in if case .bigQuery(let place)? = self?.connection.endpoint { place.dataset } else { nil } }
     }
 
     /// Takes the edited settings that are safe with tables open: how the connection looks and what is allowed, and who logs in if it is
     /// still the same server. Returns false if `new` points to other data; then its credentials are not taken either, because the old
     /// server must not receive them.
     func takeSettings(of new: ConnectionConfig) -> Bool {
-        let old = connection, isSamePlace = new.isSameServer(as: old)
+        let old = connection, isSamePlace = new.isSameTarget(as: old)
         var taken = new
         if !isSamePlace {
-            (taken.engine, taken.hosts, taken.usesSRV, taken.database, taken.ssh, taken.options) = (old.engine, old.hosts, old.usesSRV, old.database, old.ssh, old.options)
-            (taken.username, taken.password, taken.tls) = (old.username, old.password, old.tls)
+            taken.takeTarget(of: old)
+            taken.takeLogin(of: old)
         }
         move(to: taken)
         return isSamePlace
@@ -103,6 +104,11 @@ final class WorkspaceContext {
     }
 
     // MARK: Counting
+
+    /// Then nothing is read that the user did not ask for (D1-4, BQ-5, ATL-3).
+    var chargesForReading: Bool { connection.serviceKind.chargesForReading || link.chargesForReading }
+    /// Who charges: `Cloudflare D1`, `Atlas Data Federation`.
+    var chargingService: String { link.chargesForReading ? link.server?.product ?? connection.serviceKind.displayName : connection.serviceKind.displayName }
 
     func count(_ object: ObjectRef, filter: RowFilter, in database: String?) async throws -> RowCount {
         await counting.follow(database)

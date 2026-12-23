@@ -8,14 +8,20 @@ public struct TransferServices {
     let copies: any RestoreCopying
     let files: any RestoreFileChooser
     let reveal: @MainActor (URL) -> Void
+    let close: @Sendable (FileDescriptor) -> Void
 
-    /// - Parameter reveal: shows a file in the Finder.
+    /// - Parameters:
+    ///   - reveal: shows a file in the Finder.
+    ///   - close: lets go of a file that the user chose to restore. It can be a database that a session of this app has open, and closing it would take
+    ///     away the locks of SQLite: then the app has to keep it until that session ends.
     public init(dumps: any DumpProviding, copies: any RestoreCopying, files: any RestoreFileChooser = OpenPanel(),
-                reveal: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }) {
+                reveal: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) },
+                close: @escaping @Sendable (FileDescriptor) -> Void = { try? $0.close() }) {
         self.dumps = dumps
         self.copies = copies
         self.files = files
         self.reveal = reveal
+        self.close = close
     }
 }
 

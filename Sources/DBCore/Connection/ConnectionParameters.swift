@@ -10,14 +10,7 @@ struct ConnectionParameters {
     private var spellings: [String: [String]] = [:]
 
     init(_ pairs: [(key: String, value: String)]) {
-        for (key, value) in pairs where !key.isEmpty {
-            // The last one wins, as in libpq.
-            if remaining.updateValue(value, forKey: key) != nil {
-                hasDuplicates = true
-            } else {
-                spellings[Self.normalized(key), default: []].append(key)
-            }
-        }
+        for (key, value) in pairs where !key.isEmpty { set(key, value) }
     }
 
     init(query: Scalars) {
@@ -31,18 +24,60 @@ struct ConnectionParameters {
         })
     }
 
+    private mutating func set(_ key: String, _ value: String) {
+        let name = Self.normalized(key)
+        if let first = remaining[key], name == RepeatedOption.name {
+            // Each one is another choice, in order: the last one alone would mean something else.
+            remaining[key] = RepeatedOption.joined([first, value])
+        } else if remaining.updateValue(value, forKey: key) != nil {
+            // The last one wins, as in libpq.
+            hasDuplicates = true
+        } else {
+            spellings[name, default: []].append(key)
+        }
+    }
+
+    /// Sets it unless it already has a value, however it is written.
+    mutating func complete(_ key: String, _ value: String) {
+        let written = spellings[Self.normalized(key)] ?? []
+        guard !written.contains(where: { remaining[$0]?.isEmpty == false }) else { return }
+        _ = take(Self.normalized(key))
+        set(key, value)
+    }
+
+    func contains(_ names: String...) -> Bool { names.contains { spellings[$0] != nil } }
+
     /// Removes the parameters and returns the first one that has a value, in the order of `names` (normalized).
-    mutating func take(_ names: String...) -> String? {
-        let values = names.flatMap { spellings.removeValue(forKey: $0) ?? [] }.compactMap { remaining.removeValue(forKey: $0) }
-        return values.first { !$0.isEmpty }
+    mutating func take(_ names: String...) -> String? { takeAll(names).first }
+
+    /// Removes the parameters and returns the values that are not empty, in the order of `names` (normalized).
+    mutating func takeAll(_ names: [String]) -> [String] {
+        names.flatMap { spellings.removeValue(forKey: $0) ?? [] }.compactMap { remaining.removeValue(forKey: $0) }.filter { !$0.isEmpty }
     }
 
     /// `nil` when missing; a value that is not a clear "no" counts as yes.
-    mutating func takeFlag(_ name: String) -> Bool? {
-        take(name).map { !["false", "0", "no", "off"].contains($0.lowercased()) }
-    }
+    mutating func takeFlag(_ name: String) -> Bool? { take(name).map(Self.isOn) }
 
-    private static func normalized(_ key: String) -> String {
+    static func isOn(_ value: String) -> Bool { !["false", "0", "no", "off"].contains(value.lowercased()) }
+
+    static func normalized(_ key: String) -> String {
         key.lowercased().replacingScalars { $0 == "-" || $0 == "_" ? "" : nil }
+    }
+}
+
+/// `readPreferenceTags`, the only option that a connection string of MongoDB repeats: each one is a set of tags, tried in order.
+/// `ConnectionConfig.options` keeps them in one value.
+enum RepeatedOption {
+    static let name = "readpreferencetags"
+    private static let separator = ";"
+
+    static func joined(_ values: [String]) -> String { values.joined(separator: separator) }
+    static func values(of value: String) -> [String] { value.components(separatedBy: separator) }
+}
+
+extension ConnectionConfig {
+    /// The sets of tags of `readPreferenceTags` in their order, each as `name:value,name:value`. The empty one matches every server (ATL-2).
+    public var readPreferenceTagSets: [String] {
+        options.first { ConnectionParameters.normalized($0.key) == RepeatedOption.name }.map { RepeatedOption.values(of: $0.value) } ?? []
     }
 }

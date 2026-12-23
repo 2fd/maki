@@ -145,20 +145,12 @@ struct RestoreView: View {
             if draft.canConfirm {
                 if inspection.format == .sql { info("Every statement of the file runs, not only what is listed here.") }
                 if !draft.canReplace { info(draft.effectOnWhatExists) }
-                info(undo(after: inspection))
+                info(RestoreUndo(draft.connection, inspection).promise(draft.connection.serviceKind.displayName))
             }
         }
     }
 
     private func info(_ text: String) -> SheetNote { SheetNote(text: text, symbol: "info.circle", color: Palette.textSecondary) }
-
-    /// What a failure leaves (DMP-9).
-    private func undo(after inspection: DumpInspection) -> String {
-        let engine = draft.connection.engine
-        guard engine == .postgres else { return "\(engine.displayName) cannot undo a restore. If it fails halfway, what it did stays." }
-        return inspection.isAllOrNothing(in: engine) ? "It runs in one transaction. If it fails, PostgreSQL undoes it."
-            : "If it fails, PostgreSQL undoes it, unless a warning says that a part will stay."
-    }
 
     // MARK: Name
 

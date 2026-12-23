@@ -1,4 +1,5 @@
 import DBAgent
+import DBDrivers
 import Observation
 
 /// Attends `dbq` while the app runs, with or without windows.
@@ -14,7 +15,8 @@ final class AgentService {
     @ObservationIgnored private let socketPath: String
 
     init(broker: AgentBroker, socketPath: String) {
-        server = AgentServer(broker: broker)
+        // LITE-3: `dbq` can send the file of a database that is open here.
+        server = AgentServer(broker: broker, isOpenDatabase: SessionFactory.isOpenDatabase)
         self.socketPath = socketPath
     }
 

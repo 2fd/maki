@@ -39,6 +39,9 @@ private struct ChangeWriter: Sendable {
             "lsid": ["id": .binary(withUnsafeBytes(of: UUID().uuid) { Data($0) }, subtype: 4)], "txnNumber": .int64(1), "autocommit": false,
         ]
         func inSession(_ command: MongoDocument) -> MongoDocument { MongoDocument(command.fields + session.fields) }
+        func abort() async {
+            _ = try? await operation.call(inSession(["abortTransaction": 1]), database: "admin", .always(within: Self.abortTimeout), .harmless)
+        }
         do {
             for (index, write) in writes.enumerated() {
                 var command = inSession(write.command)
@@ -52,7 +55,7 @@ private struct ChangeWriter: Sendable {
                 }
             }
         } catch {
-            _ = try? await operation.call(inSession(["abortTransaction": 1]), database: "admin", .always(within: Self.abortTimeout), .harmless)
+            await abort()
             // Without a commit, the server discards the transaction.
             if case .connection(let reason)? = error as? DBError { throw DBError.connection("Nothing was saved. \(reason)") }
             throw error
@@ -65,6 +68,10 @@ private struct ChangeWriter: Sendable {
             }
         } catch let failure as ServerFailure where Self.leavesCommitUnknown(failure) {
             throw DBError.outcomeUnknown("The server could not confirm that the changes were saved. \(failure.error.message)")
+        } catch let failure as ServerFailure where failure.wroteNothing {
+            // Open, it would keep the documents locked for a minute.
+            await abort()
+            throw failure
         }
         return true
     }
@@ -72,9 +79,11 @@ private struct ChangeWriter: Sendable {
     /// The label is up to the client when the server does not send it.
     private static func leavesCommitUnknown(_ failure: ServerFailure) -> Bool {
         // With this one, the server says that the transaction was undone.
-        guard !failure.labels.contains("TransientTransactionError") else { return false }
-        return failure.labels.contains("UnknownTransactionCommitResult")
-            || failure.isAny(of: ServerFailure.Code.halfway.union(ServerFailure.Code.notPrimary))
+        if failure.labels.contains(ServerFailure.Label.transient) { return false }
+        if failure.labels.contains(ServerFailure.Label.unknownCommit) { return true }
+        // The commit did not start.
+        if failure.wroteNothing { return false }
+        return failure.isOverload || failure.isAny(of: ServerFailure.Code.halfway.union(ServerFailure.Code.notPrimary))
     }
 
     func applyInOrder(_ writes: [DocumentChange], _ operation: MongoLink.Operation) async throws {

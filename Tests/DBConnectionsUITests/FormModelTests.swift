@@ -17,13 +17,13 @@ struct FormModelTests {
         #expect(form.paste == .applied(notes: []))
         #expect(form.pasteText.isEmpty)
         let server = form.fields.server
-        #expect(server.engine == .postgres && server.host == "db.shop-prod.example.com" && server.port == "6432")
-        #expect(server.username == "ada" && server.password == secret && server.database == "shop")
+        #expect(server.kind == .postgres && server.host == "db.shop-prod.example.com" && server.port == "6432")
+        #expect(server.login.username == "ada" && server.login.password == secret && server.database == "shop")
         #expect(server.tlsMode == .require)
         #expect(server.parameters.map(\.key) == ["application_name"])
         #expect(form.fields.name == "shop production")
         #expect(form.fields.effectiveEnvironment == .production)
-        #expect(!form.isPasswordVisible)
+        #expect(form.visibleSecrets.isEmpty)
         #expect(form.focusRequest == .name)
     }
 
@@ -36,10 +36,10 @@ struct FormModelTests {
             #expect(form.pasteText == typed)
             #expect(form.paste == .none)
         }
-        #expect(form.fields.server.engine == .redis && form.fields.server.host == "cache" && form.fields.server.port == "6380")
+        #expect(form.fields.server.kind == .redis && form.fields.server.host == "cache" && form.fields.server.port == "6380")
         form.finishPasteText()
         #expect(form.pasteText.isEmpty)
-        #expect(form.fields.server.database == "2" && form.fields.server.password == "pw")
+        #expect(form.fields.server.database == "2" && form.fields.server.login.password == "pw")
     }
 
     @Test func theNotesOfTheParserAreShown() async throws {
@@ -101,13 +101,13 @@ struct FormModelTests {
         let saved = try #require(fixture.repository.all.first)
         #expect(fixture.repository.all.count == 1)
         #expect(saved.name == "Shop" && saved.alias == "shop" && saved.group == "Work" && saved.environment == .production)
-        #expect(saved.engine == .mysql && saved.primaryHost.host == "db2.example.com" && saved.password == "new")
+        #expect(saved.engine == .mysql && saved.primaryHost?.host == "db2.example.com" && saved.password == "new")
     }
 
     @Test func aStringPastedInTheHostFieldFillsInTheForm() async throws {
         let form = try await Fixture().form()
         form.editHost(string)
-        #expect(form.fields.server.host == "db.shop-prod.example.com" && form.fields.server.password == secret)
+        #expect(form.fields.server.host == "db.shop-prod.example.com" && form.fields.server.login.password == secret)
         form.editHost("other.example.com:7000")
         #expect(form.fields.server.host == "other.example.com" && form.fields.server.port == "7000")
         for typed in [":", ":7", ":70"] { form.editHost("other.example.com" + typed) }
@@ -192,8 +192,8 @@ struct FormModelTests {
         #expect(report.product == "CockroachDB" && report.version == "v25 .1")
         #expect(report.latency < .seconds(1))
         #expect(fixture.sessions.opened.first?.password == secret)
-        #expect(fixture.sessions.purposes == [.interactive(readOnly: false)])
-        await wait(for: "the session to close") { fixture.sessions.closedCount == 1 }
+        #expect(fixture.sessions.purposes == [.interactive(readOnly: false), .agent(readOnly: true)])
+        await wait(for: "the sessions to close") { fixture.sessions.closedCount == 2 }
         #expect(fixture.repository.all.isEmpty, "a test saves nothing")
     }
 
@@ -244,7 +244,7 @@ struct FormModelTests {
         form.fields.name = "Other name"
         form.fields.color = .red
         #expect(form.testState != .idle)
-        form.fields.server.password = "other"
+        form.fields.server.login.password = "other"
         #expect(form.testState == .idle)
     }
 
@@ -255,7 +255,7 @@ struct FormModelTests {
         form.fields.safeMode = .readOnly
         form.runTest()
         await wait(for: "the test") { form.testState != .running }
-        #expect(fixture.sessions.purposes == [.interactive(readOnly: true)])
+        #expect(fixture.sessions.purposes == [.interactive(readOnly: true), .agent(readOnly: true)])
     }
 
     @Test func latencyIsReadable() {
@@ -326,7 +326,7 @@ struct FormModelTests {
         fixture.vault.error.withLock { $0 = .accessDenied }
         await form.save().value
         #expect(form.saveFailure?.message == VaultError.accessDenied.localizedDescription)
-        #expect(form.fields.server.password == secret && fixture.model.form === form)
+        #expect(form.fields.server.login.password == secret && fixture.model.form === form)
     }
 
     @Test func theFocusStartsWhereTheWorkIs() async throws {

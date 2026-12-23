@@ -24,6 +24,8 @@ public final class AgentBroker: Sendable {
     private let authority: any ApprovalAuthority
     private let lock: any AppLockGate
     private let sessions: any SessionProviding
+    private let estimates: EstimateDesk
+    private let guarantees = KnownGuarantees()
     private let transfers: TransferDesk
     private let audit: any AuditSink
     private let prompts = PromptQueue()
@@ -42,6 +44,7 @@ public final class AgentBroker: Sendable {
         self.authority = authority
         self.lock = lock
         self.sessions = sessions
+        estimates = EstimateDesk(sessions: sessions)
         self.transfers = transfers
         self.audit = audit
     }
@@ -79,7 +82,7 @@ public final class AgentBroker: Sendable {
                 try await admit(peer, progress)
                 let visible = try await visibleConnections().sorted { $0.alias < $1.alias }
                 return .connections(visible.map {
-                    AgentConnection(alias: $0.alias, name: $0.name, engine: $0.engine, environment: $0.environment, access: $0.agentAccess)
+                    AgentConnection(alias: $0.alias, name: $0.name, engine: $0.engine, service: $0.serviceKind, environment: $0.environment, access: $0.agentAccess)
                 })
             } catch { throw error.error }
         case .run(let job):
@@ -140,6 +143,11 @@ public final class AgentBroker: Sendable {
                 refusal = wasApproved ? .stopped(job.operation.noun, " before it ran") : .denied(.deniedByUser)
                 trail.record.wasAnswered = true
             }
+            if error.isAlarm {
+                // Not in this task, which may be cancelled already.
+                await Task { [policies, alarm = AgentAlarm(.readChangedDatabase, connectionName: trail.record.connectionName, requestID: trail.record.id)] in await policies.pause(because: alarm) }.value
+                refusal.error.reasons.append("Agent access is paused now, until the user turns it on again.")
+            }
             (trail.record.outcome, trail.record.stop) = (refusal.outcome, refusal.stop)
             return (trail, .failure(refusal))
         }
@@ -152,15 +160,16 @@ public final class AgentBroker: Sendable {
         let connection = try await connection(named: job.connection)
         trail.record.connectionID = connection.id
         trail.record.connectionName = connection.name
-        let plan = try await plan(job, with: file, on: connection, &trail.record.operation, progress)
-        trail.record.database = plan.database
-
         let policy = await policies.currentPolicy()
+        let plan = try await plan(job, with: file, on: connection, policy, &trail.record, progress)
+        trail.record.database = plan.database
+        let marked = try await marked(connection)
+
         let limit = Self.approvalLimit(policy), now = Date()
         let request = ApprovalRequest(id: trail.record.id, receivedAt: trail.record.date, expiresAt: now.addingTimeInterval(limit / .seconds(1)), peer: peer,
-                                      connection: connection, database: plan.database, operation: trail.record.operation,
+                                      connection: marked, database: plan.database, operation: trail.record.operation,
                                       access: connection.agentAccess, assessment: plan.assessment, reason: trail.record.reason,
-                                      rowLimit: min(job.rowLimit, max(1, policy.maximumRows)))
+                                      rowLimit: min(job.rowLimit, max(1, policy.maximumRows)), estimate: plan.estimate, guarantee: plan.guarantee)
         try await Self.report(.waitingForApproval, limit, progress)
         let denial = await prompts.ask(.approval, limit: limit, capacity: policy.maximumQueueLength) { [self] in
             // The request may have waited behind others: asking about something that cannot run any more is useless, and a
@@ -185,16 +194,30 @@ public final class AgentBroker: Sendable {
         return .transfer(try await transfers.run(request, work, timeout: job.timeout.map { min($0, AgentJob.maximumTransferTimeout) }, stop, progress))
     }
 
-    /// Everything that is checked without the user. It completes `operation` with what the user will see.
-    private func plan(_ job: AgentJob, with file: RequestFile?, on connection: ConnectionConfig, _ operation: inout AgentOperation,
+    /// Everything that is checked without the user. It completes `record` with what the user will see.
+    private func plan(_ job: AgentJob, with file: RequestFile?, on connection: ConnectionConfig, _ policy: AgentPolicy, _ record: inout AuditRecord,
                       _ progress: @escaping Progress) async throws(Refusal) -> RequestPlan {
         guard let use = job.operation.fileUse else {
-            return RequestPlan(database: job.database ?? connection.database, assessment: try RequestChecks.assess(job, on: connection))
+            var plan = RequestPlan(database: job.database ?? connection.database, assessment: try RequestChecks.assess(job, on: connection))
+            if case .query(let statement) = job.operation, EstimateDesk.isUseful(for: connection) {
+                // It could not be asked anyway, and the service would hear about it.
+                guard await prompts.count < policy.maximumQueueLength else { throw .denied(.queueFull) }
+                try await Self.report(.estimating, EstimateDesk.wholeLimit, progress)
+                let answer = try await estimates.ask(about: statement, on: connection)
+                if let estimate = answer.estimate {
+                    (plan.estimate, record.usage) = (estimate, .init(estimate: estimate))
+                    try EstimateRules.check(estimate, on: connection)
+                    plan.assessment = plan.assessment.completed(with: estimate)
+                }
+                guarantees.remember(answer.guarantee, of: connection.relevantToAgents)
+            }
+            if connection.agentAccess != .readWrite { plan.guarantee = guarantees.guarantee(of: connection.relevantToAgents) }
+            return plan
         }
         guard let file else { throw .blocked(.malformedRequest, "The request has no open file.") }
         return switch use {
-        case .toWrite: try await transfers.planDump(job, of: connection, to: file, &operation)
-        case .toRead: try await transfers.planRestore(job, into: connection, from: file, &operation, progress)
+        case .toWrite: try await transfers.planDump(job, of: connection, to: file, &record.operation)
+        case .toRead: try await transfers.planRestore(job, into: connection, from: file, &record.operation, progress)
         }
     }
 
@@ -219,7 +242,8 @@ public final class AgentBroker: Sendable {
             if changesDatabase, let database = request.database {
                 try await withDeadline(Self.connectionLimit - (.now - started)) { try await session.useDatabase(database) }
             }
-        } catch { throw .connecting(error, hiding: ConnectionMask(request.connection)) }
+        } catch { throw .connecting(error, hiding: ConnectionMask(request.connection)).noticing(error) }
+        try await checkTerms(of: request, with: session, timeout, &trail, progress)
 
         // Connecting may take a while. This is the last moment to stop.
         if let reason = await reasonToStop(request) { throw .denied(reason) }
@@ -236,8 +260,10 @@ public final class AgentBroker: Sendable {
                     throw DBError.unsupported("It is not a statement.")
                 }
             }
-        } catch {
-            throw .running(error, of: request, timeout: timeout, isStopped: stop.isSet)
+        } catch { throw .running(error, of: request, timeout: timeout, isStopped: stop.isSet).noticing(error) }
+        let (rowsRead, bytesRead, bytesBilled) = (results.total(of: \.rowsRead), results.total(of: \.bytesRead), results.total(of: \.bytesBilled))
+        if rowsRead != nil || bytesRead != nil || bytesBilled != nil {
+            trail.record.usage = .init(estimate: request.estimate, rowsRead: rowsRead, bytesRead: bytesRead, bytesBilled: bytesBilled)
         }
         // The server was faster than the user, who does not want the requester to have these rows.
         if stop.isSet, request.assessment.isAllowedReadOnly { throw .stopped("statement") }
@@ -246,7 +272,35 @@ public final class AgentBroker: Sendable {
                                   byteLimit: min(max(bytes, Self.responseBytes.lowerBound), Self.responseBytes.upperBound))
     }
 
+    /// What the user was told has to be true when it runs, and not only when the user read it (BQ-2, D14).
+    private func checkTerms(of request: ApprovalRequest, with session: any DatabaseSession, _ timeout: Duration, _ trail: inout Trail,
+                            _ progress: @escaping Progress) async throws(Refusal) {
+        if request.access != .readWrite {
+            let guarantee = await session.readOnlyGuarantee
+            guarantees.remember(guarantee, of: request.connection.relevantToAgents)
+            if request.guarantee?.isByServer == true, !guarantee.isByServer { throw .denied(.termsChanged) }
+        }
+        guard let approved = request.estimate, case .query(let statement) = request.operation else { return }
+        try await Self.report(.estimating, EstimateDesk.answerLimit, progress)
+        let now: QueryEstimate?
+        do { now = try await EstimateDesk.estimate(statement, with: session) } catch {
+            // Nothing ran, but the user approved to send it, and this is what would come back.
+            throw Refusal.isAnswer(error) && !Task.isCancelled ? .running(error, of: request, timeout: timeout, isStopped: false) : .connecting(error, hiding: ConnectionMask(request.connection))
+        }
+        guard let now, EstimateRules.stillHolds(approved, given: now) else {
+            if let now { trail.record.usage = .init(estimate: now) }
+            throw .denied(.termsChanged)
+        }
+    }
+
     // MARK: Checks
+
+    /// A file that agents cannot use is refused before the user is asked, and the approval is for the one that is there now.
+    private func marked(_ connection: ConnectionConfig) async throws(Refusal) -> ConnectionConfig {
+        do { return try await withDeadline(Self.connectionLimit) { [sessions] in try await sessions.marked(connection) } } catch {
+            throw .connecting(error, hiding: ConnectionMask(connection))
+        }
+    }
 
     /// Pause and lock, before anything about the connections is looked up (SEC-5, LOCK-5).
     private func admit(_ peer: PeerIdentity, _ progress: @escaping Progress) async throws(Refusal) {
@@ -322,11 +376,22 @@ private extension AgentReply {
     }
 }
 
+private extension [ResultSet] {
+    /// `nil` when the service does not say it.
+    func total<Number: FixedWidthInteger>(of amount: (ResultSet) -> Number?) -> Number? {
+        let counts = compactMap(amount)
+        return counts.isEmpty ? nil : counts.reduce(0) { sum, count in
+            let (sum, isTooLarge) = sum.addingReportingOverflow(Swift.max(count, 0))
+            return isTooLarge ? .max : sum
+        }
+    }
+}
+
 private extension ConnectionConfig {
     /// Everything that the user saw or that decides where the statement goes. What only matters inside the app is left out, and
-    /// so is the access, which is compared by privilege.
+    /// so are the access, which is compared by privilege, and the mark of a file, which only a request has.
     var relevantToAgents: ConnectionConfig {
-        var copy = self
+        var copy = withoutFileMark
         copy.color = .gray
         copy.group = nil
         copy.safeMode = .off

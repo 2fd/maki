@@ -34,6 +34,8 @@ final class QueryTabModel {
     private(set) var isCut: Bool
 
     private(set) var phase = Phase.idle
+    /// While the service says what the statements read, which takes longer than the other checks.
+    private(set) var isEstimating = false
     /// When the statement that is running started.
     private(set) var runningSince: Date?
     private(set) var results: [StatementResult] = []
@@ -141,7 +143,11 @@ final class QueryTabModel {
             await moving?.value
             // The one that the tab shows now, and that a question names. If the session is in another one by then, nothing runs.
             let database = database
-            let run = await check(statements)
+            var run = await check(statements)
+            guard !Task.isCancelled else { return phase = .idle }
+            guard run.mode == context.connection.safeMode else { return prepare(statements) }
+            let cost = run.mistake == nil ? await cost(of: run, in: database) : nil
+            if let cost { run = run.priced(cost) }
             guard !Task.isCancelled else { return phase = .idle }
             guard run.mode == context.connection.safeMode else { return prepare(statements) }
             if let mistake = run.mistake {
@@ -153,6 +159,7 @@ final class QueryTabModel {
             case .refused(let reasons):
                 phase = .idle
                 refuse(run, because: reasons)
+                refusal?.isOverLimit = cost?.overLimit.isEmpty == false
             case .needsConfirmation(let reasons):
                 let question = await RunConfirmation.prepare(run, reasons: reasons, connection: context.connection, database: database)
                 phase = .idle
@@ -163,6 +170,15 @@ final class QueryTabModel {
 
     private func check(_ statements: [QueryStatement]) async -> CheckedRun {
         await CheckedRun.check(statements, engine: context.connection.engine, mode: context.connection.safeMode, canEndTransaction: waitsForSettings && hasOpenTransaction)
+    }
+
+    /// Before the question, so that there is only one.
+    private func cost(of run: CheckedRun, in database: String?) async -> RunCost? {
+        guard context.connection.serviceKind == .bigquery else { return nil }
+        if case .refused = run.gate { return nil }
+        isEstimating = true
+        defer { isEstimating = false }
+        return await link.cost(of: run.statements, limit: context.connection.maximumBytesPerQuery, in: database.map { .database($0) } ?? .any)
     }
 
     /// The text could never run, so there is nothing to allow or to confirm.
@@ -185,6 +201,10 @@ final class QueryTabModel {
         self.confirmation = nil
         // The rules changed while the question was open.
         guard confirmation.run.mode == context.connection.safeMode else { return prepare(confirmation.run.statements) }
+        if let rerun = confirmation.rerun {
+            guard let result = results.first(where: { $0.id == rerun.result }) else { return }
+            return runAgain(result, limit: rerun.limit)
+        }
         phase = .checking
         work = Task { await execute(confirmation.run, in: confirmation.database) }
     }
@@ -305,18 +325,37 @@ final class QueryTabModel {
     /// Runs the statement in front again, to read more rows.
     func loadMore() {
         guard phase == .idle, let result = selectedResult, let limit = result.nextLimit else { return }
+        phase = .checking
+        work = Task {
+            var run = await check([result.statement])
+            // It pays for the whole statement again.
+            if run.gate == .allowed, let cost = await cost(of: run, in: database) { run = run.priced(cost) }
+            guard !Task.isCancelled else { return phase = .idle }
+            switch run.gate {
+            case .allowed: runAgain(result, limit: limit)
+            case .needsConfirmation(let reasons) where result.kind == .read:
+                var question = await RunConfirmation.prepare(run, reasons: reasons, connection: context.connection, database: database)
+                question.rerun = .init(result: result.id, limit: limit)
+                phase = .idle
+                if !Task.isCancelled { confirmation = question }
+            case .needsConfirmation(let reasons), .refused(let reasons):
+                phase = .idle
+                refusal = Failure("The rules of this connection do not allow to run this statement again.", detail: reasons.joined(separator: "\n"))
+            }
+        }
+    }
+
+    private func runAgain(_ result: StatementResult, limit: Int) {
         phase = .running
         work = Task {
-            let run = await check([result.statement])
-            if run.gate == .allowed {
-                await moving?.value
-                _ = await perform(result, in: database, limit: limit)
-            } else {
-                refusal = Failure("The rules of this connection do not allow to run this statement again.")
-            }
+            await moving?.value
+            _ = await perform(result, in: database, limit: limit)
             workEnded()
         }
     }
+
+    /// The same statements once more, after something that may be over by now, such as a file that another app was using.
+    func tryAgain() { if phase == .idle, !results.isEmpty { prepare(results.map(\.statement)) } }
 
     /// Asks the server to stop. The second time it does not wait for it: the session closes.
     func stop() {

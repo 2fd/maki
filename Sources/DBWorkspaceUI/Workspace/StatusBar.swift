@@ -42,7 +42,15 @@ private struct TableStatus: View {
         HStack(spacing: 6) {
             if table.isLoading, table.page != nil { ProgressView().controlSize(.mini) }
             Text(table.rowsText).foregroundStyle(Palette.text).lineLimit(1)
-            if let duration = table.page?.result.duration, !table.isLoading { Text("· \(duration.shortText)").lineLimit(1) }
+            if let result = table.page?.result, !table.isLoading {
+                Text("· \(result.duration.shortText)").lineLimit(1)
+                if let read = result.readText { ReadCount(text: read, service: table.context.connection.serviceKind) }
+            }
+            if table.offersCount {
+                Button { workspace.perform(.countRows) } label: { Label(WorkspaceCommand.countRows.title, systemImage: WorkspaceCommand.countRows.symbol).labelIconToTitleSpacing(4).font(.system(size: 11)) }
+                    .buttonStyle(.bar)
+                    .help(table.countHelp)
+            }
         }
         .fixedSize()
         Spacer(minLength: 0)
@@ -99,14 +107,39 @@ private struct QueryStatus: View {
                     let elapsed = Duration.seconds(time.date.timeIntervalSince(start))
                     if elapsed >= .seconds(1) { Text("· \(elapsed.secondsText)") }
                 }
+            } else if query.isEstimating {
+                ProgressView().controlSize(.mini)
+                Text("Asking how much it reads…").foregroundStyle(Palette.text)
             } else if let result = query.selectedResult {
                 Text(result.summary ?? result.outcome.name).foregroundStyle(Palette.text)
-                if result.outcome == .finished { Text("· \(result.set.duration.shortText)") }
+                if result.outcome == .finished {
+                    Text("· \(result.set.duration.shortText)")
+                    if let read = result.set.readText { ReadCount(text: read, service: query.context.connection.serviceKind) }
+                }
                 if let place = query.selectedPlace { Text("· \(place)") }
             }
         }
         .lineLimit(1)
         Spacer(minLength: 0)
+    }
+}
+
+/// What a service charges for, which is not how many rows it returned (D1-4).
+private struct ReadCount: View {
+    let text: String
+    let service: ServiceKind
+    var body: some View { Text("· \(text)").lineLimit(1).help("\(service.displayName) charges for the rows that it reads, and not for the ones that it returns.") }
+}
+
+extension ResultSet {
+    /// `12,345 rows read`
+    var readText: String? { rowsRead.map { "\(max($0, 0).counted(("row", "rows"))) read" } }
+}
+
+private extension TableTabModel {
+    var countHelp: String {
+        context.connection.serviceKind == .bigquery ? "BigQuery knows the rows of a table for free. With a filter, or in a view, it says the cost first."
+            : "\(context.chargingService) reads every \(rowNoun.singular) to count them, and charges for that."
     }
 }
 

@@ -282,14 +282,14 @@ struct DumpTests {
 
     @Test func anotherDatabaseOfMongoDBKeepsTheOneOfTheLogin() throws {
         let config = ConnectionConfig(name: "Shop", engine: .mongodb, hosts: [HostPort(host: "db", port: 27_017)], database: "shop")
-        #expect(config.using(database: "shop").options.isEmpty)
-        #expect(config.using(database: "logs").options == ["authSource": "shop"] && config.using(database: "logs").database == "logs")
+        #expect(config.forDump(of: "shop").options.isEmpty)
+        #expect(config.forDump(of: "logs").options == ["authSource": "shop"] && config.forDump(of: "logs").database == "logs")
         var explicit = config
         explicit.options = ["AuthSource": "admin"]
-        #expect(explicit.using(database: "logs").options == ["AuthSource": "admin"])
+        #expect(explicit.forDump(of: "logs").options == ["AuthSource": "admin"])
         explicit = config
         explicit.database = nil
-        #expect(explicit.using(database: "logs").options == ["authSource": "admin"])
+        #expect(explicit.forDump(of: "logs").options == ["authSource": "admin"])
     }
 
     @Test func withoutTheServicesThereAreNoDumps() throws {
@@ -371,7 +371,7 @@ struct DumpTests {
         #expect(fixture.workspace.transfers.sheet == nil)
         gate.open()
         try await transfer.settled()
-        #expect(transfer.connection.name == "Shop" && fixture.dumps.dumped.map(\.config.primaryHost.host) == ["db.example.com"])
+        #expect(transfer.connection.name == "Shop" && fixture.dumps.dumped.map(\.config.primaryHost?.host) == ["db.example.com"])
         #expect(try fixture.dumpFiles == ["shop.dump"])
     }
 
@@ -408,5 +408,32 @@ struct DumpTests {
         try await fixture.dump().settled()
         let entry = try await firstEntry(of: fixture)
         #expect(entry.status == .failed && entry.errorMessage?.contains("db.example.com") == false)
+    }
+}
+
+@MainActor @Suite struct ServiceConnectionTests {
+    /// The user asks for the dump. The login of agents may see less, and a dump that lacks tables would not say it.
+    @Test func aDumpOfTheUserNeverUsesTheLoginOfAgents() {
+        var config = ConnectionConfig(name: "Shop", engine: .postgres, hosts: [HostPort(host: "db", port: 5432)], username: "ada", password: "hunter2", database: "shop")
+        config.agentCredentials = AgentCredentials(username: "agent", password: "agent-secret")
+        let dumped = config.forDump(of: "logs")
+        #expect(dumped.username == "ada" && dumped.password == "hunter2" && dumped.agentCredentials == nil && dumped.database == "logs")
+        #expect(dumped.forSession(.agent(readOnly: true)).username == "ada")
+    }
+
+    @Test func anotherFileIsAnotherPlace() throws {
+        let fixture = try Fixture(engine: .sqlite, database: nil), context = fixture.workspace.context
+        var first = fixture.workspace.connection
+        (first.hosts, first.service, first.password) = ([], .file(SQLiteFile(path: "/a.db")), "first")
+        context.move(to: first)
+        var second = first
+        (second.service, second.password, second.name) = (.file(SQLiteFile(path: "/b.db")), "second", "New name")
+        // Until the open work has an answer, the window stays in the old file and with its password.
+        #expect(!context.takeSettings(of: second))
+        #expect(context.connection.service == first.service && context.connection.password == "first" && context.connection.name == "New name")
+
+        var certified = first
+        certified.tls.clientIdentity = ClientIdentity(format: .pem, certificate: Data([1]))
+        #expect(context.takeSettings(of: certified) && context.connection.tls.clientIdentity != nil)
     }
 }

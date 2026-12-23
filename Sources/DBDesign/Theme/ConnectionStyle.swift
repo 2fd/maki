@@ -52,44 +52,54 @@ public struct EnvironmentBadge: View {
 
 /// A tile with two letters, like a chemical element. Easier to tell apart than generic database symbols.
 public struct EngineIcon: View {
-    private let engine: Engine
+    private let kind: ServiceKind
     private let size: CGFloat
 
-    public init(_ engine: Engine, size: CGFloat = 20) {
-        self.engine = engine
+    public init(_ engine: Engine, size: CGFloat = 20) { self.init(engine.serviceKind, size: size) }
+
+    public init(_ kind: ServiceKind, size: CGFloat = 20) {
+        self.kind = kind
         self.size = size
     }
 
     public var body: some View {
-        let color = Self.color(of: engine)
+        let color = Self.color(of: kind)
         RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
             .fill(color.tint)
             .strokeBorder(color.withAlpha(light: 0.45, dark: 0.5), lineWidth: max(size / 24, 0.75))
             .frame(width: size, height: size)
             .overlay {
-                Text(Self.monogram(of: engine))
+                Text(Self.monogram(of: kind))
                     .font(.system(size: size * 0.48, weight: .bold, design: .rounded))
                     .foregroundStyle(color)
                     .fixedSize()
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(engine.displayName)
+            .accessibilityLabel(kind.displayName)
     }
 
-    nonisolated static func monogram(of engine: Engine) -> String {
-        switch engine {
+    nonisolated static func monogram(of kind: ServiceKind) -> String {
+        switch kind {
         case .postgres: "Pg"
         case .mysql: "My"
+        case .sqlite: "Sq"
+        case .d1: "D1"
+        case .turso: "Tu"
+        case .bigquery: "Bq"
         case .redis: "Rd"
         case .memcached: "Mc"
         case .mongodb: "Mg"
         }
     }
 
-    nonisolated static func color(of engine: Engine) -> ThemeColor {
-        switch engine {
+    nonisolated static func color(of kind: ServiceKind) -> ThemeColor {
+        switch kind {
         case .postgres: ThemeColor(0x2A5FA8, 0x8DBBF5)
         case .mysql: ThemeColor(0x9A4B00, 0xF5B36B)
+        case .sqlite: ThemeColor(0x1F5C75, 0x86C5E0)
+        case .d1: ThemeColor(0x9E3A12, 0xFFA27A)
+        case .turso: ThemeColor(0x0B6550, 0x62D6B6)
+        case .bigquery: ThemeColor(0x3D4DB8, 0xA3B4FF)
         case .redis: ThemeColor(0xB02E2E, 0xFF958D)
         case .memcached: ThemeColor(0x0D6871, 0x6FCBD6)
         case .mongodb: ThemeColor(0x1C6E37, 0x73D08E)

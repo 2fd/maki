@@ -37,13 +37,19 @@ extension Refusal {
         case is DeadlineExceeded: reply = AgentError(.timeout, stopped(noun, after: timeout))
         case DBError.syntax(let message, _): reply = AgentError(.syntaxError, cut(message))
         case DBError.unsupported(let message), DBError.conflict(let message): reply = AgentError(.unsupported, cut(message))
-        case DBError.file(let message): reply = AgentError(.fileError, cut(message))
+        // It can be the file of the database, whose path is not for agents.
+        case DBError.file(let message): reply = AgentError(.fileError, cut(mask.message(of: .file(message))))
         case DBError.cancelled, is CancellationError: reply = AgentError(.serverError, "The \(noun) was cancelled.")
         default: reply = AgentError(.internalError, "\(AppIdentity.appName) could not finish the \(noun).")
         }
-        // Only PostgreSQL can undo it (DMP-9).
-        if isRestore, hasStarted, request.connection.engine != .postgres {
-            reply.reasons.append("What was restored before the error is still in the database.")
+        // Unless the server undoes it (DMP-9).
+        let left: String? = switch request.connection.serviceKind.restoreUndo {
+        case .whole, .unlessWarned, .onlyFailures: nil
+        case .inParts: "A part of what was restored before the error may still be in the database."
+        case .nothing: "What was restored before the error is still in the database."
+        }
+        if isRestore, hasStarted, let left {
+            reply.reasons.append(left)
             if let distance = distance(progress) { reply.reasons.append(distance) }
         }
         return ended(reply, log: log, isUnknown: false)

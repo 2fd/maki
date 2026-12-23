@@ -77,11 +77,13 @@ final class ApprovalModel {
         if case .statement = content.subject { statement != nil } else { true }
     }
 
+    /// About how many rows it takes, with its long lines folded. None until it is ready.
+    var statementRows: Int { statement.map { $0.lineCount + $0.revealed.text.utf16.count / Self.charactersPerRow } ?? 0 }
+
     /// What to say next to the sensor when the statement surely does not fit in the panel (APR-3).
     var longStatementNote: String? {
         guard let statement else { return nil }
-        let rows = statement.lineCount + statement.revealed.text.utf16.count / Self.charactersPerRow
-        return rows > Self.visibleRows ? "Long statement: \(statement.sizeDescription). Read all of it first." : nil
+        return statementRows > Self.visibleRows ? "Long statement: \(statement.sizeDescription). Read all of it first." : nil
     }
 
     /// What VoiceOver says when the panel opens.

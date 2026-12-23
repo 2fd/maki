@@ -110,8 +110,14 @@ struct ConnectionStringURITests {
                      options: ["replicaSet": "rs0", "authSource": "admin"]).check()
     }
 
+    @Test func severalHostsOfPostgresAreKeptInOrder() throws {
+        let parsed = try Expected("postgres://ana@a.acme.io:5433,b.acme.io:5434/shop", .postgres, "a.acme.io:5433", "b.acme.io:5434", user: "ana", database: "shop",
+                                  tls: .prefer).check()
+        #expect(!note(parsed, contains: "Only the first host"))
+    }
+
     @Test func otherEnginesKeepOnlyTheFirstHost() throws {
-        let parsed = try Expected("postgres://ana@a.acme.io:5433,b.acme.io:5434/shop", .postgres, "a.acme.io:5433", user: "ana", database: "shop",
+        let parsed = try Expected("jdbc:mysql://a.acme.io:3307,b.acme.io:3308/shop?user=ana", .mysql, "a.acme.io:3307", user: "ana", database: "shop",
                                   tls: .prefer).check()
         #expect(note(parsed, contains: "Only the first host"))
     }
@@ -138,7 +144,7 @@ struct ConnectionStringURITests {
     @Test func missingHostBecomesLocalhost() throws {
         for text in ["postgres:///shop", "postgresql://", "redis://", "postgres://ana:pw@/shop", "postgres://:5433/shop"] {
             let parsed = try ConnectionStringParser.parse(text)
-            #expect(parsed.config.primaryHost.host == "localhost")
+            #expect(parsed.config.primaryHost?.host == "localhost")
             #expect(note(parsed, contains: "localhost"))
         }
     }
@@ -146,12 +152,6 @@ struct ConnectionStringURITests {
     @Test func addressInParameters() throws {
         try Expected("postgresql:///shop?host=db.acme.io&port=5433&user=ana&password=pw", .postgres, "db.acme.io:5433", user: "ana", password: "pw",
                      database: "shop", tls: .prefer).check()
-    }
-
-    @Test(arguments: ["postgresql://ana@%2Fvar%2Frun%2Fpostgresql/shop", "postgresql:///shop?host=/cloudsql/acme:us-east1:main&user=ana"])
-    func unixSocketsFallBackToLocalhost(_ text: String) throws {
-        let parsed = try Expected(text, .postgres, "localhost:5432", user: "ana", database: "shop", tls: .disable).check()
-        #expect(note(parsed, contains: "Unix sockets"))
     }
 
     // MARK: Redis and Memcached

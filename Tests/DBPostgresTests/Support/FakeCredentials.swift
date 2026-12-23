@@ -14,15 +14,17 @@ enum FakeCredentials {
     static func scram(password: String, mechanisms: [String], on backend: FakeBackend) async throws {
         try await backend.send(Bytes.message("R", mechanisms.reduce(Bytes().int32(10)) { $0.string($1) }.int8(0)))
         let initial = try await backend.readMessage()
-        guard initial.type == "p", initial.body.string() == "SCRAM-SHA-256" else { throw TestFailure("mechanism") }
+        let mechanism = initial.body.string(), isBound = mechanism == "SCRAM-SHA-256-PLUS"
+        guard initial.type == "p", mechanism == "SCRAM-SHA-256" || isBound, mechanisms.contains(mechanism) else { throw TestFailure("mechanism") }
+        backend.record.update { $0.mechanisms.append(mechanism) }
         let length = initial.body.int32()
         let clientFirst = String(decoding: initial.body.rest(), as: UTF8.self)
-        // `n`: the client does not support channel binding. `y`: it does, and thinks that the server does not.
-        let header = String(clientFirst.prefix(3))
-        guard length == clientFirst.utf8.count, header == "n,," || header == "y,," && !mechanisms.contains("SCRAM-SHA-256-PLUS") else {
-            throw TestFailure("client-first-message")
-        }
-        let clientFirstBare = String(clientFirst.dropFirst(3))
+        // `n`: the client does not support channel binding. `y`: it does, and thinks that the server does not. `p`: it uses it.
+        let header = isBound ? "p=tls-server-end-point,," : String(clientFirst.prefix(3))
+        guard length == clientFirst.utf8.count, clientFirst.hasPrefix(header),
+              isBound || header == "n,," || header == "y,," && !mechanisms.contains("SCRAM-SHA-256-PLUS") else { throw TestFailure("client-first-message") }
+        backend.record.update { $0.bindingHeaders.append(header) }
+        let clientFirstBare = String(clientFirst.dropFirst(header.count))
         let clientNonce = String(clientFirstBare.split(separator: ",").last?.dropFirst(2) ?? "")
 
         let salt = Data("0123456789abcdef".utf8), iterations = 4096
@@ -33,8 +35,12 @@ enum FakeCredentials {
         let final = try await backend.readMessage()
         let clientFinal = String(decoding: final.body.rest(), as: UTF8.self)
         let parts = clientFinal.components(separatedBy: ",p=")
-        guard final.type == "p", parts.count == 2, parts[0] == "c=\(Data(header.utf8).base64EncodedString()),r=\(nonce)", let proof = Data(base64Encoded: parts[1]) else {
+        guard final.type == "p", parts.count == 2, parts[0].hasSuffix(",r=\(nonce)"), let proof = Data(base64Encoded: parts[1]) else {
             throw TestFailure("client-final-message")
+        }
+        guard parts[0] == "c=\((Data(header.utf8) + (isBound ? backend.endPoint : Data())).base64EncodedString()),r=\(nonce)" else {
+            try await backend.sendError(code: "28000", message: "SCRAM channel binding check failed", severity: "FATAL")
+            throw TestFailure("another certificate")
         }
         let salted = hi(Data(password.utf8), salt, iterations)
         let authMessage = "\(clientFirstBare),\(serverFirst),\(parts[0])"

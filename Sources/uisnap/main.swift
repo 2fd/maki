@@ -21,6 +21,7 @@ func run(_ arguments: [String]) async throws {
         try await drawTables(in: studio)
         try await drawQueries(in: studio)
         try await drawKeysAndDocuments(in: studio)
+        try await drawServices(in: studio)
         guard studio.count > 0 else { throw Problem("No screen has “\(arguments[1])” in its name.") }
         print("\(studio.count) images in \(folder)")
     default:

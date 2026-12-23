@@ -82,7 +82,7 @@ private struct QueryBar: View {
             switch query.context.connection.safeMode {
             case .off: EmptyView()
             case .confirmWrites: note("Asks before writes", symbol: "hand.raised", help: "The safe mode of this connection asks before every statement that changes something.")
-            case .readOnly: note("Read-only connection", symbol: "lock", help: SafeMode.readOnlyExplanation(for: query.context.connection.engine))
+            case .readOnly: note("Read-only connection", symbol: "lock", help: SafeMode.readOnlyExplanation(for: query.context.connection.engine, guarantee: query.link.guarantee ?? query.context.link.guarantee))
             }
             if query.isInAnotherDatabase, let database = query.database {
                 Button { query.useDatabaseOfWindow() } label: {

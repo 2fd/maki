@@ -9,7 +9,7 @@ struct ConnectionRow: View {
 
     var body: some View {
         HStack(spacing: Spacing.medium) {
-            EngineIcon(connection.engine, size: 28).background(backing, in: .rect(cornerRadius: 7))
+            EngineIcon(connection.serviceKind, size: 28).background(backing, in: .rect(cornerRadius: 7))
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(connection.name).font(.system(size: 13, weight: .semibold))
@@ -34,7 +34,7 @@ struct ConnectionRow: View {
         .padding(.vertical, Spacing.xSmall)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(connection.name)
-        .accessibilityValue([connection.engine.displayName, connection.address, connection.environment.displayName,
+        .accessibilityValue([connection.serviceKind.displayName, connection.address, connection.environment.displayName,
                              "Agent access: \(connection.agentAccess.displayName)"].joined(separator: ", "))
     }
 

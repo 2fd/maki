@@ -2,35 +2,87 @@ import DBCore
 import DBNet
 import Synchronization
 
-/// The tunnels of one attempt to connect: one, or one for each MongoDB server that has to be asked for the primary.
+/// The tunnels of one session, from its first attempt to connect until it closes: one, or one for each server that a driver has to ask or
+/// to try.
 final class TunnelPassage: Sendable {
+    private struct State {
+        var opened: [HostPort: SSHTunnel] = [:]
+        /// The server at the other end of each local port, also after its tunnel closed: an error can come later.
+        var names: [HostPort: HostPort] = [:]
+        /// What `tunnel(to:)` says instead of opening another one.
+        var refusal: DBError?
+    }
+
     private let ssh: SSHConfig
     private let pool: TunnelPool
-    private let opened = Mutex<[HostPort: SSHTunnel]>([:])
+    private let state = Mutex(State())
 
     init(ssh: SSHConfig, pool: TunnelPool) {
         self.ssh = ssh
         self.pool = pool
     }
 
+    static var dropped: DBError { .connection("The SSH tunnel dropped.") }
+
+    /// The one that is open, or a new one if it may open more.
     func tunnel(to server: HostPort) async throws -> SSHTunnel {
+        let (known, refusal) = state.withLock { ($0.opened[server], $0.refusal) }
+        if let known, known.isOpen { return known }
+        if let refusal { throw refusal }
         let tunnel = try await pool.tunnel(through: ssh, to: server)
-        opened.withLock { $0[server] = tunnel }
+        // It may have closed meanwhile.
+        let late = state.withLock { state in
+            if state.refusal == nil { (state.opened[server], state.names[tunnel.localEndpoint]) = (tunnel, server) }
+            return state.refusal
+        }
+        if let late { throw late }
         return tunnel
     }
 
-    /// The tunnel that the attempt went through to reach `server`.
-    func openedTunnel(to server: HostPort) -> SSHTunnel? { opened.withLock { $0[server] } }
+    /// The tunnel that goes to `server`.
+    func openedTunnel(to server: HostPort) -> SSHTunnel? { state.withLock { $0.opened[server] } }
 
-    /// Says what went wrong in terms of the real servers and the SSH host. The drivers only know local ports.
+    // MARK: After connecting
+
+    /// Lets go of the ones that only served to choose a server.
+    /// - Parameter staysOpen: The driver can connect again, or to another of its servers. If not, the session ends with its tunnel.
+    func settle(on server: HostPort, staysOpen: Bool) {
+        state.withLock { state in
+            state.opened = state.opened.filter { $0.key == server }
+            if !staysOpen { state.refusal = Self.dropped }
+        }
+    }
+
+    /// Nobody else gets these, because nothing goes through them.
+    func forget() { tunnels.forEach(pool.forget) }
+
+    /// The driver may still have to ask the server to stop what was running.
+    func close() {
+        let opened = state.withLock { state in
+            state.refusal = .connection("The session is closed.")
+            defer { state.opened = [:] }
+            return state.opened
+        }
+        opened.values.forEach(pool.linger)
+    }
+
+    private var tunnels: [SSHTunnel] { state.withLock { Array($0.opened.values) } }
+
+    // MARK: Errors
+
+    /// The drivers only know local ports, which say nothing to a person.
+    func naming(_ error: DBError) -> DBError {
+        state.withLock { $0.names }.reduce(error) { $0.naming($1.value, insteadOf: $1.key) }
+    }
+
+    /// Says why connecting failed in terms of the real servers and the SSH host.
     func explain(_ error: any Error) async -> any Error {
         guard let error = error as? DBError else { return error }
-        let opened = opened.withLock { $0 }
-        let named = opened.reduce(error) { $0.naming($1.key, insteadOf: $1.value.localEndpoint) }
+        let opened = state.withLock { $0.opened }, named = naming(error)
         switch error {
         case .connection, .timeout:
             // ssh needs up to 45 seconds to notice that the network is gone. The next attempt does not wait for that.
-            opened.values.forEach(pool.forget)
+            forget()
         case .tls: opened.values.forEach(pool.linger)
         default:
             // The user may correct the password and try again.

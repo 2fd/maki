@@ -12,7 +12,7 @@ private let windowSize = CGSize(width: 1280, height: 780)
 func makeWorkspace(_ connection: ConnectionConfig, in studio: Studio, behavior: DemoBehavior = DemoBehavior(), transfers: TransferServices? = nil) async throws -> WorkspaceModel {
     let folder = studio.scratch.appending(path: UUID().uuidString, directoryHint: .isDirectory), database = folder.appending(path: "history.sqlite")
     let services = WorkspaceServices(provider: DemoSessionProvider(behavior: behavior), settings: makeSettings(), history: HistoryStore(url: database),
-                                     savedQueries: SavedQueriesStore(url: database), drafts: DraftStore(folder: folder.appending(path: "drafts", directoryHint: .isDirectory)), transfers: transfers)
+                                     savedQueries: SavedQueriesStore(url: database), drafts: DraftStore(folder: folder.appending(path: "drafts", directoryHint: .isDirectory)), transfers: transfers, editConnection: { _ in })
     let workspace = WorkspaceModel(connection: connection, services: services)
     workspace.start()
     try await Task.sleep(for: .milliseconds(200))

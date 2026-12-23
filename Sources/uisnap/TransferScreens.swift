@@ -35,7 +35,7 @@ func drawTransfers(in studio: Studio) async throws {
 
 /// - Parameter format: of the file to restore, with the demo data.
 @MainActor
-private func drawSheet(_ name: String, _ command: WorkspaceCommand, on connection: ConnectionConfig, in studio: Studio, file: String = "shop.dump", _ format: DumpFormat = .postgresCustom,
+func drawSheet(_ name: String, _ command: WorkspaceCommand, on connection: ConnectionConfig, in studio: Studio, file: String = "shop.dump", _ format: DumpFormat = .postgresCustom,
                        behavior: DemoDumpBehavior = DemoDumpBehavior()) async throws {
     let folder = studio.scratch.appending(path: UUID().uuidString, directoryHint: .isDirectory), url = folder.appending(path: file)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

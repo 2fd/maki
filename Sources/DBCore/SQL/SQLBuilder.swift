@@ -8,7 +8,7 @@ public struct SQLBuilder: Sendable {
 
     /// When the user sorts, the primary key breaks ties, so that pages do not repeat or skip rows.
     public func browse(_ request: BrowseRequest, columns: [ColumnInfo] = []) throws -> String {
-        var clauses = ["SELECT * FROM \(dialect.quotedName(of: request.object))"]
+        var clauses = ["SELECT \(dialect.writer.browsedColumns(columns)) FROM \(dialect.quotedName(of: request.object))"]
         if let condition = try whereBody(request.filter, columns: columns) { clauses.append("WHERE \(condition)") }
         if !request.sort.isEmpty {
             let sorted = Set(request.sort.map(\.column))
@@ -43,14 +43,14 @@ public struct SQLBuilder: Sendable {
         func identified(by identity: [String: DBValue]) throws -> String {
             // Without this, the statement would change the whole table.
             guard !identity.isEmpty, !identity.values.contains(.null) else { throw DBError.unsupported("The row has no key that identifies it.") }
-            return try resolved(identity).map { "\(shownNumber($0.name, column: $0.column) ?? $0.name) = \($0.literal)" }.joined(separator: " AND ")
+            return try resolved(identity).map { "\(dialect.writer.comparableNumber($0.name, column: $0.column) ?? $0.name) = \($0.literal)" }.joined(separator: " AND ")
         }
 
         return try changes.changes.map { change in
             switch change {
             case .insert(let values):
                 let pairs = try resolved(values)
-                if pairs.isEmpty { return dialect == .postgres ? "INSERT INTO \(table) DEFAULT VALUES" : "INSERT INTO \(table) () VALUES ()" }
+                if pairs.isEmpty { return try dialect.writer.insertOfDefaults(into: table) }
                 return Self.insert(into: table, columns: pairs.map(\.name), literals: pairs.map(\.literal))
             case .update(let identity, let values):
                 guard !values.isEmpty else { throw DBError.unsupported("The update changes no column.") }
@@ -90,13 +90,10 @@ public struct SQLBuilder: Sendable {
         func compare(_ symbol: String) throws -> String {
             "\(comparable(name, column: column)) \(symbol) \(try operand(condition.value, condition: condition, column: column))"
         }
-        func match(_ symbol: String, prefix: String, suffix: String) throws -> String {
+        func match(_ place: TextPlace, isNegated: Bool = false) throws -> String {
             guard !condition.value.isEmpty else { throw DBError.syntax(message: "Type a value to filter “\(condition.column.excerpt)”.", position: nil) }
-            // Postgres has no LIKE for other types. ILIKE behaves like the default collations of MySQL.
-            let subject = dialect == .postgres ? "\(name)::text" : name
-            return "\(subject) \(symbol) \(try pattern(condition.value, prefix: prefix, suffix: suffix))"
+            return try dialect.writer.match(name, contains: condition.value, place, isNegated: isNegated)
         }
-        let like = dialect == .postgres ? "ILIKE" : "LIKE"
         switch condition.op {
         case .isNull: return "\(name) IS NULL"
         case .isNotNull: return "\(name) IS NOT NULL"
@@ -106,10 +103,10 @@ public struct SQLBuilder: Sendable {
         case .lessOrEqual: return try compare("<=")
         case .greaterThan: return try compare(">")
         case .greaterOrEqual: return try compare(">=")
-        case .contains: return try match(like, prefix: "%", suffix: "%")
-        case .notContains: return try match("NOT \(like)", prefix: "%", suffix: "%")
-        case .startsWith: return try match(like, prefix: "", suffix: "%")
-        case .endsWith: return try match(like, prefix: "%", suffix: "")
+        case .contains: return try match(.anywhere)
+        case .notContains: return try match(.anywhere, isNegated: true)
+        case .startsWith: return try match(.start)
+        case .endsWith: return try match(.end)
         case .inList:
             let items = Self.listItems(condition.value)
             guard !items.isEmpty else { throw DBError.syntax(message: "Type the values for “\(condition.column.excerpt)” separated by commas.", position: nil) }
@@ -118,33 +115,20 @@ public struct SQLBuilder: Sendable {
         }
     }
 
-    /// JSON has no useful equality with text: Postgres `json` has none at all.
+    /// JSON has no useful equality with text.
     private func comparable(_ name: String, column: ColumnInfo?) -> String {
         guard let column else { return name }
-        if let number = shownNumber(name, column: column) { return number }
-        guard column.kind == .json, !isJSONB(column) else { return name }
-        return dialect == .postgres ? "\(name)::text" : "CAST(\(name) AS CHAR)"
+        if let number = dialect.writer.comparableNumber(name, column: column) { return number }
+        return column.kind == .json ? dialect.writer.comparableJSON(name, column: column) ?? name : name
     }
-
-    /// MySQL widens a FLOAT to compare it, so 3.14 never equals the 3.14 that a column stores. As text the column has the digits
-    /// that the grid shows, and MySQL compares a text with a number by value. `CAST(3.14 AS FLOAT)` fails before MySQL 8.0.17.
-    private func shownNumber(_ name: String, column: ColumnInfo) -> String? {
-        guard dialect == .mysql, column.kind == .decimal,
-              SQLDialect.baseType(column.typeName).split(separator: " ").first == "float" else { return nil }
-        return "CONCAT(\(name))"
-    }
-
-    private func isJSONB(_ column: ColumnInfo) -> Bool { dialect == .postgres && column.typeName.lowercased() == "jsonb" }
 
     private func operand(_ text: String, condition: FilterCondition, column: ColumnInfo?) throws -> String {
         guard let column else { return try dialect.textLiteral(text) }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let operand = try dialect.writer.specialOperand(trimmed, column: column) { return operand }
         switch column.kind {
         case .integer, .decimal:
             if NumberText.isSQLNumber(trimmed) { return try dialect.literal(.decimal(trimmed), for: column) }
-            if dialect == .postgres, column.kind == .decimal, ["nan", "infinity", "-infinity"].contains(trimmed.lowercased()) {
-                return try dialect.textLiteral(trimmed)
-            }
             let message = trimmed.isEmpty ? "Type a number to filter “\(column.name.excerpt)”." : "“\(trimmed.excerpt)” is not a number, and “\(column.name.excerpt)” is numeric."
             throw DBError.syntax(message: message, position: nil)
         case .boolean:
@@ -154,24 +138,13 @@ public struct SQLBuilder: Sendable {
             return try dialect.literal(.bool(flag), for: column)
         case .binary:
             return try dialect.literal(ValueParser.hexadecimal(trimmed).map(DBValue.bytes) ?? .text(text), for: column)
-        case .json where !isJSONB(column):
+        case .json where dialect.writer.comparableJSON("", column: column) != nil:
             return try dialect.textLiteral(text)
         case .json, .temporal, .uuid:
             return try dialect.literal(.text(trimmed), for: column)
-        case .other where dialect == .mysql && SQLDialect.baseType(column.typeName) == "bit":
-            // As quoted text, MySQL compares the bits 101 as one hundred and one.
-            return try dialect.literal(ValueParser.bits(trimmed), for: column)
         case .text, .enumeration, .array, .other:
             return try dialect.textLiteral(text)
         }
-    }
-
-    /// `%`, `_` and `\` in the value stand for themselves. `!` is the escape character because, unlike `\`, no server setting
-    /// changes how a string with it is read.
-    private func pattern(_ value: String, prefix: String, suffix: String) throws -> String {
-        let needsEscape = value.unicodeScalars.contains { $0 == "%" || $0 == "_" || $0 == "\\" }
-        let body = needsEscape ? value.replacingScalars { "%_!".unicodeScalars.contains($0) ? "!\($0)" : nil } : value
-        return try dialect.textLiteral(prefix + body + suffix) + (needsEscape ? " ESCAPE '!'" : "")
     }
 
     /// `a, 'b, c', "d"` → `a` · `b, c` · `d`. Empty items count only when quoted.

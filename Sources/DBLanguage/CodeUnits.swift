@@ -10,7 +10,8 @@ extension UInt16 {
     static let zero: UInt16 = 0x30, nine: UInt16 = 0x39, colon: UInt16 = 0x3A, semicolon: UInt16 = 0x3B
     static let less: UInt16 = 0x3C, equal: UInt16 = 0x3D, greater: UInt16 = 0x3E, question: UInt16 = 0x3F
     static let at: UInt16 = 0x40, openBracket: UInt16 = 0x5B, backslash: UInt16 = 0x5C, closeBracket: UInt16 = 0x5D
-    static let underscore: UInt16 = 0x5F, backtick: UInt16 = 0x60
+    static let underscore: UInt16 = 0x5F, backtick: UInt16 = 0x60, percent: UInt16 = 0x25, caret: UInt16 = 0x5E, tilde: UInt16 = 0x7E
+    static let byteOrderMark: UInt16 = 0xFEFF
     static let openBrace: UInt16 = 0x7B, pipe: UInt16 = 0x7C, closeBrace: UInt16 = 0x7D, delete: UInt16 = 0x7F
 
     /// ASCII lowercase of a letter; other units unchanged.
@@ -23,7 +24,7 @@ extension UInt16 {
     var isSpace: Bool { self == .space || (self >= .tab && self <= .carriageReturn) }
     var isNewline: Bool { self == .lineFeed || self == .carriageReturn }
     var isControl: Bool { self < 0x20 || self == .delete }
-    /// Letters, digits, `_`, `$` and everything outside ASCII: what both SQL dialects accept inside a word.
+    /// Letters, digits, `_`, `$` and everything outside ASCII: what PostgreSQL, MySQL and SQLite accept inside a word.
     var isWordPart: Bool { isASCIILetter || isDigit || self == .underscore || self == .dollar || self >= 0x80 }
 
     /// Value of a hexadecimal digit.

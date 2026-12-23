@@ -21,7 +21,8 @@ public enum StatementRedactor {
         let bytes = Array(statement.utf8)
         var found = FoundSecrets()
         found.addURLPasswords(in: bytes)
-        for dialect in dialects(of: engine) {
+        found.addKnownShapes(in: bytes)
+        for dialect in StatementDialect.readings(of: engine) {
             var finder = StatementSecretFinder(dialect: dialect, found: found)
             finder.scan(bytes)
             found = finder.found
@@ -38,19 +39,10 @@ public enum StatementRedactor {
         var found = FoundSecrets()
         found.addURLPasswords(in: bytes)
         if found.ranges.isEmpty { found.addPassword(inAuthority: bytes.indices, of: bytes) }
+        found.addKnownShapes(in: bytes)
         var finder = StatementSecretFinder(dialect: .mongo, found: found)
         finder.scanContent(bytes, bytes.indices)
         return finder.found.redaction(of: bytes, error: error)
-    }
-
-    private static func dialects(of engine: Engine?) -> [StatementScanner.Dialect] {
-        switch engine {
-        case .postgres: [.postgres]
-        case .mysql: [.mysql]
-        case .mongodb: [.mongo]
-        case .redis, .memcached: []
-        case nil: StatementScanner.Dialect.allCases
-        }
     }
 }
 
@@ -102,7 +94,7 @@ struct FoundSecrets {
         return message[..<quote] + StatementRedactor.marker
     }
 
-    /// `scheme://user:password@host`. The password may hold unescaped characters, so it ends at the last `@` (CON-3).
+    /// `scheme://user:password@host?authToken=secret`. The password may hold unescaped characters, so it ends at the last `@` (CON-3).
     mutating func addURLPasswords(in bytes: [UInt8]) {
         var index = 0
         while index + 2 < bytes.count {
@@ -114,7 +106,18 @@ struct FoundSecrets {
             var end = start
             while end < bytes.count, bytes[end] > UInt8(ascii: " "), !"'\"`".utf8.contains(bytes[end]) { end += 1 }
             addPassword(inAuthority: start..<end, of: bytes)
+            addParameters(in: start..<end, of: bytes)
             index = end
+        }
+    }
+
+    /// `?name=value&name=value`, and the `;name=value` of JDBC.
+    private mutating func addParameters(in range: Range<Int>, of bytes: [UInt8]) {
+        for parameter in bytes[range].split(whereSeparator: { "?&;".utf8.contains($0) }).dropFirst() {
+            guard let equals = parameter.firstIndex(of: UInt8(ascii: "=")), parameter.startIndex < equals else { continue }
+            let name = String(decoding: parameter[..<equals], as: UTF8.self).lowercased()
+            guard SecretNames.isSecret(name) || SecretNames.isSecretParameter(name) else { continue }
+            add(equals + 1..<parameter.endIndex, texts: [bytes[equals + 1..<parameter.endIndex]])
         }
     }
 
@@ -130,17 +133,22 @@ struct FoundSecrets {
 /// Decides which names announce a secret. Names are compared in lowercase.
 enum SecretNames {
     private static let fragments = ["password", "passwd", "passphrase", "pwd", "secret", "credential", "apikey", "api_key", "accesskey",
-                                    "access_key", "privatekey", "private_key", "encryption_key"]
+                                    "access_key", "privatekey", "private_key", "pvtkey", "encryption_key", "keyset"]
     private static let suffixes = ["_pass", "accesstoken", "access_token", "authtoken", "auth_token", "sessiontoken", "session_token",
                                    "refreshtoken", "refresh_token", "apitoken", "api_token", "bearer_token"]
     /// Functions that take a password or a key as an argument.
     private static let functions: Set = ["crypt", "encrypt", "decrypt", "hmac", "aes_encrypt", "aes_decrypt", "des_encrypt", "des_decrypt",
-                                         "pgp_sym_encrypt", "pgp_sym_decrypt", "pgp_sym_encrypt_bytea", "pgp_sym_decrypt_bytea"]
+                                         "pgp_sym_encrypt", "pgp_sym_decrypt", "pgp_sym_encrypt_bytea", "pgp_sym_decrypt_bytea",
+                                         "decrypt_string", "decrypt_bytes", "deterministic_encrypt", "deterministic_decrypt_string",
+                                         "deterministic_decrypt_bytes", "keyset_from_json", "add_key_from_raw_bytes"]
+    /// Names that only mean a secret in the parameters of a URL.
+    private static let parameters: Set = ["token", "jwt", "key", "sig", "signature", "x-amz-signature", "x-goog-signature", "auth"]
 
     static func isSecret(_ name: String) -> Bool {
         name == "pass" || suffixes.contains(where: name.hasSuffix) || fragments.contains(where: name.contains)
     }
     static func takesSecret(_ function: String) -> Bool { functions.contains(function) }
+    static func isSecretParameter(_ name: String) -> Bool { parameters.contains(name) }
 
     /// Keys of Redis and Memcached are paths, such as `user:7:password`. A part of one announces a secret only if it ends like one,
     /// so `password-hint` does not.

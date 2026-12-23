@@ -50,6 +50,7 @@ struct ExportView: View {
                     if export.page.isTruncated, !export.canReadAll {
                         Text("The query has more rows. To export them, show them first.").font(.system(size: 11)).foregroundStyle(Palette.textSecondary)
                     }
+                    if let cost = export.costNote, export.scope == .all { Text(cost).font(.system(size: 11)).foregroundStyle(Palette.textSecondary) }
                     if export.hasUnsavedChanges {
                         Text(export.scope == .all ? "Changes that are not saved are left out." : "Includes changes that are not saved.").font(.system(size: 11)).foregroundStyle(Palette.textSecondary)
                     }

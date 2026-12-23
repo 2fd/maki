@@ -88,7 +88,7 @@ extension MySQLSession {
         let status = await link.status
         do {
             guard status.isSuperset(of: [.inTransaction, .inReadOnlyTransaction]) else {
-                throw DBError.unsupported("The server does not confirm that the transaction is read-only, so nothing ran.")
+                throw DBError.unsupported("\(lackOfProof), so nothing ran. Read-only sessions and agents cannot run statements on this server.")
             }
             let value = try await body()
             await rollBack()

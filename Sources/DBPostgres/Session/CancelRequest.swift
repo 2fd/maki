@@ -4,7 +4,10 @@ import Foundation
 
 /// Asks the server, over a second connection, to stop what the first one is running (ENG-3).
 struct CancelRequest: Sendable {
-    let target: ConnectionTarget
+    /// The one of the connection that runs the statement: another server knows nothing about it.
+    let route: ServerRoute
+    /// Also with its client certificate, without which some servers take no connection.
+    let tls: TLSConfig
     let key: BackendKey
     /// Whether the connection that runs the statement uses TLS.
     let isEncrypted: Bool
@@ -20,10 +23,10 @@ struct CancelRequest: Sendable {
     }
 
     private func deliver() async throws {
-        var tls = target.config.tls
+        var tls = tls
         // Whoever reads the key can cancel the queries of this connection, so `prefer` must not fall back to plaintext here.
         if !isEncrypted { tls.mode = .disable } else if tls.mode == .prefer { tls.mode = .require }
-        let stream = try await target.openStream(tls: tls, timeout: Self.limit)
+        let stream = try await route.openStream(tls: tls, timeout: Self.limit)
         defer { stream.close() }
         try await stream.write(FrontendMessage.cancelRequest(key))
         // The server hangs up after it signalled the other process.

@@ -20,9 +20,9 @@ enum BrowseQuery {
         return command
     }
 
-    /// Without a filter, the number that the server keeps. With one, documents are counted.
-    static func count(_ object: ObjectRef, filter: MongoDocument) -> MongoDocument {
-        guard !filter.isEmpty else { return ["count": .string(object.name)] }
+    /// The number that the server keeps, or the documents one by one.
+    static func count(_ object: ObjectRef, filter: MongoDocument, readsDocuments: Bool) -> MongoDocument {
+        guard readsDocuments else { return ["count": .string(object.name)] }
         return [
             "aggregate": .string(object.name), "cursor": [:],
             "pipeline": [["$match": .document(filter)], ["$group": ["_id": .null, "n": ["$sum": 1]]]],

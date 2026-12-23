@@ -8,11 +8,17 @@ struct StatementHeads {
 
     /// `nil` when the word starts no known statement.
     static func effect(of head: String, dialect: SQLDialect) -> StatementHeads? {
+        let own = switch dialect {
+        case .postgres, .mysql: StatementHeads?.none
+        case .sqlite: sqlite(head)
+        case .bigquery: bigQuery(head)
+        }
+        if let own { return own }
         switch head {
         case "CREATE": return .init(message: "Creates database objects.", kind: .schemaChange)
         case "ALTER": return .init(message: "Changes database objects.", kind: .schemaChange)
         case "RENAME": return .init(message: "Renames database objects.", kind: .schemaChange)
-        case "COMMENT" where dialect == .postgres: return .init(message: "Changes the comment of an object.", kind: .schemaChange)
+        case "COMMENT" where dialect.has(.comments): return .init(message: "Changes the comment of an object.", kind: .schemaChange)
         case "DROP": return .init(message: "Drops database objects and their data.", kind: .schemaChange, isDestructive: true)
         case "TRUNCATE": return .init(message: "Deletes every row with TRUNCATE.", kind: .write, isDestructive: true)
         case "COPY", "LOAD", "IMPORT", "UNLOAD": return .init(message: "\(head) moves data between tables and files.", kind: .write)
@@ -56,7 +62,7 @@ struct StatementHeads {
         case "LOAD" where next != "DATA" && next != "XML":
             message = "LOAD changes the server or the session."
             kind = .administration
-        case "RESET" where dialect == .mysql && (next == "MASTER" || next == "BINARY"):
+        case "RESET" where dialect.has(.binaryLogs) && (next == "MASTER" || next == "BINARY"):
             message = "Deletes the binary logs."
             isDestructive = true
         case "REASSIGN": message = "Changes the owner of database objects."

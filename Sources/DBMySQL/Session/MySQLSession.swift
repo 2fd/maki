@@ -12,7 +12,6 @@ public actor MySQLSession: DatabaseSession {
 
     nonisolated let settings: LinkSettings
     nonisolated let tuning: Tuning
-    private let connectTimeout: Duration
     private let calls = CallQueue()
     var link: MySQLLink
     /// Identifier for `KILL QUERY`.
@@ -24,6 +23,8 @@ public actor MySQLSession: DatabaseSession {
     private var isClosed = false
     /// Between calls. The transactions that the driver opens end within a call.
     private var hasOpenTransaction = false
+    /// The server said that a transaction of this session was read-only. Each statement checks it again.
+    private var confirmsReadOnly = false
     /// What the user should know about the session, shown with the next result.
     private var pendingNotices: [String] = []
     /// Columns of browsed tables, to type filter values. Emptied when anything may have changed them.
@@ -47,6 +48,8 @@ public actor MySQLSession: DatabaseSession {
 
     private struct Replacement: Sendable {
         let link: MySQLLink
+        /// For what is left to prepare.
+        let deadline: ContinuousClock.Instant
         /// Why the server did not let the new connection start in the database that was in use.
         var refusal: DBError?
     }
@@ -54,34 +57,32 @@ public actor MySQLSession: DatabaseSession {
     /// Logs in and prepares the session. `endpoint` differs from the address in `config` when a tunnel is open.
     public static func connect(config: ConnectionConfig, purpose: SessionPurpose, endpoint: HostPort, tlsServerName: String,
                                connectTimeout: Duration) async throws -> MySQLSession {
-        try await connect(config: config, purpose: purpose, endpoint: endpoint, tlsServerName: tlsServerName, connectTimeout: connectTimeout,
-                          tuning: Tuning())
+        try await connect(config: config, purpose: purpose, endpoint: endpoint, tlsServerName: tlsServerName, connectTimeout: connectTimeout, tuning: Tuning())
     }
 
     static func connect(config: ConnectionConfig, purpose: SessionPurpose, endpoint: HostPort, tlsServerName: String,
-                        connectTimeout: Duration, tuning: Tuning) async throws -> MySQLSession {
+                        connectTimeout: Duration, tuning: Tuning, logins: CloudLogins = .shared) async throws -> MySQLSession {
         let database = config.database.flatMap { $0.isEmpty ? nil : $0 }
         guard database?.utf8.contains(0) != true else { throw DBError.unsupported("The database name contains a zero byte.") }
-        let settings = LinkSettings(endpoint: endpoint, tls: config.tls, tlsServerName: tlsServerName,
-                                    credentials: try Credentials(username: config.username, password: config.password),
-                                    isInteractive: purpose.isInteractive)
-        let deadline = ContinuousClock.now + connectTimeout
+        let settings = try LinkSettings(config: config, endpoint: endpoint, tlsServerName: tlsServerName, isInteractive: purpose.isInteractive,
+                                        connectTimeout: connectTimeout, logins: logins)
+        let credentials = try await settings.credentials()
+        let deadline = ContinuousClock.now + settings.connectTimeout
         let link: MySQLLink
         do {
-            link = try await MySQLLink.connect(settings, database: database, timeout: connectTimeout)
+            link = try await MySQLLink.connect(settings, as: credentials, database: database, timeout: settings.connectTimeout)
         } catch let error as UnavailableDatabase {
             throw error.reason
         }
-        let session = MySQLSession(purpose: purpose, settings: settings, tuning: tuning, connectTimeout: connectTimeout, link: link, database: database)
+        let session = MySQLSession(purpose: purpose, settings: settings, tuning: tuning, link: link, database: database)
         try await session.prepare(until: deadline)
         return session
     }
 
-    private init(purpose: SessionPurpose, settings: LinkSettings, tuning: Tuning, connectTimeout: Duration, link: MySQLLink, database: String?) {
+    private init(purpose: SessionPurpose, settings: LinkSettings, tuning: Tuning, link: MySQLLink, database: String?) {
         self.purpose = purpose
         self.settings = settings
         self.tuning = tuning
-        self.connectTimeout = connectTimeout
         self.link = link
         currentDatabase = database
         connectionID = UInt64(link.greeting.connectionID)
@@ -91,6 +92,20 @@ public actor MySQLSession: DatabaseSession {
     // MARK: State
 
     public var isAlive: Bool { !isClosed && link.isOpen }
+
+    /// D14
+    public var readOnlyGuarantee: ReadOnlyGuarantee {
+        guard purpose.isReadOnly else { return .unchecked }
+        return confirmsReadOnly ? .server(reason: "\(serverInfo.product) runs each statement in a read-only transaction, and confirms it every time.")
+            : .nothingRuns(reason: "\(lackOfProof), so nothing can run in a session that only reads.")
+    }
+
+    /// Why a read-only session runs nothing here (RO-3). Vitess marks the transaction as read-only and never says that it is: its answers only have the
+    /// flags of a transaction and of autocommit.
+    var lackOfProof: String {
+        ServerProduct.isVitess(serverInfo) ? "PlanetScale for MySQL, and any other Vitess, does not say whether a transaction is read-only"
+            : "The server does not confirm that its transactions are read-only"
+    }
 
     public func ping() async throws {
         try await exclusively {
@@ -176,6 +191,15 @@ public actor MySQLSession: DatabaseSession {
             throw DBError.unsupported("The server does not offer read-only sessions, so nothing can run: \(error.message)")
         }
         try await refreshState(announcing: false)
+        confirmsReadOnly = try await confirmReadOnly()
+    }
+
+    /// Some compatible servers take the words and then allow writes. A server that does not even take them runs nothing later, and says why then.
+    private func confirmReadOnly() async throws -> Bool {
+        do { try await configure("START TRANSACTION READ ONLY") } catch DBError.server { return false }
+        let status = await link.status
+        try await configure("ROLLBACK")
+        return status.isSuperset(of: [.inTransaction, .inReadOnlyTransaction])
     }
 
     private func configure(_ sql: String) async throws { _ = try await send(sql, .protected) }
@@ -236,14 +260,15 @@ public actor MySQLSession: DatabaseSession {
         guard !link.isOpen else { return }
         guard purpose.isInteractive else { throw Self.lost }
         let lostTransaction = hasOpenTransaction
-        let deadline = ContinuousClock.now + connectTimeout
-        let attempt = Task { [settings, currentDatabase, connectTimeout] in
+        let attempt = Task { [settings, currentDatabase] in
+            let credentials = try await settings.credentials()
+            let deadline = ContinuousClock.now + settings.connectTimeout
             do {
-                return Replacement(link: try await MySQLLink.connect(settings, database: currentDatabase, timeout: connectTimeout))
+                return Replacement(link: try await MySQLLink.connect(settings, as: credentials, database: currentDatabase, timeout: settings.connectTimeout), deadline: deadline)
             } catch let error as UnavailableDatabase {
                 // Someone dropped or renamed it meanwhile. Insisting would leave no way to choose another one.
                 let rest = ContinuousClock.now.duration(to: deadline)
-                return Replacement(link: try await MySQLLink.connect(settings, database: nil, timeout: rest), refusal: error.reason)
+                return Replacement(link: try await MySQLLink.connect(settings, as: credentials, database: nil, timeout: rest), deadline: deadline, refusal: error.reason)
             }
         }
         reconnection = attempt
@@ -259,7 +284,7 @@ public actor MySQLSession: DatabaseSession {
             pendingNotices.append("The database “\(name)” is not available any more, so none is selected. \(refusal.localizedDescription)")
             currentDatabase = nil
         }
-        try await prepare(until: deadline)
+        try await prepare(until: replacement.deadline)
         if lostTransaction {
             throw DBError.connection("The connection was lost and the server rolled back the open transaction. The session is connected again.")
         }
@@ -277,7 +302,7 @@ public actor MySQLSession: DatabaseSession {
         await Task {
             do {
                 try await withTimeout(Self.protectedTimeout, "The server did not reset the session in time.") { [link] in try await link.reset() }
-                try await prepare(until: .now + connectTimeout)
+                try await prepare(until: .now + settings.connectTimeout)
                 pendingNotices = []
             } catch {
                 link.close()

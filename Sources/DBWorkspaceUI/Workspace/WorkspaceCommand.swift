@@ -13,6 +13,8 @@ public enum WorkspaceCommand: Sendable, Hashable {
     case renameKey, setExpiration, deleteKey
     case showData, showDocuments, showStructure, showStatistics, toggleFilters, toggleInspector
     case refresh, stop, reconnect
+    /// Only where a count costs money. The others do it by themselves (D1-4).
+    case countRows
     case firstPage, previousPage, nextPage, lastPage
     case closeTab, previousTab, nextTab
     /// From 0.
@@ -53,6 +55,7 @@ public enum WorkspaceCommand: Sendable, Hashable {
         case .refresh: "Refresh"
         case .stop: "Stop"
         case .reconnect: "Reconnect"
+        case .countRows: "Count rows"
         case .firstPage: "First page"
         case .previousPage: "Previous page"
         case .nextPage: "Next page"
@@ -98,6 +101,7 @@ public enum WorkspaceCommand: Sendable, Hashable {
         case .refresh: "arrow.clockwise"
         case .stop: "stop.fill"
         case .reconnect: "bolt.horizontal"
+        case .countRows: "number"
         case .firstPage: "chevron.backward.to.line"
         case .previousPage: "chevron.backward"
         case .nextPage: "chevron.forward"
@@ -140,7 +144,7 @@ public enum WorkspaceCommand: Sendable, Hashable {
         case .previousTab: KeyboardShortcut("[", modifiers: [.command, .shift])
         case .nextTab: KeyboardShortcut("]", modifiers: [.command, .shift])
         case .selectTab(let index) where index < 9: KeyboardShortcut(KeyEquivalent(Character(String(index + 1))))
-        case .dump, .restore, .discardChanges, .copy, .restoreRows, .filterByValue, .renameKey, .setExpiration, .deleteKey, .showStatistics, .reconnect, .firstPage, .lastPage, .selectTab: nil
+        case .dump, .restore, .discardChanges, .copy, .restoreRows, .filterByValue, .renameKey, .setExpiration, .deleteKey, .showStatistics, .reconnect, .countRows, .firstPage, .lastPage, .selectTab: nil
         }
     }
 

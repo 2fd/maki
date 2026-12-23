@@ -28,6 +28,9 @@ struct QuitTests {
         #expect(QuitQuestion(restores: [.postgres])?.message == "A restore is still running and will be stopped. \(postgres)")
         #expect(QuitQuestion(restores: [.redis, .mysql, .postgres, .redis])?.message
             == "4 restores are still running and will be stopped. \(postgres) MySQL and Redis cannot undo what was already restored.")
+        #expect(QuitQuestion(restores: [.sqlite])?.message == "A restore is still running and will be stopped. SQLite undoes what it restored.")
+        #expect(QuitQuestion(restores: [.turso, .d1])?.message
+            == "2 restores are still running and will be stopped. Cloudflare D1 goes on by itself with a file that it already has. Turso keeps the parts that it already saved.")
         #expect(QuitQuestion(queries: 1, dumps: 1, restores: [.mysql])?.message.split(separator: "\n").count == 3)
     }
 

@@ -121,8 +121,10 @@ public final class ConnectionsModel {
     public func copyConnectionString(_ id: ConnectionConfig.ID) {
         guard let connection = repository.connection(id) else { return }
         clipboard.write(ConnectionStringFormatter.string(from: connection, includePassword: false), false)
-        let missing = [connection.hasSecrets ? "the password" : nil, connection.ssh != nil ? "the SSH tunnel" : nil].compactMap(\.self)
-        show(notice: missing.isEmpty ? "Connection string copied" : "Connection string copied without \(missing.joined(separator: " and "))")
+        let missing = [connection.hasSecrets ? "the \(connection.serviceKind.secretName)" : nil, connection.ssh != nil ? "the SSH tunnel" : nil,
+                       connection.tls.clientIdentity != nil ? "the client certificate" : nil].compactMap(\.self)
+        show(notice: missing.isEmpty ? "Connection string copied"
+            : "Connection string copied without \(missing.formatted(.list(type: .and).locale(Locale(identifier: "en_US"))))")
     }
 
     /// Asks the user first.
@@ -142,7 +144,7 @@ public final class ConnectionsModel {
             }
         case .copyWithPassword(let connection):
             clipboard.write(ConnectionStringFormatter.string(from: connection, includePassword: true), true)
-            show(notice: "Connection string copied with its password")
+            show(notice: "Connection string copied with its \(connection.serviceKind.secretName)")
         }
     }
 
@@ -151,10 +153,12 @@ public final class ConnectionsModel {
     /// Opens the form with the connection string of the clipboard, or with the reason why there is none (CON-1).
     public func pasteConnectionString() { newConnection(from: clipboard.read() ?? "") }
 
-    /// Opens the form filled in from dropped or pasted text, or with the reason why it cannot be read.
-    public func newConnection(from text: String) {
-        showForm().read(text)
-    }
+    /// Opens the form filled in from pasted text, or with the reason why it cannot be read.
+    public func newConnection(from text: String) { showForm().read(text) }
+
+    /// The same with something dropped: a text, a database file, the key of a service account, or a file such as `.env`.
+    @discardableResult
+    func newConnection(from item: DroppedItem) -> Task<Void, Never> { showForm().take(item) }
 
     /// ⌘V anywhere in the window. False leaves the event to the focused text field.
     func handlePasteShortcut(isEditingText: Bool) -> Bool {
@@ -203,9 +207,9 @@ public final class ConnectionsModel {
 }
 
 extension ConnectionConfig {
-    /// Host and database in one line, to tell connections apart.
+    /// Place and database in one line, to tell connections apart.
     var address: String {
-        var text = usesSRV ? primaryHost.host : primaryHost.port == engine.defaultPort ? primaryHost.host : primaryHost.description
+        var text = placeName
         if hosts.count > 1 { text += " and \(hosts.count - 1) more" }
         guard let database, !database.isEmpty else { return text }
         return engine == .redis ? "\(text), database \(database)" : "\(text) / \(database)"
@@ -217,7 +221,7 @@ extension ConnectionConfig {
     }
 
     fileprivate func matches(_ word: some StringProtocol) -> Bool {
-        let texts = [name, group ?? "", alias, database ?? "", engine.displayName, environment.displayName] + hosts.map(\.host)
+        let texts = [name, group ?? "", alias, database ?? "", serviceKind.displayName, environment.displayName] + hosts.map(\.host) + [placeDetail]
         return texts.contains { $0.localizedStandardContains(word) }
     }
 }

@@ -17,7 +17,7 @@ struct RealServerDumpTests {
     init() throws { config = try ConnectionStringParser.parse(try #require(serverURL)).config }
 
     private func connect(_ purpose: SessionPurpose = .interactive(readOnly: false)) async throws -> MySQLSession {
-        try await MySQLSession.connect(config: config, purpose: purpose, endpoint: config.primaryHost, tlsServerName: config.primaryHost.host, connectTimeout: .seconds(15))
+        try await MySQLSession.connect(config: config, purpose: purpose, endpoint: try #require(config.primaryHost), tlsServerName: config.primaryHost?.host ?? "", connectTimeout: .seconds(15))
     }
 
     /// Creates a table with a trigger and two views that go in the wrong order, runs the body, and drops everything.

@@ -34,6 +34,7 @@ struct FieldView: View {
             if column.isPrimaryKey { Image(systemName: "key.fill").font(.system(size: 9)).foregroundStyle(Palette.warning).accessibilityLabel("Primary key") }
             Text(column.name).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.text).lineLimit(1).truncationMode(.middle).layoutPriority(1)
             Text(column.typeName).font(.system(size: 11)).foregroundStyle(Palette.textSecondary).lineLimit(1)
+            if field.value.isApproximate { Text("Rounded").font(.system(size: 11)).foregroundStyle(Palette.warning).help(DBValue.approximateExplanation).accessibilityHint(DBValue.approximateExplanation) }
             if field.isEdited { Circle().fill(Palette.warning).frame(width: 6, height: 6).accessibilityLabel("Edited").help("Edited") }
             Spacer(minLength: 0)
             if isExpandable {

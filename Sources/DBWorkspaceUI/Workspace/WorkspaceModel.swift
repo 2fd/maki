@@ -55,8 +55,8 @@ public final class WorkspaceModel: Identifiable {
     public var runningQueryCount: Int { tabs.count { $0.model.interruption == .query } + runningTransferCount }
     /// How many of `runningQueryCount` are dumps and restores.
     public var runningTransferCount: Int { transfers.running.count }
-    /// The engine of the restore that is running, if there is one: it decides what stays in the database when it stops (DMP-9).
-    public var restoringEngine: Engine? { transfers.running.first(where: \.isRestore)?.connection.engine }
+    /// The service of the restore that is running, if there is one: it decides what stays in the database when it stops (DMP-9).
+    public var restoringService: ServiceKind? { transfers.running.first(where: \.isRestore)?.connection.serviceKind }
 
     struct ClosingQuestion: Equatable {
         let title: String, message: String, action: String
@@ -246,9 +246,9 @@ public final class WorkspaceModel: Identifiable {
     }
 
     /// Also when none is in use, as after connecting to MySQL without a name.
-    var canChooseDatabase: Bool { link.database != nil || !catalog.databases.isEmpty }
+    var canChooseDatabase: Bool { connection.hasDatabases && (link.database != nil || !catalog.databases.isEmpty) }
     /// The server has databases and this window is in none of them.
-    var hasNoDatabase: Bool { link.database == nil && !catalog.databases.isEmpty }
+    var hasNoDatabase: Bool { connection.hasDatabases && link.database == nil && !catalog.databases.isEmpty }
 
     /// What it does to the tab in front.
     func title(of command: WorkspaceCommand) -> String { selectedTab?.model.title(of: command) ?? command.title }

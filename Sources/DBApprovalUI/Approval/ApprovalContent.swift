@@ -24,14 +24,17 @@ struct ApprovalContent: Sendable {
     let connectionName: String
     /// What the requester typed to choose the connection. Two connections can have the same name, but not the same alias.
     let connectionAlias: String
-    let engine: Engine
+    let kind: ServiceKind
+    var engine: Engine { kind.engine }
     let environment: ConnectionEnvironment
     let access: AgentAccess
-    /// With hidden characters spelled out.
+    /// With hidden characters spelled out. For a service that is one database, how the user knows it: the name of a file, for example.
     let database: String?
     /// The requester asked for another database than the one of the connection.
     let isOtherDatabase: Bool
     let rowLimit: Int
+    let cost: CostContent?
+    let guarantee: ReadOnlyGuarantee?
     /// What it does besides reading.
     let effect: Effect?
     /// The worst first.
@@ -48,12 +51,16 @@ struct ApprovalContent: Sendable {
         }
         connectionName = request.connection.name
         connectionAlias = request.connection.alias
-        engine = request.connection.engine
+        kind = request.connection.serviceKind
         environment = request.connection.environment
         access = request.access
-        database = request.database.map { HiddenCharacters.reveal($0).text }
-        isOtherDatabase = request.database != request.connection.database
+        // Nobody can choose another one there. Memcached has none at all.
+        let hasOnlyOne = request.connection.service != nil
+        database = hasOnlyOne ? request.connection.placeName.revealedName : request.database.map { HiddenCharacters.reveal($0).text }
+        isOtherDatabase = !hasOnlyOne && request.database != request.connection.database
         rowLimit = request.rowLimit
+        cost = CostContent(request)
+        guarantee = request.guarantee
         effect = Self.effect(of: request)
         let transfer: TransferContent? = if case .transfer(let transfer) = subject { transfer } else { nil }
         warnings = Self.warnings(of: request, transfer: transfer)
@@ -89,9 +96,29 @@ struct ApprovalContent: Sendable {
     /// Completes “Maki is trying to …” in the dialogs of macOS. The words of the requester go last, where they cannot hide the rest.
     var authenticationReason: String { "\(action(on: "“\(connectionName)” (\(connectionAlias))")) for \(requester.shortName)" }
 
-    /// The engine and the database.
+    /// The service and the database.
     var place: String {
-        [engine.displayName, database.map(engine.databaseTitle)].compactMap(\.self).joined(separator: " · ")
+        [kind.displayName, database.map(engine.databaseTitle)].compactMap(\.self).joined(separator: " · ")
+    }
+
+    /// `CostContent` is for the services that say how much before it runs. A dump reads every row.
+    private var isChargedByRows: Bool {
+        guard kind.chargesForReading, cost == nil else { return false }
+        return switch subject {
+        case .statement: true
+        case .objectList, .object: false
+        case .transfer(let transfer): transfer.direction == .dump
+        }
+    }
+
+    /// Who stops changes (D14), before the sentence that says how, or why nobody knows more. The first one is only for what a session checked.
+    var guaranteeTitle: String? {
+        switch guarantee {
+        case .server: "Read-only is enforced by \(kind.displayName)"
+        case .app: "Read-only is enforced only by this app"
+        case .nothingRuns: "This session would run nothing"
+        case nil: nil
+        }
     }
 
     var placeDetail: String? {
@@ -99,6 +126,7 @@ struct ApprovalContent: Sendable {
         if isOtherDatabase { parts.append("Not its default database") }
         // It says nothing about how many rows a statement changes.
         if case .statement = subject { parts.append("Returns up to \(rowLimit.formatted()) rows") }
+        if isChargedByRows { parts.append("Charged by rows read") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -106,6 +134,7 @@ struct ApprovalContent: Sendable {
     var announcement: String {
         var parts = ["\(requester.shortName) wants to \(action(on: connectionName)), alias \(connectionAlias).", "\(environment.displayName), \(access.displayName)."]
         if case .transfer(let transfer) = subject { parts.append("The file is \(transfer.shortPath).") }
+        if let cost { parts.append(cost.spoken) }
         if let effect { parts.append("\(effect.title).") }
         parts += warnings.prefix(3).map(\.message)
         return parts.joined(separator: " ")
@@ -130,21 +159,21 @@ struct ApprovalContent: Sendable {
         "The file will have \($0). Whoever asked for it can read it."
     } + ["Runs everything in the file, not only what \(AppIdentity.appName) can list."])
 
-    /// Some of them quote the file of a restore.
+    /// Some of them quote the file of a restore, or what a service says.
     private static func readable(_ warnings: [StatementWarning]) -> [StatementWarning] {
-        warnings.filter { !restatedWarnings.contains($0.message) }.map { StatementWarning(severity: $0.severity, message: $0.message.revealedName) }
+        warnings.map { StatementWarning(severity: $0.severity, message: $0.message.revealedName) }
     }
 
     private static func warnings(of request: ApprovalRequest, transfer: TransferContent?) -> [StatementWarning] {
         let assessment = request.assessment
-        var warnings = assessment.warnings
+        var warnings = readable(assessment.warnings)
         switch request.operation {
         case .query, .schema: break
-        case .dump: warnings = readable(warnings)
+        case .dump: warnings.removeAll { restatedWarnings.contains($0.message) }
         case .restore:
             // What it deletes or replaces is only a part of this, so on a small screen this is what has to be in view.
             let limit = transfer?.objects.isEmpty == false ? ", not only what is listed here" : ""
-            warnings = [.init(severity: assessment.isDestructive ? .danger : .caution, message: "Runs everything in this file\(limit).")] + readable(warnings)
+            warnings = [.init(severity: assessment.isDestructive ? .danger : .caution, message: "Runs everything in this file\(limit).")] + warnings.filter { !restatedWarnings.contains($0.message) }
         }
         if transfer?.hasHiddenCharacters == true { warnings.insert(.init(severity: .caution, message: "Hidden characters in names are shown as codes, such as ⟨U+202E⟩."), at: 0) }
         // Before the others of its severity, because on a small screen the last ones have to be scrolled into view.

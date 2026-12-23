@@ -9,7 +9,7 @@ private let serverURL = ProcessInfo.processInfo.environment["DBQ_TEST_MEMCACHED_
 @Suite(.enabled(if: serverURL != nil, "DBQ_TEST_MEMCACHED_URL is not set"), .timeLimit(.minutes(1))) struct RealServerTests {
     private func open(_ purpose: SessionPurpose = .interactive(readOnly: false)) async throws -> MemcachedSession {
         let config = try ConnectionStringParser.parse(try #require(serverURL)).config
-        return try await MemcachedSession.connect(config: config, purpose: purpose, endpoint: config.primaryHost, tlsServerName: config.primaryHost.host,
+        return try await MemcachedSession.connect(config: config, purpose: purpose, endpoint: try #require(config.primaryHost), tlsServerName: config.primaryHost?.host ?? "",
                                                   connectTimeout: .seconds(10))
     }
 

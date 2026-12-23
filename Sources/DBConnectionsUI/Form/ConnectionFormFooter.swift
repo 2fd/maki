@@ -11,7 +11,9 @@ struct ConnectionFormFooter: View {
             if let failure = model.saveFailure { FailureNotice(title: "Not saved", failure: failure) }
             switch model.testState {
             case .idle, .running: EmptyView()
-            case .succeeded(let report): SuccessNotice(report: report)
+            case .succeeded(let report):
+                SuccessNotice(report: report)
+                if case .failed(let failure) = report.agents { FailureNotice(title: "Agents could not connect", failure: failure) }
             case .failed(let failure): FailureNotice(title: "Could not connect", failure: failure)
             }
             buttons
@@ -25,7 +27,13 @@ struct ConnectionFormFooter: View {
     private func announce(_ test: ConnectionFormModel.Test) {
         switch test {
         case .idle, .running: break
-        case .succeeded(let report): AccessibilityNotification.Announcement("Connected to \(report.product) \(report.version)").post()
+        case .succeeded(let report):
+            let agents = switch report.agents {
+            case .failed(let failure): ". Agents could not connect. \(failure.message)"
+            case .checked(.nothingRuns(let reason)): ". Agents that only read cannot use this connection. \(displayable(reason, limit: 300))"
+            case .off, .checked: ""
+            }
+            AccessibilityNotification.Announcement("Connected to \(report.product) \(report.version)\(agents)").post()
         case .failed(let failure): AccessibilityNotification.Announcement("Could not connect. \(failure.message)").post()
         }
     }

@@ -44,6 +44,7 @@ extension DumpFormat {
         case .sql: "SQL"
         case .mongoArchive: "MongoDB archive"
         case .redisKeys: "Redis keys"
+        case .sqliteDatabase: "SQLite database"
         }
     }
 }
@@ -64,9 +65,9 @@ extension RestoreOptions {
     /// - Parameter addsRows: the file has rows for tables that it does not create.
     func titles(for engine: Engine, isDestructive: Bool, addsRows: Bool) -> [String] {
         var titles = [replacesExisting ? "Replaces what already exists" : isDestructive ? "Replaces only what the file itself drops or changes" : "Doesn’t replace what already exists"]
-        // To replace what a MySQL file only fills, the app empties the table first.
-        if addsRows, !replacesExisting || engine != .mysql { titles.append("Adds rows to the ones that the tables already have") }
-        if engine.isSQL { titles.append(skipsOwnership ? "Leaves out owners and permissions" : "Restores owners and permissions") }
+        // To replace what a file only fills, the app empties the table first in some engines.
+        if addsRows, !replacesExisting || !engine.emptiesFilledTables { titles.append("Adds rows to the ones that the tables already have") }
+        if engine.hasOwners { titles.append(skipsOwnership ? "Leaves out owners and permissions" : "Restores owners and permissions") }
         return titles
     }
 }
@@ -81,7 +82,7 @@ extension Engine {
     /// `3 rows`
     func countOfItems(_ count: Int) -> String {
         let noun = switch self {
-        case .postgres, .mysql: "row"
+        case .postgres, .mysql, .sqlite, .bigquery: "row"
         case .mongodb: "document"
         case .redis, .memcached: "key"
         }

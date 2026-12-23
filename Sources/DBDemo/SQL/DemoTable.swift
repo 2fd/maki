@@ -8,25 +8,86 @@ enum DemoType {
     case enumeration(name: String, values: [String])
 
     func name(in dialect: SQLDialect) -> String {
-        let isPostgres = dialect == .postgres
-        return switch self {
-        case .bigInteger: isPostgres ? "int8" : "bigint"
-        case .integer: isPostgres ? "int4" : "int"
-        case .boolean: isPostgres ? "bool" : "tinyint(1)"
-        case .text: "text"
-        case .json: isPostgres ? "jsonb" : "json"
-        case .uuid: isPostgres ? "uuid" : "char(36)"
-        case .binary: isPostgres ? "bytea" : "varbinary(255)"
-        case .date: "date"
-        case .timestamp: isPostgres ? "timestamptz" : "datetime"
-        case .varchar(let length): "varchar(\(length))"
-        case .char(let length): "char(\(length))"
-        case .decimal(let precision, let scale): (isPostgres ? "numeric" : "decimal") + "(\(precision),\(scale))"
-        case .enumeration(let name, let values): isPostgres ? name : "enum(" + values.map { "'\($0)'" }.joined(separator: ",") + ")"
+        switch dialect {
+        case .postgres: postgresName
+        case .mysql: mysqlName
+        case .sqlite: sqliteName
+        case .bigquery: bigqueryName
         }
     }
 
-    var kind: ValueKind {
+    private var postgresName: String {
+        switch self {
+        case .bigInteger: "int8"
+        case .integer: "int4"
+        case .boolean: "bool"
+        case .text: "text"
+        case .json: "jsonb"
+        case .uuid: "uuid"
+        case .binary: "bytea"
+        case .date: "date"
+        case .timestamp: "timestamptz"
+        case .varchar(let length): "varchar(\(length))"
+        case .char(let length): "char(\(length))"
+        case .decimal(let precision, let scale): "numeric(\(precision),\(scale))"
+        case .enumeration(let name, _): name
+        }
+    }
+
+    private var mysqlName: String {
+        switch self {
+        case .bigInteger: "bigint"
+        case .integer: "int"
+        case .boolean: "tinyint(1)"
+        case .text: "text"
+        case .json: "json"
+        case .uuid: "char(36)"
+        case .binary: "varbinary(255)"
+        case .date: "date"
+        case .timestamp: "datetime"
+        case .varchar(let length): "varchar(\(length))"
+        case .char(let length): "char(\(length))"
+        case .decimal(let precision, let scale): "decimal(\(precision),\(scale))"
+        case .enumeration(_, let values): "enum(" + values.map { "'\($0)'" }.joined(separator: ",") + ")"
+        }
+    }
+
+    /// SQLite takes any name. These are the ones that people use.
+    private var sqliteName: String {
+        switch self {
+        case .bigInteger, .integer: "INTEGER"
+        case .boolean: "BOOLEAN"
+        case .text, .uuid, .enumeration: "TEXT"
+        case .json: "JSON"
+        case .date: "DATE"
+        case .timestamp: "DATETIME"
+        case .varchar(let length): "VARCHAR(\(length))"
+        case .char(let length): "CHAR(\(length))"
+        case .binary: "BLOB"
+        case .decimal(let precision, let scale): "DECIMAL(\(precision),\(scale))"
+        }
+    }
+
+    private var bigqueryName: String {
+        switch self {
+        case .bigInteger, .integer: "INT64"
+        case .boolean: "BOOL"
+        case .text, .uuid, .varchar, .char, .enumeration: "STRING"
+        case .json: "JSON"
+        case .binary: "BYTES"
+        case .date: "DATE"
+        case .timestamp: "TIMESTAMP"
+        case .decimal: "NUMERIC"
+        }
+    }
+
+    func kind(in dialect: SQLDialect) -> ValueKind {
+        // SQLite and BigQuery have neither of the two.
+        if dialect == .sqlite || dialect == .bigquery, kind == .uuid || kind == .enumeration { return .text }
+        return kind
+    }
+
+    private var kind: ValueKind {
         switch self {
         case .bigInteger, .integer: .integer
         case .boolean: .boolean
@@ -40,8 +101,8 @@ enum DemoType {
         }
     }
 
-    var enumValues: [String] {
-        if case .enumeration(_, let values) = self { values } else { [] }
+    func enumValues(in dialect: SQLDialect) -> [String] {
+        if case .enumeration(_, let values) = self, kind(in: dialect) == .enumeration { values } else { [] }
     }
 }
 
@@ -54,9 +115,25 @@ enum DemoDefault: Sendable {
         switch self {
         // MySQL reports AUTO_INCREMENT apart from the default.
         case .identity: nil
-        case .now: dialect == .postgres ? "now()" : "CURRENT_TIMESTAMP"
-        case .uuid: dialect == .postgres ? "gen_random_uuid()" : "(uuid())"
+        case .now: Self.now(in: dialect)
+        case .uuid: Self.uuid(in: dialect)
         case .value(let value): try? dialect.literal(value)
+        }
+    }
+
+    private static func now(in dialect: SQLDialect) -> String {
+        switch dialect {
+        case .postgres: "now()"
+        case .mysql, .sqlite, .bigquery: "CURRENT_TIMESTAMP"
+        }
+    }
+
+    private static func uuid(in dialect: SQLDialect) -> String? {
+        switch dialect {
+        case .postgres: "gen_random_uuid()"
+        case .mysql: "(uuid())"
+        case .bigquery: "GENERATE_UUID()"
+        case .sqlite: "(lower(hex(randomblob(16))))"
         }
     }
 }
@@ -68,9 +145,11 @@ struct DemoColumn: Sendable {
     init(_ name: String, _ type: DemoType, _ dialect: SQLDialect, isNullable: Bool = false, isPrimaryKey: Bool = false,
          default fallback: DemoDefault? = nil, comment: String? = nil) {
         let isGenerated = if case .identity? = fallback { true } else { false }
-        info = ColumnInfo(name: name, typeName: type.name(in: dialect), kind: type.kind, isNullable: isNullable,
-                          defaultValue: fallback?.sql(in: dialect), isPrimaryKey: isPrimaryKey, isGenerated: isGenerated,
-                          enumValues: type.enumValues, comment: comment)
+        // BigQuery only takes note of its keys, and its tables are not edited (BQ-6).
+        let hasKeys = dialect != .bigquery
+        info = ColumnInfo(name: name, typeName: type.name(in: dialect), kind: type.kind(in: dialect), isNullable: isNullable,
+                          defaultValue: fallback?.sql(in: dialect), isPrimaryKey: isPrimaryKey && hasKeys, isGenerated: isGenerated && hasKeys,
+                          enumValues: type.enumValues(in: dialect), comment: dialect == .sqlite ? nil : comment)
         self.fallback = fallback
     }
 }

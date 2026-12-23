@@ -14,12 +14,12 @@ import Testing
         return .rows([FakeColumn("a", OID.int4), FakeColumn("b", OID.text)], [["1", "x"], [nil, "y"]])
     }
 
-    private func psql(_ server: FakePostgres, sslMode: String = "disable", _ arguments: [String], input: String = "") throws -> ClientPrograms.Running {
+    private func psql(_ server: FakePostgres, sslMode: String = "disable", _ arguments: [String], input: String = "", settings: [String: String] = [:]) throws -> ClientPrograms.Running {
         // None of the files of the user takes part.
         let environment = ["PGPASSWORD": "s3cret-Pass", "PGSSLMODE": sslMode, "PGGSSENCMODE": "disable", "PGPASSFILE": "/dev/null",
                            "PGSERVICEFILE": "/dev/null", "HOME": "/var/empty"]
         return try ClientPrograms.start("psql", ["-X", "-h", "127.0.0.1", "-p", "\(server.port)", "-U", "ana", "-d", "app"] + arguments,
-                                       environment: environment, input: input)
+                                       environment: environment.merging(settings) { $1 }, input: input)
     }
 
     @Test(.enabled(if: ClientPrograms.path("psql") != nil, "psql is not installed"), arguments: 0..<4)
@@ -71,6 +71,28 @@ import Testing
         let server = try await FakePostgres(settings, answer: Self.answer)
         let outcome = try await psql(server, sslMode: "require", ["-At", "-c", "SELECT a, b FROM t"]).finish()
         #expect(outcome.output == "1|x\n|y\n")
+    }
+
+    /// The parameters of PG-2, as libpq 17 understands them.
+    @Test(.enabled(if: ClientPrograms.path("psql") != nil, "psql is not installed"), arguments: [false, true])
+    func libpqUsesTheSameProtections(startsWithTLS: Bool) async throws {
+        let certificate = try TestCertificate.shared.get()
+        var settings = FakePostgres.Settings(login: .scram(password: "s3cret-Pass", mechanisms: ["SCRAM-SHA-256-PLUS", "SCRAM-SHA-256"]), certificate: certificate,
+                                             startsWithTLS: startsWithTLS, asksForCertificate: true)
+        let choices = ["PGCHANNELBINDING": "require", "PGSSLNEGOTIATION": startsWithTLS ? "direct" : "postgres", "PGSSLCERT": certificate.files.certificate,
+                       "PGSSLKEY": certificate.files.key, "PGSSLROOTCERT": certificate.authority, "PGCLIENTENCODING": "UTF8"]
+        let server = try await FakePostgres(settings, answer: Self.answer)
+        let outcome = try await psql(server, sslMode: "verify-ca", ["-At", "-c", "SELECT a, b FROM t"], settings: choices).finish()
+        #expect(outcome.output == "1|x\n|y\n")
+        #expect(server.record.current.mechanisms == ["SCRAM-SHA-256-PLUS"])
+        #expect(server.record.current.clientCertificates == [certificate.certificate])
+        // The ones of this app: see `poolersTakeTheParametersOfEveryConnection`.
+        #expect(server.record.current.startups.first?.keys.sorted() == ["application_name", "client_encoding", "database", "user"])
+
+        settings.endPoint = Data(repeating: 7, count: 32)
+        let impostor = try await FakePostgres(settings)
+        let output = try await psql(impostor, sslMode: "require", ["-c", "SELECT 1"], settings: choices).finish().output
+        #expect(output.contains("SCRAM channel binding check failed"), "\(output)")
     }
 
     /// Without TLS, because the cancel requests of psql 17 never use it.

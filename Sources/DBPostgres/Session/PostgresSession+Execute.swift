@@ -31,7 +31,10 @@ extension PostgresSession {
             // Cancelling inside a transaction would undo what the user did before in it.
             let canStopEarly = piece.isPlainRead && connection.transaction == .idle
             let request = Request(try FrontendMessage.query(piece.text), rowLimit: rowLimit, canStopEarly: canStopEarly, mayHaveEffects: true)
-            results += try Self.results(of: try await exchange(request, on: connection), text: piece.text, offset: piece.offset)
+            let isAlone = connection.transaction == .idle
+            var own = try Self.results(of: try await exchange(request, on: connection), text: piece.text, offset: piece.offset)
+            if piece.changesSession, isAlone, let pooler = connection.pooler, !own.isEmpty { own[own.count - 1].notices.append(pooler.notice) }
+            results += own
         }
         return results
     }
@@ -101,7 +104,7 @@ extension PostgresSession {
         // PostgreSQL runs a plan without its parallel workers when the client asks for a number of rows. So it is asked for all, and
         // cancelled at the limit: whatever that undoes was going to be rolled back. Without a key there is no way to cancel, and some
         // proxies give one and then ignore the request.
-        let canStopEarly = server.family == .postgres && connection.backendKey != nil && !target.ignoresCancelling
+        let canStopEarly = server.family == .postgres && connection.canCancel && !target.ignoresCancelling
         // One row more than the limit tells a complete result from a cut one.
         let maximumRows = canStopEarly ? 0 : rowLimit.map { Int32(clamping: max(0, $0)) }.map { $0 == .max ? 0 : $0 + 1 } ?? 0
         let request = Request(try FrontendMessage.extendedQuery(text, maximumRows: maximumRows), rowLimit: rowLimit, canStopEarly: canStopEarly,

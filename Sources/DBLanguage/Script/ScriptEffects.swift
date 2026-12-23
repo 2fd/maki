@@ -85,7 +85,7 @@ struct ScriptEffects {
         guard !subject.isTemporary, !isUnreadable(subject.name + subject.owner) else { return }
         let isRelation = Self.relations.contains(subject.kind), key = key(of: subject.name, subject)
         var isReplaced = false
-        for kind in dialect == .mysql && isRelation ? ["TABLE", "VIEW"] : [subject.kind] {
+        for kind in dialect.has(.tablesForViews) && isRelation ? ["TABLE", "VIEW"] : [subject.kind] {
             guard var loss = losses[kind + key], loss.canReturn else { continue }
             loss.returned = rollbacks
             loss.isReplacedByView = kind == "TABLE" && subject.kind == "VIEW"
@@ -136,7 +136,7 @@ struct ScriptEffects {
     }
 
     /// MySQL: the tables whose rows a `TRUNCATE` of this one deletes too, because it is one with `UNION = (…)`.
-    func joined(with name: [String]) -> [String] { dialect == .mysql ? creations[key(of: name)]?.parents.map { $0.joined(separator: ".") } ?? [] : [] }
+    func joined(with name: [String]) -> [String] { dialect.has(.mergeTables) ? creations[key(of: name)]?.parents.map { $0.joined(separator: ".") } ?? [] : [] }
 
     /// - Returns: The kind of what the file created, if its rows go somewhere else, as the ones of a view.
     mutating func fill(_ name: [String]) -> String? {
@@ -198,7 +198,7 @@ struct ScriptEffects {
     /// `SET search_path = a, b`, or `USE a`.
     mutating func look(in names: [String]) {
         // Postgres looks there anyway.
-        let names = names.filter { dialect == .mysql || $0 != "pg_catalog" }
+        let names = names.filter { !dialect.has(.searchPath) || $0 != "pg_catalog" }
         guard names.count <= 8 else { return lookInUnknownPlace() }
         place = Place(id: names.map(shortened).joined(separator: "\u{0}"), isOneOfSeveral: names.count != 1)
     }
@@ -211,7 +211,7 @@ struct ScriptEffects {
     }
 
     /// `U&"!0061" UESCAPE '!'` is `a`, and without the end is another name.
-    private func isUnreadable(_ name: [String]) -> Bool { dialect == .postgres && name.contains { $0.lowercased().hasPrefix("u&\"") } }
+    private func isUnreadable(_ name: [String]) -> Bool { dialect.has(.unicodeNames) && name.contains { $0.lowercased().hasPrefix("u&\"") } }
 
     private func isNew(_ key: String) -> Bool { creations[key].map { $0.isNew && $0.rollbacks == rollbacks } ?? false }
 
@@ -223,8 +223,8 @@ struct ScriptEffects {
     private func key(of name: [String], _ subject: StatementSubject? = nil) -> String {
         if let subject, Self.placeless.contains(subject.kind) { return "\u{1}" + name.suffix(3).map(shortened).joined(separator: "\u{1}") }
         guard let subject, !subject.owner.isEmpty else { return qualified(name) }
-        // An index of Postgres is in the schema of its table, and only `DROP INDEX` can say it.
-        if subject.kind == "INDEX", dialect == .postgres { return qualified(subject.owner.suffix(2).dropLast() + name.suffix(1)) }
+        // The index is in the schema of its table, and only `DROP INDEX` can say it.
+        if subject.kind == "INDEX", dialect.has(.indexesInSchemas) { return qualified(subject.owner.suffix(2).dropLast() + name.suffix(1)) }
         return qualified(subject.owner) + "\u{1}" + name.suffix(1).map(shortened).joined()
     }
 
@@ -235,7 +235,7 @@ struct ScriptEffects {
 
     /// Postgres cuts a long name, and MySQL does not accept it.
     private func shortened(_ name: String) -> String {
-        let limit = dialect == .postgres ? 63 : 256
+        let limit = dialect.longestName
         guard name.utf8.count > limit else { return name }
         var end = name.utf8.index(name.startIndex, offsetBy: limit)
         while end.samePosition(in: name.unicodeScalars) == nil { end = name.utf8.index(before: end) }

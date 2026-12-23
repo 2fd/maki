@@ -56,7 +56,7 @@ struct ArchiveRestorer {
     private var unconfirmed: String?
     private var warnings: WarningList
 
-    init(_ input: DumpReader, into database: String, product: String, isRouter: Bool, options: RestoreOptions, operation: MongoLink.Operation,
+    init(_ input: DumpReader, into database: String, product: MongoProduct, isRouter: Bool, options: RestoreOptions, operation: MongoLink.Operation,
          progress: @escaping DumpProgressHandler) throws {
         self.input = input
         self.database = database
@@ -64,7 +64,7 @@ struct ArchiveRestorer {
         self.operation = operation
         self.progress = progress
         self.isRouter = isRouter
-        isGenuine = product.hasPrefix("MongoDB")
+        isGenuine = product.isGenuine
         plan = try RestorePlan(try ArchiveReader(input))
         warnings = WarningList(plan.omissions.knownWarnings + plan.warnings)
         outcomes = Array(repeating: Outcome(), count: plan.items.count)

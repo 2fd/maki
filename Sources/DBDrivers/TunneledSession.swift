@@ -5,21 +5,22 @@ import Foundation
 /// A session that reaches its server through an SSH tunnel. It keeps the tunnel open while it lives and, when `ssh` ends,
 /// opens both again (ENG-4).
 ///
-/// The driver must not reconnect by itself then: the local port is closed, or belongs to another process that would get the
-/// password. Everything else is up to the driver.
+/// Most drivers only know a local port, and must not reconnect by themselves then: it is closed, or belongs to another process that would
+/// get the password. Everything else is up to the driver.
 actor TunneledSession<Session: DatabaseSession>: DatabaseSession {
     struct Link: Sendable {
         let session: Session
+        /// The one that was reached. A driver that goes on to another of its servers opens another tunnel in `passage`.
         let server: HostPort
+        let passage: TunnelPassage
         /// `nil` once the session closed.
-        var tunnel: SSHTunnel?
+        var tunnel: SSHTunnel? { passage.openedTunnel(to: server) }
     }
     typealias Dial = @Sendable () async throws -> Link
 
     nonisolated let engine: Engine
     nonisolated let purpose: SessionPurpose
 
-    private let pool: TunnelPool
     private let dial: Dial
     private var link: Link
     private var redial: SharedWork<Link>?
@@ -32,11 +33,10 @@ actor TunneledSession<Session: DatabaseSession>: DatabaseSession {
     /// Shown with the next result.
     private var pendingNotices: [String] = []
 
-    init(_ link: Link, pool: TunnelPool, dial: @escaping Dial) {
+    init(_ link: Link, dial: @escaping Dial) {
         engine = link.session.engine
         purpose = link.session.purpose
         self.link = link
-        self.pool = pool
         self.dial = dial
     }
 
@@ -45,7 +45,7 @@ actor TunneledSession<Session: DatabaseSession>: DatabaseSession {
     private var isTunnelOpen: Bool { !isTunnelStuck && link.tunnel?.isOpen == true }
 
     private static var closed: DBError { .connection("The session is closed.") }
-    private static var dropped: DBError { .connection("The SSH tunnel dropped.") }
+    private static var dropped: DBError { TunnelPassage.dropped }
 
     /// The current link, or a new one if the tunnel is gone. Nothing was sent yet, so nothing runs twice.
     private func ready() async throws -> Link {
@@ -99,17 +99,16 @@ actor TunneledSession<Session: DatabaseSession>: DatabaseSession {
         do {
             return try await body(link.session)
         } catch let error as DBError {
-            guard let tunnel = link.tunnel else { throw error }
             switch error {
             case .connection, .timeout:
                 // ssh needs up to 45 seconds to notice that the network is gone, for example after the Mac slept.
-                if await !link.session.isAlive, tunnel === self.link.tunnel {
+                if await !link.session.isAlive, !isClosed, link.passage === self.link.passage {
                     isTunnelStuck = true
-                    pool.forget(tunnel)
+                    link.passage.forget()
                 }
             default: break
             }
-            throw error.naming(link.server, insteadOf: tunnel.localEndpoint)
+            throw link.passage.naming(error)
         }
     }
 
@@ -127,6 +126,8 @@ actor TunneledSession<Session: DatabaseSession>: DatabaseSession {
     // MARK: Session
 
     var serverInfo: ServerInfo { get async { await link.session.serverInfo } }
+    var readOnlyGuarantee: ReadOnlyGuarantee { get async { await link.session.readOnlyGuarantee } }
+    var chargesForReading: Bool { get async { await link.session.chargesForReading } }
     var currentDatabase: String? { get async { await link.session.currentDatabase } }
     var isAlive: Bool {
         get async {
@@ -166,8 +167,7 @@ actor TunneledSession<Session: DatabaseSession>: DatabaseSession {
         isClosed = true
         redial?.cancel()
         await link.session.close()
-        // The driver may still have to ask the server to stop what was running.
-        if let tunnel = link.tunnel.take() { pool.linger(tunnel) }
+        link.passage.close()
     }
 
     func listDatabases() async throws -> [String] { try await run { try await $0.listDatabases() } }
@@ -247,6 +247,8 @@ enum TransactionWords {
         case .mysql: ["begin", "start", "autocommit", "chain", "completion_type", "call", "execute", "lock", "xa"]
         case .redis: ["multi", "watch"]
         case .memcached, .mongodb: []
+        // No tunnel goes to these.
+        case .sqlite, .bigquery: []
         }
         let words = Set(names.map { Array($0.utf8) })
         guard let longest = words.map(\.count).max() else { return false }

@@ -23,16 +23,23 @@ struct ServerDescription: Sendable, Hashable {
     let tags: [String: String]
     /// Identifies this connection in `$currentOp`.
     let connectionID: Int64?
-    /// Identifies the server process, to know if two connections reached the same one.
-    let processID: MongoValue?
+    private let processID: MongoValue?
+    /// The same for a router behind a load balancer.
+    private let serviceID: MongoValue?
     let maximumDocumentSize: Int
     let hasSessions: Bool
     let mechanisms: [String]?
 
-    init(hello: MongoDocument) throws(DBError) {
+    /// - Parameter isLoadBalanced: The connection asked for a load balancer. What answers is a router, whatever it says.
+    init(hello: MongoDocument, isLoadBalanced: Bool = false) throws(DBError) {
+        serviceID = hello["serviceId"].flatMap { $0 == .null ? nil : $0 }
+        // Without it, the server did not understand the question, and the commands of a cursor could go to several servers.
+        guard !isLoadBalanced || serviceID != nil else {
+            throw .unsupported("The connection has loadBalanced=true, and this server is not behind a load balancer that works with it. Remove the option.")
+        }
         let isWritable = hello["isWritablePrimary"] == .bool(true) || hello["ismaster"] == .bool(true)
         replicaSet = hello["setName"]?.stringValue
-        role = if hello["msg"]?.stringValue == "isdbgrid" {
+        role = if isLoadBalanced || hello["msg"]?.stringValue == "isdbgrid" {
             .router
         } else if replicaSet != nil {
             isWritable ? .primary : hello["secondary"] == .bool(true) && hello["hidden"] != .bool(true) ? .secondary : .other
@@ -52,11 +59,18 @@ struct ServerDescription: Sendable, Hashable {
         processID = hello["topologyVersion"]?.documentValue?["processId"] ?? hello["me"]
         let size = hello["maxBsonObjectSize"]?.integerValue ?? 0
         maximumDocumentSize = size > 0 ? Int(clamping: min(size, Int64(WireMessage.maximumSize))) : 16 << 20
-        hasSessions = hello["logicalSessionTimeoutMinutes"]?.integerValue != nil
+        hasSessions = isLoadBalanced || hello["logicalSessionTimeoutMinutes"]?.integerValue != nil
         mechanisms = hello["saslSupportedMechs"]?.arrayValue?.compactMap(\.stringValue)
     }
 
     var supportsTransactions: Bool { hasSessions && (role == .primary || role == .router) }
+
+    /// Whether two connections reached the same process. Another one can have a connection with the same number, of somebody else.
+    func isSameProcess(as other: ServerDescription) -> Bool {
+        // Old routers do not say who they are, and there is often a load balancer before them.
+        guard role != .router || processID != nil || serviceID != nil else { return false }
+        return processID == other.processID && serviceID == other.serviceID
+    }
 }
 
 extension HostPort {

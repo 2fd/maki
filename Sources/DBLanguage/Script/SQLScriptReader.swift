@@ -31,7 +31,9 @@ public struct SQLScriptReader: Sendable {
     /// - Parameters:
     ///   - statementLimit: Bytes from the start of a statement to its terminator, which counts too.
     ///   - chunkSize: How much of the file is read at a time, and about the most that a `copyData` has.
+    /// - Throws: `DBError.unsupported` for a dialect whose files this app cannot read.
     public init(_ input: DumpReader, dialect: SQLDialect, statementLimit: Int = defaultStatementLimit, chunkSize: Int = 1 << 18) throws {
+        guard dialect.has(.scripts) else { throw DBError.unsupported("This app cannot read SQL files of \(dialect.engine.displayName) yet.") }
         self.dialect = dialect
         self.statementLimit = statementLimit
         self.input = ScriptInput(try DumpReader(input.file), chunkSize: chunkSize)
@@ -66,7 +68,7 @@ public struct SQLScriptReader: Sendable {
             case .finished: return nil
             case .statement(let extent): return try finish(extent)
             case .clientCommand(let line):
-                let isAccepted = line.isDirective || (dialect == .postgres && !line.isInsideStatement && Self.acceptedCommands.contains(line.name))
+                let isAccepted = line.isDirective || (dialect.has(.psqlCommands) && !line.isInsideStatement && Self.acceptedCommands.contains(line.name))
                 let position = line.range.lowerBound
                 return .clientCommand(SQLClientCommand(name: line.name, offset: Int64(position), line: self.line(of: position), isAccepted: isAccepted))
             case .defect(.tooLong(let position)): throw tooLong(at: position)
@@ -98,7 +100,7 @@ public struct SQLScriptReader: Sendable {
         (pending, start) = (Data(), nil)
         quoting.observe(splitter.readings.main)
         splitter.use(quoting.current)
-        guard dialect == .postgres, let target = CopyTarget(splitter.readings.main), target.isInput, target.place == .client else { return .statement(statement) }
+        guard dialect.has(.copy), let target = CopyTarget(splitter.readings.main), target.isInput, target.place == .client else { return .statement(statement) }
         input.move(to: splitter.position)
         _ = lines.advance(to: splitter.position, in: splitter)
         copy = CopyDataReader(line: line)

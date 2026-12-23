@@ -153,21 +153,32 @@ struct SQLCompletions {
 
     private func name(_ text: String) -> String { needsQuotes(text) ? dialect.quotedIdentifier(text) : text }
 
-    /// PostgreSQL reads a name without quotes in lowercase.
     private func needsQuotes(_ name: String) -> Bool {
-        let isPlain = name.unicodeScalars.allSatisfy { scalar in
-            ("a"..."z").contains(scalar) || scalar == "_" || ("0"..."9").contains(scalar) || (dialect == .mysql && (("A"..."Z").contains(scalar) || scalar == "$"))
+        let extra: (Unicode.Scalar) -> Bool
+        switch dialect {
+        // It reads a name without quotes in lowercase.
+        case .postgres: extra = { _ in false }
+        case .mysql: extra = { ("A"..."Z").contains($0) || $0 == "$" }
+        // The reserved words of these are not in the list, and quotes that are not needed do no harm.
+        case .sqlite, .bigquery: return true
         }
+        let isPlain = name.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || $0 == "_" || ("0"..."9").contains($0) || extra($0) }
         return !isPlain || name.isEmpty || name.first?.isNumber == true || Self.reserved.contains(name.uppercased())
     }
 
     private static func words(_ text: String) -> [String] { text.split(whereSeparator: \.isWhitespace).map(String.init) }
 
     private static func firstWords(_ dialect: SQLDialect) -> [String] {
-        words("SELECT WITH INSERT UPDATE DELETE CREATE ALTER DROP TRUNCATE EXPLAIN SHOW BEGIN COMMIT ROLLBACK SET") + (dialect == .mysql ? ["DESCRIBE", "USE", "REPLACE", "CALL"] : ["VACUUM", "ANALYZE", "CALL"])
+        let common = words("SELECT WITH INSERT UPDATE DELETE CREATE ALTER DROP"), server = words("TRUNCATE EXPLAIN SHOW BEGIN COMMIT ROLLBACK SET CALL")
+        return switch dialect {
+        case .postgres: common + server + ["VACUUM", "ANALYZE"]
+        case .mysql: common + server + ["DESCRIBE", "USE", "REPLACE"]
+        case .sqlite: common + words("EXPLAIN PRAGMA REPLACE VALUES BEGIN COMMIT ROLLBACK VACUUM ANALYZE")
+        case .bigquery: common + words("MERGE TRUNCATE DECLARE SET CALL BEGIN COMMIT ROLLBACK EXPORT")
+        }
     }
 
-    /// The names that one of the two engines does not accept without quotes. Quotes that are not needed do no harm.
+    /// The names that PostgreSQL or MySQL do not accept without quotes. Quotes that are not needed do no harm.
     private static let reserved = Set(words("""
         ALL ALTER ANALYZE AND ANY ARRAY AS ASC BETWEEN BOTH BY CALL CASE CAST CHANGE CHECK COLLATE COLUMN CONDITION CONSTRAINT CONVERT CREATE CROSS
         CURRENT_DATE CURRENT_TIME CURRENT_TIMESTAMP CURRENT_USER CURSOR DATABASE DATABASES DEFAULT DELETE DESC DESCRIBE DISTINCT DIV DROP EACH ELSE

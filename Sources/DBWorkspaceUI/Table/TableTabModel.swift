@@ -66,9 +66,12 @@ final class TableTabModel {
     var export: ExportModel?
     /// Something that failed and has no place of its own, for an alert.
     var alert: Failure?
+    /// What counting the rows costs, for the user to say yes or no.
+    var countOffer: CostOffer?
 
-    @ObservationIgnored private var loading: Task<Void, Never>?
-    @ObservationIgnored private var preparing: Task<Void, Never>?
+    @ObservationIgnored var loading: Task<Void, Never>?
+    @ObservationIgnored var countingByHand: Task<Void, Never>?
+    @ObservationIgnored var preparing: Task<Void, Never>?
     /// Counts the changes, to notice one made while the statements were prepared.
     @ObservationIgnored private var revision = 0
 
@@ -98,10 +101,11 @@ final class TableTabModel {
     /// - Parameters:
     ///   - keepsPlace: the same rows again, so the grid does not go back to the top.
     ///   - isFresh: something may have changed in the server: reads the structure and counts again.
-    private func load(_ request: BrowseRequest, keepsPlace: Bool = false, isFresh: Bool = false) {
+    func load(_ request: BrowseRequest, keepsPlace: Bool = false, isFresh: Bool = false) {
         loading?.cancel()
+        countingByHand?.cancel()
         pendingRequest = request
-        failure = nil
+        (failure, countOffer) = (nil, nil)
         if page?.total == .counting { page?.total = .unknown }
         loading = Task {
             await loadStructure(isFresh: isFresh)
@@ -136,7 +140,7 @@ final class TableTabModel {
     }
 
     /// The rows are worth showing even if this fails; then they cannot be edited.
-    private func loadStructure(isFresh: Bool) async {
+    func loadStructure(isFresh: Bool) async {
         guard structure.value == nil || isFresh else { return }
         structure.isLoading = true
         do {
@@ -176,16 +180,40 @@ final class TableTabModel {
             page?.total = .known(RowCount(value: request.offset + result.rows.count, isEstimate: false))
             return
         }
-        guard total == .unknown else { return }
+        // Where reading costs money, nobody asked for a count.
+        guard total == .unknown, !context.chargesForReading else { return }
         page?.total = .counting
         let count = try? await context.count(request.object, filter: request.filter, in: database)
         guard !Task.isCancelled else { return }
-        // No table has more, and the page numbers are calculated with it.
-        page?.total = count.map { .known(RowCount(value: min(max($0.value, 0), 1 << 52), isEstimate: $0.isEstimate)) } ?? .unknown
+        page?.total = count.map { .known($0.withinReason) } ?? .unknown
     }
 
-    private func stop() {
+    /// Because the user asked for it, where it costs money.
+    func countRows() {
+        guard offersCount, let page else { return }
+        countOffer = nil
+        self.page?.total = .counting
+        countingByHand = Task {
+            do {
+                let count = try await context.count(page.request.object, filter: page.request.filter, in: database)
+                guard !Task.isCancelled else { return }
+                self.page?.total = .known(count.withinReason)
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.page?.total = .unknown
+                let reason = Failure(error)
+                countOffer = CostOffer(reason, on: context.connection)
+                if countOffer == nil { alert = Failure("Could not count the \(rowNoun.plural)", because: error) }
+            }
+        }
+    }
+
+    /// The page itself says how many rows there are.
+    var isCountedByPage: Bool { page.map { $0.result.rows.count < $0.request.limit && !$0.result.isTruncated } ?? false }
+
+    func stop() {
         loading?.cancel()
+        countingByHand?.cancel()
         if page?.total == .counting { page?.total = .unknown }
         structure.isLoading = false
         if let pendingRequest, page == nil { failure = LoadFailure(reason: Failure("Loading was stopped."), request: pendingRequest, isAboutFilter: false) }
@@ -195,7 +223,7 @@ final class TableTabModel {
     // MARK: Asking for other rows
 
     /// Asks before losing changes that are not saved.
-    private func change(_ change: (inout BrowseRequest) -> Void) {
+    func change(_ change: (inout BrowseRequest) -> Void) {
         var next = request
         change(&next)
         guard finishEditing() else { return }
@@ -235,12 +263,12 @@ final class TableTabModel {
     }
 
     /// How far the next page is. The server can cut a page that is too large, and the next one starts where it was cut.
-    private var pageStep: Int {
+    var pageStep: Int {
         if let page, page.result.isTruncated, pendingRequest == nil { page.result.rows.count } else { request.limit }
     }
 
     /// From 0. Only when the exact number of rows is known.
-    private var lastPageOffset: Int? {
+    var lastPageOffset: Int? {
         guard let page, page.request.limit > 0, case .known(let count) = total, !count.isEstimate, count.value > 0 else { return nil }
         return (count.value - 1) / page.request.limit * page.request.limit
     }
@@ -267,6 +295,11 @@ final class TableTabModel {
 
     var editBlocker: EditBlocker? {
         if context.connection.safeMode == .readOnly { return .safeMode }
+        switch context.connection.endpoint {
+        case .bigQuery: return .service(context.connection.serviceKind)
+        case .file(let file) where file.isReadOnly || file.isImmutable: return .readOnlyFile(isImmutable: file.isImmutable)
+        case .servers, .file, .d1, .libSQL: break
+        }
         guard object.kind.isEditable else { return .kind(object.kind) }
         guard structure.value != nil else { return structure.failure.map { .structureUnavailable($0.message) } }
         return staged.identity.isEmpty && page != nil ? .noIdentity : nil
@@ -298,6 +331,13 @@ final class TableTabModel {
         undoManager.setActionName(action)
     }
 
+    func discardChanges() {
+        staged = staged.original
+        drafts.reset()
+        forgetHistory()
+        stagedChanged()
+    }
+
     private func stagedChanged() {
         revision += 1
         let rows = selection.rows.filteredIndexSet { $0 < staged.rowCount }
@@ -306,7 +346,7 @@ final class TableTabModel {
     }
 
     /// The rows on screen are not the ones that undo knows.
-    private func forgetHistory() {
+    func forgetHistory() {
         revision += 1
         context.undoManager?.removeAllActions(withTarget: self)
     }
@@ -324,7 +364,7 @@ final class TableTabModel {
     // MARK: Documents
 
     /// The only selected row, if it has a document that can change.
-    private var editableDocument: Int? {
+    var editableDocument: Int? {
         guard selection.rows.count == 1, let row = selection.rows.first, staged.status(of: row) != .deleted, staged.isIdentified(row), staged.document(row) != nil else { return nil }
         return row
     }
@@ -355,7 +395,7 @@ final class TableTabModel {
 
     // MARK: Saving
 
-    private func prepareReview(then completion: @escaping @MainActor () -> Void) {
+    func prepareReview(then completion: @escaping @MainActor () -> Void) {
         preparing?.cancel()
         let revision = revision, summary = staged.summary
         let changes = ChangeSet(object: object, columns: staged.columns, changes: staged.changes)
@@ -401,114 +441,5 @@ final class TableTabModel {
         review = nil
         discardChanges()
         load(request, keepsPlace: true, isFresh: true)
-    }
-}
-
-// MARK: - Tab
-
-extension TableTabModel: TabModel {
-    var title: String { object.name }
-    var detail: String { "\(object.qualifiedName), \(object.kind.noun)" }
-    var symbol: String { object.kind.symbol }
-    /// Also the row that is being written in the inspector.
-    var unsavedChangeCount: Int { staged.summary.total + (!drafts.isEmpty && selection.rows.first.flatMap(staged.status) == nil ? 1 : 0) }
-    var belongsToDatabase: Bool { true }
-    var isShowingSheet: Bool { review != nil || export != nil || documentEditor != nil }
-    var interruption: TabInterruption? { nil }
-
-    func activate() {
-        if page == nil, !isLoading, failure == nil { load(request) }
-    }
-
-    func saveChanges(then completion: @escaping @MainActor () -> Void) {
-        guard finishEditing() else { return }
-        guard !staged.isEmpty else { return completion() }
-        prepareReview(then: completion)
-    }
-
-    func discardChanges() {
-        staged = staged.original
-        drafts.reset()
-        forgetHistory()
-        stagedChanged()
-    }
-
-    func close() {
-        loading?.cancel()
-        preparing?.cancel()
-        export?.cancel()
-        forgetHistory()
-    }
-
-    func finishEditing() -> Bool { commitDrafts() }
-
-    func title(of command: WorkspaceCommand) -> String? {
-        guard holdsDocuments else { return nil }
-        return switch command {
-        case .addRow: "Add document…"
-        case .edit: "Edit document…"
-        case .duplicateRows: "Duplicate documents"
-        case .deleteRows: "Delete documents"
-        case .restoreRows: "Restore documents"
-        case .showData: "Show as grid"
-        default: nil
-        }
-    }
-
-    func canPerform(_ command: WorkspaceCommand) -> Bool {
-        let showsRows = face != .structure && page != nil
-        switch command {
-        // Saving takes what is being typed first.
-        case .saveChanges: return !staged.isEmpty || !drafts.isEmpty || context.hasTextInCellEditor
-        case .discardChanges: return !staged.isEmpty || !drafts.isEmpty
-        case .export: return page != nil
-        case .copy(let format): return showsRows && !selection.rows.isEmpty && format.exportFormat(engine: context.connection.engine, object: object) != nil
-        case .addRow: return showsRows && isEditable
-        case .edit: return showsRows && holdsDocuments && isEditable && editableDocument != nil
-        case .duplicateRows: return showsRows && isEditable && !selection.rows.isEmpty
-        case .deleteRows: return showsRows && isEditable && selection.rows.contains { staged.status(of: $0) != .deleted }
-        case .restoreRows: return showsRows && isEditable && selection.rows.contains { staged.status(of: $0) == .deleted }
-        case .filterByValue: return showsRows && focusedCell != nil
-        case .showData: return face != .data
-        case .showDocuments: return holdsDocuments && face != .documents
-        case .showStructure: return face != .structure
-        case .toggleFilters: return face != .structure
-        case .refresh: return true
-        case .stop: return isLoading || total == .counting
-        case .firstPage, .previousPage: return showsRows && hasPreviousPage
-        case .nextPage: return showsRows && hasNextPage
-        case .lastPage: return showsRows && hasNextPage && lastPageOffset != nil
-        default: return false
-        }
-    }
-
-    func perform(_ command: WorkspaceCommand) {
-        switch command {
-        case .saveChanges: saveChanges {}
-        // Undo brings them back, so it does not ask.
-        case .discardChanges:
-            drafts.reset()
-            stage("Discard changes") { $0 = $0.original }
-        case .export: export = makeExport()
-        case .copy(let format): copyRows(as: format)
-        case .addRow: if holdsDocuments { editDocument(nil) } else { addRow() }
-        case .edit: if let row = editableDocument { editDocument(row) }
-        case .duplicateRows: duplicateRows()
-        case .deleteRows: deleteRows(selection.rows)
-        case .restoreRows: restoreRows()
-        case .filterByValue: filterByFocusedValue()
-        case .showData: face = .data
-        case .showDocuments: face = .documents
-        case .showStructure: face = .structure
-        case .toggleFilters: toggleFilterBar()
-        case .refresh:
-            context.discardWork(of: [self], because: .reload) { [self] in load(request, keepsPlace: page != nil, isFresh: true) }
-        case .stop: stop()
-        case .firstPage: change { $0.offset = 0 }
-        case .previousPage: change { $0.offset = max(0, $0.offset - $0.limit) }
-        case .nextPage: change { [pageStep] in $0.offset += pageStep }
-        case .lastPage: if let lastPageOffset { change { $0.offset = lastPageOffset } }
-        default: break
-        }
     }
 }

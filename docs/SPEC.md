@@ -17,9 +17,9 @@ Este documento es la guía de construcción. Cada feature tiene un ID; el códig
 | D2 | Una aprobación por ejecución. No hay "permitir por 10 minutos" en v1. | Es lo pedido: ver cada query y confirmarla. |
 | D3 | El acceso de agentes se configura por conexión: `Off`, `Read-only`, `Read & write`. Las nuevas nacen en `Read-only`. | Default seguro y sin fricción. |
 | D4 | En `Read-only`, una sentencia no permitida se rechaza **sin** mostrar la ventana. Con cualquier acceso, tampoco la muestra un comando que el parser de la app no puede leer: vuelve como error de sintaxis, con su posición. | Evita aprobar algo por cansancio. |
-| D5 | Read-only se aplica dos veces: clasificador propio y restricción del motor (transacción `READ ONLY`). Ante la duda, se rechaza. | Ninguna de las dos capas alcanza sola. |
+| D5 | Read-only se aplica dos veces: clasificador propio y restricción del motor (transacción `READ ONLY`), donde el servidor la ofrece (ver D14). Ante la duda, se rechaza. | Ninguna de las dos capas alcanza sola. |
 | D6 | Protocolos de red propios sobre Network.framework. | Superficie de supply chain nula en el proceso que custodia credenciales, y resultados en formato texto, que muestran cualquier tipo. |
-| D7 | Los connection strings (host, usuario, password y todo lo demás) se guardan en un único ítem del Keychain. En disco no queda ningún dato de conexión: el registro de actividad guarda los errores con el servidor y el usuario reemplazados por marcas. | Si la config fuese un JSON en disco, un agente podría editarla y darse permisos, o redirigir el host para robar el password. |
+| D7 | Los connection strings (host, usuario, password y todo lo demás) se guardan en un único ítem del Keychain. En disco no queda ningún dato de conexión: el registro de actividad guarda los errores con el servidor, el usuario, el proyecto y la cuenta de nube reemplazados por marcas. La sentencia se guarda como la escribió el agente, sin sus secretos. | Si la config fuese un JSON en disco, un agente podría editarla y darse permisos, o redirigir el host para robar el password. |
 | D8 | El Keychain no pide el password de macOS en el uso normal: la app lee el ítem una vez por ejecución, lo mantiene en memoria y va firmada con un certificado de Apple. | macOS reconoce a la app por su firma. Con una firma ad-hoc, cada build es una app nueva y vuelve a preguntar. |
 | D9 | Hay dos canales, `prod` y `nightly`, que son apps separadas. | Se puede probar una nightly sin arriesgar las conexiones ni la app de todos los días. |
 | D10 | Los dumps de Postgres los hacen `pg_dump` y `pg_restore` del usuario; los de MySQL, MongoDB y Redis, la app. | El esquema de Postgres no se puede reconstruir entero desde el catálogo sin riesgo de un backup incompleto. En los otros motores el servidor entrega su propia definición. |
@@ -30,7 +30,7 @@ Este documento es la guía de construcción. Cada feature tiene un ID; el códig
 | Motor | Compatibles | Protocolo | Autenticación |
 |---|---|---|---|
 | PostgreSQL | CockroachDB, Neon, Supabase, Timescale, Yugabyte, Redshift, PgBouncer | Wire v3 | SCRAM-SHA-256, MD5, cleartext (solo con TLS) |
-| MySQL | MariaDB, TiDB, PlanetScale/Vitess, Aurora | Protocolo de texto 4.1+ | `caching_sha2_password`, `mysql_native_password` |
+| MySQL | MariaDB, TiDB, Aurora, PlanetScale/Vitess (sin sesiones de solo lectura, ver D14) | Protocolo de texto 4.1+ | `caching_sha2_password`, `mysql_native_password` |
 | Redis | Valkey, KeyDB, Dragonfly, Upstash, ElastiCache | RESP2/RESP3 | `AUTH` con y sin usuario ACL |
 | Memcached | ElastiCache, Memorystore | Texto | ninguna (SASL fuera de v1) |
 | MongoDB | Atlas, DocumentDB, FerretDB | `OP_MSG` + BSON | SCRAM-SHA-256, SCRAM-SHA-1 |
@@ -40,6 +40,78 @@ Este documento es la guía de construcción. Cada feature tiene un ID; el códig
 - **ENG-3** Timeout de conexión y de query, y cancelación real en el servidor (`CancelRequest`, `KILL QUERY`, `killOp`; en Redis y Memcached se cierra la conexión). Cerrar una ventana o salir también cancela, y espera hasta 5 s a que el servidor confirme que paró.
 - **ENG-4** Reconexión automática de sesiones interactivas caídas. Nunca se reintenta una sentencia que pudo haberse ejecutado, ni corre en otra base que la que muestra su tab: si la base ya no existe, falla hasta que el usuario elija otra.
 - **ENG-5** Límite de filas en streaming: al llegar al límite se corta la lectura y se marca el resultado como truncado.
+
+### Servicios y motores nuevos
+
+| Conexión | Motor | Transporte | Qué garantiza el readonly |
+|---|---|---|---|
+| Archivo SQLite | `sqlite` | libsqlite3 del sistema | SQLite: archivo abierto en solo lectura y autorizador |
+| Cloudflare D1 | `sqlite` | API REST | la app; también el servidor, si el token de agentes es *D1 Read* |
+| Turso y libSQL | `sqlite` | Hrana sobre HTTPS | la app; también el servidor, si el token de agentes es de solo lectura |
+| BigQuery | `bigquery` | API REST v2 | BigQuery: token con permiso `bigquery.readonly`, y ensayo previo |
+| Aurora, RDS, PlanetScale, Cloud SQL, AlloyDB, Neon, Supabase | `postgres` o `mysql` | el de siempre | igual que el motor; en PlanetScale MySQL no corre nada en solo lectura |
+| MongoDB Atlas | `mongodb` | el de siempre | la app; también el servidor, si el usuario solo puede leer |
+
+**Decisiones**
+- **D12** El motor define el lenguaje y las reglas; el servicio define cómo se llega. D1 y Turso son SQLite con otro transporte.
+- **D13** Una conexión puede tener **credenciales aparte para agentes** (usuario y password, o token). Si están, los agentes usan solo esas. Es la forma de que el servidor también garantice el readonly, en cualquier motor.
+- **D14** La interfaz distingue "lo garantiza el servidor" de "lo garantiza la app", por conexión. Solo dice lo primero cuando la app lo comprobó; ante la duda, lo segundo. Para aprobar un pedido usa lo que dijo la última sesión de esa conexión, así que el primero desde que se abrió la app dice lo segundo, salvo en BigQuery. Antes de ejecutar se comprueba otra vez: si el servidor ya no lo garantiza, no se ejecuta. Vitess (PlanetScale para MySQL) no confirma que una transacción sea de solo lectura, así que ahí no corren ni los agentes con `Read-only` ni el modo seguro `Read-only` (RO-3), y el Test lo avisa.
+- **D15** La app no guarda ni pide credenciales de nube generales. Para el login con IAM usa el CLI oficial ya instalado (`aws`, `gcloud`), nunca un comando escrito a mano ni uno que venga en un string pegado.
+
+**Conexiones**
+- **SVC-1** El selector de motor pasa a ser de servicios: PostgreSQL, MySQL, SQLite, Cloudflare D1, Turso, BigQuery, Redis, Memcached, MongoDB. El formulario muestra los campos de cada uno.
+- **SVC-2** Un parámetro del string que baje la seguridad si se ignora (`sslcrl`, `gssencmode=require`, `require_auth`, `sslcert` sin su archivo, …) impide conectar hasta que se resuelva, en cualquier motor donde el driver no lo aplique. PostgreSQL aplica `channel_binding`, `target_session_attrs`, `options` y los demás de PG-2. Los demás que no se usan se avisan. Un texto con `hostaddr` siempre avisa a qué dirección va, porque el nombre del host no lo dice.
+- **SVC-3** Los datos sin completar que dejan los paneles (`<password>`, `<db_password>`, `[YOUR-PASSWORD]`, `<username>`) se detectan y el formulario pide ese dato.
+- **SVC-4** Las bóvedas guardadas por versiones anteriores se abren igual. Una versión anterior que encuentra conexiones nuevas lo dice y no las toca.
+- **SVC-5** Las credenciales de agentes se cargan en la sección de agentes del formulario, con el comando o la pantalla donde se crean para cada servicio. Un string pegado que va a otro servidor, u otra dirección del mismo nombre, borra las que había. El token de un servicio nunca pasa a otro.
+
+**SQLite local**
+- **LITE-1** Se agrega soltando un archivo, eligiéndolo o pegando: ruta, `sqlite:///…`, `sqlite:…`, `file:…`, `jdbc:sqlite:…`. De un URI solo se respetan `mode=ro` e `immutable`. Nunca crea un archivo.
+- **LITE-2** Read-only: archivo abierto en solo lectura, modo defensivo, y un autorizador que niega todo salvo leer. Rechaza `ATTACH`, `VACUUM INTO`, `load_extension`, `PRAGMA` que modifican y la lectura de páginas crudas (`sqlite_dbpage`), que mostraría filas borradas. Si el modo defensivo no se puede confirmar, no hay acceso de agentes. Límites: 1 GiB de archivos temporales para un agente que lee, y nunca más de lo que deja libre 1 GiB del disco; patrones `LIKE` de hasta 500 bytes, 250 para un agente.
+- **LITE-3** Convive con la app dueña del archivo: espera hasta 5 s si está ocupado, no deja lecturas abiertas y nunca reemplaza el archivo. Avisa si tiene varios nombres (hard links) o si el modo WAL no permite leerlo. Los agentes, los dumps y los restores no usan un archivo con varios nombres ni uno al que se llega por un link, porque puede ser otro archivo. El formulario guarda la ruta real aunque se elija un link.
+- **LITE-4** Un archivo cifrado o dañado se explica como tal. Las bases ajenas se tratan como datos hostiles.
+- **LITE-5** Los tests corren contra el SQLite real del sistema.
+
+**D1 y Turso**
+- **D1-1** Se pega: bloque de variables (`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_DATABASE_ID`, `CLOUDFLARE_D1_TOKEN` o `CLOUDFLARE_API_TOKEN`), URL de la API, `wrangler.toml` o `wrangler.jsonc`. Una Global API Key se rechaza: da acceso a toda la cuenta.
+- **D1-2** D1 no tiene transacciones de solo lectura ni cancelación. Una escritura interrumpida se informa como "no se sabe si se ejecutó" y nunca se reintenta. Si una lectura aprobada (una consulta, un dump o lo que la sesión pregunta al abrirse) informa filas escritas, se registra, se pausa el acceso de agentes y la app lo dice en una alerta, en el menú y en Settings > Agents, hasta que el usuario lo reactive.
+- **D1-3** Los enteros mayores a 2^53 llegan redondeados por la API: donde la app escribe la consulta los pide como texto; en el resto los marca como aproximados.
+- **D1-4** Muestra filas leídas, porque D1 cobra y limita por eso. No cuenta filas ni recorre tablas sin que se pida: hay un botón “Count rows”.
+- **TUR-1** Se pega `libsql://…?authToken=…`, `https://…`, o el par `TURSO_DATABASE_URL` y `TURSO_AUTH_TOKEN`. Un token nunca viaja por `http`, salvo a la propia Mac.
+- **TUR-2** En readonly, antes de ejecutar pregunta al servidor si la sentencia solo lee, y la corre dentro de una transacción que termina en `ROLLBACK`.
+
+**BigQuery**
+- **BQ-1** Acceso con clave de service account (se suelta el JSON), con el login de `gcloud` (Application Default Credentials) o suplantando una service account. El login de `gcloud` necesita el scope `bigquery.readonly`, que no viene por defecto: el formulario, los errores y el README dan el mismo comando. Se pega `bigquery://proyecto/dataset` o el formato JDBC. Las URLs que traiga un JSON se ignoran: solo se habla con hosts de Google.
+- **BQ-2** Cada query pasa antes por un ensayo gratuito (`dryRun`). La ventana de aprobación muestra los datos que va a leer, el costo estimado a precio on-demand, el proyecto que paga y la región. Si no se puede saber, dice "cost unknown". En la ventana de una conexión, lo que puede leer más de 1 GiB, o cuyo costo nadie puede saber (una vista que llama a un modelo), pide confirmación con esos mismos datos; lo demás corre sin preguntar. El ensayo se repite justo antes de ejecutar: si lee más de un 10% o 256 MiB de más, cuesta más de un 10% o un centavo de más, o cambió el proyecto, la región o el tipo de sentencia, no se ejecuta (`terms_changed`). El registro de actividad guarda la estimación, lo leído y lo que se cobra, sin el proyecto que paga (D7). Si BigQuery no dice cuánto cobra, el registro dice "Unknown".
+- **BQ-3** Tope de datos por query y por conexión, 1 GiB por defecto; BigQuery rechaza lo que lo supere. A un agente se le rechaza antes de preguntar al usuario, y en la ventana la consulta no corre. Subirlo exige biometría.
+- **BQ-4** Read-only: solo sentencias que BigQuery clasifica como `SELECT`, con un token que no puede escribir, comprobado al conectar. Se rechazan `EXTERNAL_QUERY`, funciones remotas, las de IA (`AI.*`, `ML.*` que generan costo, y `VECTOR_SEARCH` salvo con una lista de números), las que usan Cloud KMS o Earth Engine, y el SQL legacy. Lo mismo dentro de una vista o de una función. Las sesiones de agentes y las de solo lectura también rechazan datos de otra región y nombres que la app no puede consultar.
+- **BQ-5** Navegar tablas usa el listado gratuito; una vista necesita una query, y se avisa el costo antes.
+- **BQ-6** Las tablas se muestran sin edición en v1.
+
+**Postgres y MySQL administrados**
+- **PG-1** Certificado de cliente en PEM o PKCS#12, para todos los motores con TLS. La clave se guarda en el vault, no como ruta.
+- **PG-2** `sslrootcert=system`, `sslnegotiation=direct`, `channel_binding`, `connect_timeout`, `hostaddr`, `options`, varios hosts con `target_session_attrs` y Unix sockets (los que crea Cloud SQL Auth Proxy).
+- **PG-3** Las CA de Amazon RDS vienen con la app. Con `verify-full` valen junto a las del sistema; con `verify-ca`, solo ellas.
+- **PG-4** Login con IAM en Aurora, RDS y Cloud SQL: pide el token al CLI de `aws` o `gcloud` en cada conexión, solo con TLS verificado. Los tokens no se guardan. AlloyDB con IAM usa otro tipo de token y no está soportado.
+- **PG-5** Dumps: `pg_dump` no funciona sobre un pooler de transacciones; se detecta y se propone el host directo.
+
+**MongoDB Atlas**
+- **ATL-1** Acepta todo lo que da el botón Connect: `mongodb+srv://`, la lista de hosts, el comando `mongosh "…" --apiVersion 1 --username …`, el de `mongodump` y `mongorestore`, Compass, private endpoints, y el SQL Interface (`jdbc:mongodb…`).
+- **ATL-2** `loadBalanced=true`, X.509 con el PEM único que descarga Atlas, etiquetas de `readPreference` en orden, y nueva resolución de SRV al reconectar.
+- **ATL-3** Data Federation y Online Archive: se detectan y no se hacen conteos ni muestreos automáticos, porque se cobran. Contar se puede pedir a mano, como en D1.
+- **ATL-4** Los límites de los clusters Free y Flex se explican en palabras.
+- **ATL-5** OIDC y AWS IAM en MongoDB quedan fuera de v1 y se explica al pegarlos.
+
+**Dumps de los servicios nuevos**
+
+| Servicio | Formato |
+|---|---|
+| SQLite local | `.db` (copia compactada, por defecto) o `.sql` |
+| D1, Turso | `.sql` |
+| BigQuery | no hay en v1; los resultados y tablas se exportan a CSV o JSON |
+
+- **DMP-14** Una copia de D1 no es de un solo instante si no entra en un pedido, y se avisa. Un `.db` puede conservar texto borrado si hay tablas de búsqueda (FTS), y también se avisa. Un `.sql` conserva el número de cada fila (`rowid`), porque un índice FTS u otra tabla puede buscarlas por él; una copia de solo datos no puede, y lo avisa. También avisa lo que un `.sql` no tiene: `user_version`, `application_id`, las estadísticas de `ANALYZE`, el contenido de los índices FTS que no guardan su texto y, si se eligieron tablas, el origen de un índice FTS que quedó afuera.
+- **DMP-15** Restaurar un `.db` escribe a través de SQLite, nunca reemplaza el archivo, y antes comprueba su integridad. Ocupa el lugar de todo lo que había, así que en una base con datos hay que elegir reemplazar. Un `.db` elegido o mandado por `dbq` que la app ya tiene abierto como base no se cierra hasta que esa sesión termine: cerrarlo soltaría sus locks (LITE-3).
 
 ## 3. Conexiones
 
@@ -105,15 +177,17 @@ Disposición: barra lateral a la izquierda, tabs y contenido al centro, inspecto
   | MySQL | `.sql`, con tablas, vistas, triggers, rutinas y eventos | `mysql`, `mysqldump` |
   | MongoDB | `.archive`, con índices y opciones | `mongorestore --archive`, `mongodump --archive` |
   | Redis | `.redisdump`, valor serializado y TTL de cada clave | solo esta app (`docs/redis-dump.md`) |
+  | SQLite | `.db` o `.sql`; en D1 y Turso, solo `.sql` | cualquier SQLite; el `.sql`, `sqlite3` |
   | Memcached | no hay | el servidor no garantiza listar todas las claves |
+  | BigQuery | no hay | sus tablas y resultados se exportan a CSV o JSON |
 
 - **DMP-3** Un dump solo lee. Usa una sesión de solo lectura y una vista consistente de la base donde el motor la ofrece; donde no, lo dice. Funciona con acceso `Read-only`.
 - **DMP-4** Un dump incompleto nunca pasa por completo: lo que quedó afuera (permisos, objetos sin soporte, motores sin snapshot) aparece como aviso en el resultado. Se escribe en un archivo parcial con permisos `0600` que recién al terminar toma su nombre; si falla o se cancela, se borra.
 - **DMP-5** Postgres: la app busca `pg_dump` y `pg_restore` (Homebrew, MacPorts, Postgres.app y el instalador de EDB) y usa una versión igual o mayor que la del servidor. Un dump solo necesita `pg_dump`; restaurar un `.dump`, solo un `pg_restore` que sepa leerlo; restaurar un `.sql`, ninguna de las dos. Si falta la que hace falta, explica cómo instalarla. La herramienta se conecta a un Unix socket temporal de la app, que solo atiende al proceso que ella misma lanzó, y la app reenvía los bytes por su propia conexión ya autenticada: ni el password, ni el host, ni el túnel llegan a la línea de comandos, al entorno o a un archivo.
 - **DMP-6** Un restore trabaja sobre una copia privada del archivo, tomada antes de pedir confirmación. Lo que se muestra es lo que se restaura, aunque el original cambie.
 - **DMP-7** Antes de restaurar se muestra qué trae el archivo: formato, origen, objetos, si borra algo, y lo que no es habitual en un dump. Nombra lo que el archivo borra o vacía y no vuelve a crear, y las tablas que no crea pero reciben filas, que se suman a las que ya tienen. Lo que borra y vuelve a crear es normal: se resume sin aviso. También nombra las tablas que ya podían estar y que el archivo cambia, mueve o hace parte de otra; lo que reemplaza con `OR REPLACE`; el código del propio archivo que corre durante el restore (un trigger o una regla anterior a las filas de su tabla, o una función que cambia datos y que usa un default, un `CHECK`, un dominio, un índice o una vista materializada); y, en MongoDB, los índices que hacen que el servidor borre documentos por su fecha. Pide confirmación con el nombre de la base de destino; en `Production` hay que escribirlo. El modo seguro `Read-only` lo impide.
-- **DMP-8** Opciones de restore: reemplazar lo existente, y no restaurar dueños ni permisos (activada por defecto). Reemplazar se ofrece solo si el archivo puede: no con los `.sql` de Postgres, que reemplazan solo lo que ellos mismos borran, ni con un `.dump` que solo tiene filas. Con MySQL, una tabla que el archivo solo llena se vacía antes. A un agente que lo pide en vano se le rechaza sin preguntar al usuario.
-- **DMP-9** Postgres restaura en una transacción: todo o nada. Si el archivo trae sentencias que no lo permiten, avisa antes. MySQL, MongoDB y Redis no pueden deshacer: si falla, el resultado dice hasta dónde llegó.
+- **DMP-8** Opciones de restore: reemplazar lo existente, y no restaurar dueños ni permisos (activada por defecto). Reemplazar se ofrece solo si el archivo puede: no con los `.sql` de Postgres, que reemplazan solo lo que ellos mismos borran, ni con un `.dump` que solo tiene filas. Con MySQL y SQLite, una tabla que el archivo solo llena se vacía antes. A un agente que lo pide en vano se le rechaza sin preguntar al usuario.
+- **DMP-9** Postgres restaura en una transacción: todo o nada. Si el archivo trae sentencias que no lo permiten, avisa antes. Un archivo SQLite también deshace todo, aunque se detenga, y no corre los triggers que ya estaban en las tablas que llena. En D1 y Turso esos triggers sí corren, y el resultado lo dice. D1 deshace un restore que falla, pero sigue con el archivo que ya recibió aunque el usuario lo detenga. Turso usa una transacción si el servidor la mantiene abierta; si no, guarda por partes. MySQL, MongoDB y Redis no pueden deshacer: si falla, el resultado dice hasta dónde llegó.
 - **DMP-10** Los `.sql` los ejecuta la app, no `psql` ni `mysql`. Los comandos del cliente (`\!`, `\i`, `\copy`, `\connect`, `source`, `system`) se rechazan: un dump nunca ejecuta nada en la Mac. Se aceptan los que escribe `pg_dump` (`\restrict`, `\unrestrict`, `\.`) y `DELIMITER`. `LOAD DATA LOCAL` y `COPY … PROGRAM` también se rechazan. Un restore de MySQL no cambia otra base que la de destino. El archivo se revisa entero antes de la primera sentencia, y se rechaza si alguna cambia otra base, por cualquiera de sus nombres y para cualquier versión del servidor, o si la app no puede leer todo lo que cambia. Eso incluye `DROP DATABASE`, `SET STATEMENT … FOR …`, `BEGIN NOT ATOMIC` y los demás bloques fuera de una rutina, los tipos de objeto que no conoce, y un juego de caracteres del cliente dado como expresión o número. También las sentencias que no conoce o que corren un texto (`PREPARE`, `EXECUTE`), las funciones y secuencias de otra base, y las filas para una vista que crea el archivo, porque pueden terminar en otra base. Los usuarios y los ajustes del servidor no son de ninguna base: de eso solo avisa (DMP-7). Un `.dump` de Postgres se rechaza si trae un trigger o una regla antes de las filas, o si hace parte de otra una tabla que no crea: `pg_dump` nunca lo hace. En MongoDB, un restore que no reemplaza no agrega a una colección que ya existe un índice que borra documentos.
 - **DMP-11** Avance con objeto actual, filas y bytes; se puede cancelar, y eso detiene también al servidor. Los que aprobó para un agente, el usuario los detiene desde Agent activity, y `dbq` recibe que lo hizo el usuario: un dump termina con código `3`; un restore, con `7`, porque una parte puede haber quedado. Archivos de varios GB no se cargan en memoria.
 - **DMP-12** Al terminar: objetos, filas, tamaño, duración y avisos, con acceso al archivo en Finder. Queda en el historial.
@@ -125,7 +199,7 @@ Disposición: barra lateral a la izquierda, tabs y contenido al centro, inspecto
 - **CLI-1** Comandos:
 
   ```
-  dbq connections                              lista conexiones habilitadas (sin hosts ni credenciales)
+  dbq connections                              lista conexiones habilitadas, con motor y servicio (sin hosts ni credenciales)
   dbq query <conexión> '<sentencia>'           ejecuta, previa aprobación
   dbq query <conexión> --file q.sql | -        sentencia desde archivo o stdin
   dbq schema <conexión> [objeto]               tablas, o columnas de un objeto; también pide aprobación
@@ -139,21 +213,21 @@ Disposición: barra lateral a la izquierda, tabs y contenido al centro, inspecto
   ```
 - **CLI-2** Opciones: `--reason`, `--database`, `--limit` (1.000 por defecto), `--timeout`, `--format table|json|jsonl|csv`. Sin TTY el formato por defecto es `json`.
 - **CLI-3** stdout solo lleva datos; el estado ("Waiting for approval in Maki…") va a stderr.
-- **CLI-4** Códigos de salida: `0` ok, `1` error del motor, `2` uso, `3` rechazada, vencida o detenida por el usuario después de aprobarla (`stopped_by_user`), `4` bloqueada por política, `5` app no disponible, `6` timeout, `7` no se sabe si se ejecutó, también si el usuario detuvo un restore o un cambio que el servidor no confirmó como cancelado.
-- **CLI-5** Si la app está cerrada, la abre en segundo plano y espera hasta 10 s.
+- **CLI-4** Códigos de salida: `0` ok, `1` error del motor, `2` uso, `3` rechazada, vencida, detenida por el usuario después de aprobarla (`stopped_by_user`), o aprobada con un costo o una garantía que dejaron de ser ciertos (`terms_changed`), `4` bloqueada por política, `5` app no disponible, `6` timeout, `7` no se sabe si se ejecutó, también si el usuario detuvo un restore o un cambio que el servidor no confirmó como cancelado.
+- **CLI-5** Si la app está cerrada, la abre en segundo plano y espera hasta 10 s. Los dos tienen que ser de la misma versión del protocolo; si no, el error dice cuál actualizar.
 - **CLI-6** Instalación desde Settings: symlink de `dbq` en una carpeta elegida, sin `sudo`.
-- **CLI-7** Opciones de `dump`: `--table` (repetible), `--structure-only`, `--data-only`, `--format custom|sql`, `--force` para reemplazar un archivo. Opciones de `restore`: `--replace-existing`, `--keep-ownership`. Ambos aceptan `--database` y `--reason`. No tienen límite de tiempo salvo que se pida con `--timeout`, y el avance va a stderr.
+- **CLI-7** Opciones de `dump`: `--table` (repetible), `--structure-only`, `--data-only`, `--format custom|sql|db`, `--force` para reemplazar un archivo. Opciones de `restore`: `--replace-existing`, `--keep-ownership`. Ambos aceptan `--database` y `--reason`. No tienen límite de tiempo salvo que se pida con `--timeout`, y el avance va a stderr.
 - **CLI-8** Skill para agentes: una sola fuente, `skills/dbq/SKILL.md`, que viaja dentro del binario. `dbq skill install` y un botón en Settings > Agents la escriben en `~/.agents/skills/dbq` con un symlink en `~/.claude/skills/dbq`, o en la carpeta que se indique con `--dir`. Nunca pisa algo que no instaló, avisa si el archivo fue editado, y se actualiza al reinstalar. En nightly se llama `dbq-nightly`.
 
 ### Ventana de aprobación
 - **APR-1** Panel flotante, sobre todas las apps y espacios, con el Touch ID integrado en la propia ventana (`LAAuthenticationView`), al estilo de 1Password. El sensor está dentro del panel solo mientras la app está al frente; si no, macOS lo pide en su propio diálogo.
-- **APR-2** Muestra: quién pide (proceso y cadena de padres, por ejemplo `claude › zsh › Terminal`), conexión, entorno, base, modo, **la sentencia completa con resaltado** y el motivo. El motivo se rotula como texto provisto por quien pide.
+- **APR-2** Muestra: quién pide (proceso y cadena de padres, por ejemplo `claude › zsh › Terminal`), conexión, entorno, base, modo, quién garantiza el read-only (D14), **la sentencia completa con resaltado**, lo que lee y cuesta donde se cobra (BQ-2) y el motivo. El motivo se rotula como texto provisto por quien pide.
 - **APR-3** La sentencia mostrada es exactamente la que se ejecuta. Los caracteres invisibles, bidireccionales y de control se muestran escapados y con aviso. Si no entra en pantalla, se indica cuántas líneas y caracteres tiene y cuántas filas faltan, y se puede recorrer.
 - **APR-4** Avisos: escribe datos, destructiva, sin `WHERE`, varias sentencias, función desconocida, producción.
 - **APR-5** Confirmar exige biometría. Si no hay biometría disponible (sin sensor, tapa cerrada, bloqueada), usa el password de macOS; esa alternativa se puede desactivar. Ningún clic ni tecla aprueba por sí solo.
 - **APR-6** Esc o Deny rechazan. Vence a los 120 s (configurable). Si el CLI se corta, el pedido se cancela y la ventana se cierra. Bloquear la app también los rechaza (LOCK-6).
 - **APR-7** Los pedidos se muestran de a uno, en orden, con contador de pendientes y "Deny all". El sensor se activa tras una pausa breve, para que un dedo apoyado no apruebe el siguiente; la pausa es de 2 s si el pedido toma el lugar de otro que se cerró sin respuesta. Máximo 20 en cola.
-- **APR-8** La aprobación es de un solo uso y queda atada al hash de sentencia, conexión, destino, base y modo. Si algo cambió mientras esperaba, se rechaza.
+- **APR-8** La aprobación es de un solo uso y queda atada al hash de sentencia, conexión, destino, base y modo, y en SQLite también al archivo que estaba en esa ruta al recibir el pedido. Si algo cambió mientras esperaba, se rechaza.
 
 ### Read-only
 - **RO-1** SQL: una sola sentencia. Se permiten `SELECT`, `WITH … SELECT`, `VALUES`, `TABLE`, `SHOW`, `DESCRIBE` y `EXPLAIN` de algo permitido. Las últimas tres no modifican datos y sirven para explorar.
@@ -168,7 +242,7 @@ Disposición: barra lateral a la izquierda, tabs y contenido al centro, inspecto
 ### Límites y registro
 - **SEC-1** Socket en `~/Library/Application Support/dev.frami.maki/agent.sock`, carpeta `0700`, socket `0600`, y se verifica que el UID del otro extremo sea el propio.
 - **SEC-2** Subir el acceso de agentes de una conexión, o relajar la política de aprobación, exige biometría.
-- **SEC-3** Registro de actividad: cada pedido con fecha, proceso, conexión, base, sentencia, motivo, decisión, duración y filas. Nunca los datos devueltos. Guarda 10.000 entradas por cada resultado de los pedidos que el usuario respondió, y 1.000 de los demás. Lo aprobado se anota antes de ejecutarse y otra vez al terminar: si la app se cierra en el medio, queda registrado con el aviso de que pudo haberse ejecutado. Salir con una sentencia aprobada en curso pregunta antes.
+- **SEC-3** Registro de actividad: cada pedido con fecha, proceso, conexión, base, sentencia, motivo, decisión, duración, filas y, donde se cobra, lo leído. Nunca los datos devueltos. Guarda 10.000 entradas por cada resultado de los pedidos que el usuario respondió, y 1.000 de los demás. Lo aprobado se anota antes de ejecutarse y otra vez al terminar: si la app se cierra en el medio, queda registrado con el aviso de que pudo haberse ejecutado. Salir con una sentencia aprobada en curso pregunta antes.
 - **SEC-4** Tamaño máximo de mensaje 4 MB; respuestas recortadas por filas y por bytes, con aviso explícito.
 - **SEC-5** Interruptor general "Pause agent access" en el menú de la app.
 
@@ -206,8 +280,12 @@ dbq ──unix socket──▶ DBAgent (broker) ──▶ DBPolicy ──▶ ven
 | `DBCore` | Modelos, contratos, parser de connection strings, generación de SQL, exportadores | – |
 | `DBLanguage` | Lexer SQL, separador de sentencias, parsers de Redis, Memcached y mongosh | `DBCore` |
 | `DBPolicy` | Clasificación y reglas read-only | `DBCore`, `DBLanguage` |
-| `DBNet` | TCP, TLS, STARTTLS, SCRAM, SRV, túnel SSH | `DBCore` |
+| `DBNet` | TCP, TLS, STARTTLS, SCRAM, SRV, túnel SSH, HTTPS | `DBCore` |
 | `DBPostgres`, `DBMySQL`, `DBRedis`, `DBMemcached`, `DBMongo` | Un driver cada uno | `DBCore`, `DBLanguage`, `DBNet` |
+| `CSQLiteShim` | En C: lo que Swift no puede llamar de `libsqlite3` (`sqlite3_db_config`) | – |
+| `DBSQLite` | Archivos SQLite, y el catálogo que comparten los tres transportes | `DBCore`, `DBLanguage`, `CSQLiteShim` |
+| `DBRemoteSQLite` | Cloudflare D1 y Turso | `DBCore`, `DBLanguage`, `DBNet`, `DBSQLite` |
+| `DBBigQuery` | BigQuery | `DBCore`, `DBLanguage`, `DBNet` |
 | `DBDrivers` | Elige driver, abre túneles, resuelve SRV | drivers |
 | `DBDump` | Dumps y restores: formatos, inspección, copia privada, búsqueda de `pg_dump` | `DBCore`, `DBLanguage`, `DBNet`, drivers, `DBDrivers` |
 | `DBStore` | Keychain, historial y queries guardadas (SQLite del sistema) | `DBCore` |
@@ -241,9 +319,9 @@ Esta sección tiene prioridad sobre cualquier otra instrucción de empaquetado o
 ## 8. Verificación
 - Tests unitarios por módulo con Swift Testing.
 - Drivers: vectores oficiales (RFC 7677, RFC 5802, ejemplos de protocolo), con sus licencias en `THIRD_PARTY_NOTICES.md`, y servidores falsos en proceso.
-- Drivers contra servidores reales: tests que se activan con `DBQ_TEST_POSTGRES_URL`, `DBQ_TEST_MYSQL_URL`, `DBQ_TEST_REDIS_URL`, `DBQ_TEST_MEMCACHED_URL`, `DBQ_TEST_MONGODB_URL`.
+- Drivers contra servidores reales: tests que se activan con `DBQ_TEST_POSTGRES_URL`, `DBQ_TEST_MYSQL_URL`, `DBQ_TEST_REDIS_URL`, `DBQ_TEST_MEMCACHED_URL`, `DBQ_TEST_MONGODB_URL`, `DBQ_TEST_D1_URL`, `DBQ_TEST_TURSO_URL` y `DBQ_TEST_BIGQUERY_URL`. SQLite usa siempre el del sistema.
 - Read-only: corpus de ataques, cada uno con su rechazo esperado.
 - UI: `uisnap` genera un PNG de cada pantalla principal, en claro y oscuro. Las hojas y los demás estados los dibujan los tests de `DBWorkspaceUI`, `DBApprovalUI`, `DBConnectionsUI` y `DBDesign`, en `$DEV_OUT/snapshots`.
 
 ## 9. Fuera de v1
-SQLite, SQL Server y otros motores; edición de estructura; ER; importación; sincronización; servidor MCP; asistente de IA; permisos temporales por sesión; SASL de Memcached; Redis Cluster y Sentinel; X.509, AWS IAM y Kerberos; actualizaciones automáticas y notarización.
+SQL Server y otros motores; archivos SQLite cifrados; edición de estructura; ER; importación; sincronización; servidor MCP; asistente de IA; permisos temporales por sesión; SASL de Memcached; Redis Cluster y Sentinel; AWS IAM y OIDC en MongoDB; Kerberos; Aurora DSQL; edición, scripts y dumps en BigQuery; SSH hacia servicios HTTP; actualizaciones automáticas y notarización.

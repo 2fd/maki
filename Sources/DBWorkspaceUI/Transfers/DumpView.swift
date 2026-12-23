@@ -12,7 +12,7 @@ struct DumpView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.large) {
-            SheetHeader(title: "Dump “\(draft.connection.engine.databaseTitle(draft.database).revealed(to: 100))”", connection: draft.connection, database: draft.database)
+            SheetHeader(title: "Dump “\(draft.connection.databaseLabel(draft.database).revealed(to: 100))”", connection: draft.connection, database: draft.database)
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Spacing.medium, verticalSpacing: Spacing.medium) {
                 if draft.hasParts {
                     row("What") {
@@ -40,6 +40,7 @@ struct DumpView: View {
                             Text(verbatim: "\(draft.format.title) (.\(draft.format.fileExtension))")
                         }
                         Text(draft.format.explanation(for: draft.connection.engine)).font(.system(size: 11)).foregroundStyle(Palette.textSecondary).fixedSize(horizontal: false, vertical: true)
+                        if let limit = draft.knownLimit { Text(limit).font(.system(size: 11)).foregroundStyle(Palette.textSecondary).fixedSize(horizontal: false, vertical: true) }
                     }
                 }
             }

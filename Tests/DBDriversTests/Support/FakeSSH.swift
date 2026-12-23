@@ -4,8 +4,8 @@ import Foundation
 import Synchronization
 import Testing
 
-/// Folder for the files of the tests. `temporaryDirectory` ignores TMPDIR, the only folder that a sandbox may let us write.
-private let temporaryFolder = ProcessInfo.processInfo.environment["TMPDIR"].map { URL(filePath: $0, directoryHint: .isDirectory) }
+/// For the files of the tests. `temporaryDirectory` ignores TMPDIR, the only folder that a sandbox may let us write.
+let temporaryFolder = ProcessInfo.processInfo.environment["TMPDIR"].map { URL(filePath: $0, directoryHint: .isDirectory) }
     ?? FileManager.default.temporaryDirectory
 
 /// A stand-in for `ssh -L`: it listens on the forwarded port and copies bytes to the fake server that `routes` names. Like the
@@ -50,6 +50,8 @@ final class FakeSSH: Sendable {
                 try #require(fields.count == 3)
                 return Launch(pid: try #require(pid_t(fields[0])), server: fields[1], sshHost: fields[2])
             }
+            // Another program of this Mac took their port, and the app started another one instead.
+            .filter { !FileManager.default.fileExists(atPath: folder.appending(path: "taken-\($0.pid)").path) }
         }
     }
 
@@ -80,7 +82,15 @@ final class FakeSSH: Sendable {
     if (my $delay = content('delay')) { select(undef, undef, undef, $delay); }
 
     my %routes = map { split ' ' } split /\n/, content('routes');
-    my $listener = IO::Socket::INET->new(Listen => 20, LocalAddr => '127.0.0.1', LocalPort => $port) or die "bind: $!";
+    my $listener = IO::Socket::INET->new(Listen => 20, LocalAddr => '127.0.0.1', LocalPort => $port);
+    if (!$listener) {
+        my $reason = $!;
+        open(my $mark, '>', "FOLDER/taken-$$") or die;
+        close $mark;
+        # As the real one, which stays connected.
+        print STDERR "bind [127.0.0.1]:$port: $reason\nchannel_setup_fwd_listener_tcpip: cannot listen to port: $port\n";
+        sleep 60; exit 255;
+    }
     my $sockets = IO::Select->new($listener);
     my %other;
     while (my @ready = $sockets->can_read) {

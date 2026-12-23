@@ -105,7 +105,7 @@ public struct AgentClient: Sendable {
             case .progress(let step, let stepLimit):
                 switch step {
                 case .running, .transferring: stage = .started
-                case .readingFile, .waitingForUnlock, .waitingForApproval, .connecting: break
+                case .readingFile, .waitingForUnlock, .waitingForApproval, .estimating, .connecting: break
                 }
                 limit = stepLimit + grace
                 onProgress(step)

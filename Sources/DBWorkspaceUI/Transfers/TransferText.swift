@@ -7,7 +7,7 @@ import Foundation
 
 extension Transfer {
     var fileName: String { url.lastPathComponent.revealed(to: 100) }
-    private var place: String { "“\(connection.engine.databaseTitle(database).revealed(to: 100))”" }
+    var place: String { "“\(connection.databaseLabel(database).revealed(to: 100))”" }
 
     /// `“shop”`, `“orders”` or `3 tables of “shop”`
     private var subject: String {
@@ -80,7 +80,7 @@ extension Transfer {
     }
 
     /// `3 of 12 tables`
-    private var distance: String? {
+    var distance: String? {
         let noun = connection.engine.isKeyValue ? connection.engine.itemNoun : connection.engine.partNoun
         guard let total = progress.totalObjects, total > 0 else { return progress.completedObjects > 0 ? progress.completedObjects.counted(noun) : nil }
         return "\(min(progress.completedObjects, total).formatted()) of \(total.counted(noun))"
@@ -97,25 +97,6 @@ extension Transfer {
         return min(max(Double(progress.completedObjects) / Double(total), 0), 1)
     }
 
-    /// What a restore that did not end well left in the database (DMP-9).
-    var aftermath: String? {
-        guard isRestore else { return nil }
-        switch phase {
-        case .running, .stopping, .finished: return nil
-        case .failed(let failure) where failure.isOutcomeUnknown: return "Look at what \(place) has before you restore it again."
-        case .stopped, .failed: break
-        }
-        let engine = connection.engine
-        if !mayLeaveChanges { return "\(engine.displayName) undid the whole restore, so \(place) is as it was." }
-        if engine == .postgres {
-            return "PostgreSQL undid the restore, unless the file has statements that do not work inside a transaction. In that case, what it did before is still in \(place)."
-        }
-        guard hasStarted || report != nil else { return "It ended before it said that anything had changed in \(place)." }
-        // It may have been checking the file yet. The error says it, if the server knows more.
-        let start = "\(engine.displayName) cannot undo a restore, so anything it changed before is still in \(place)."
-        return report == nil ? [start, distance.map { "It had gone through \($0)." }].compactMap(\.self).joined(separator: " ") : start
-    }
-
     /// What stays after something that did not end.
     var consequence: String? {
         switch phase {
@@ -129,12 +110,6 @@ extension Transfer {
     var hasFile: Bool { isRestore || report != nil }
     var fileLabel: String { hasFile ? "File" : "Destination" }
 
-    /// Before the user stops a restore that may leave something.
-    var stopWarning: String {
-        connection.engine == .postgres ? "PostgreSQL undoes it, unless the file has statements that do not work inside a transaction. In that case, what it already did stays in the database."
-            : "\(connection.engine.displayName) cannot undo a restore, so what it already did stays in the database."
-    }
-
     /// Tables that show something older than the restore.
     var staleNote: String? {
         guard staleTabCount > 0 else { return nil }
@@ -144,7 +119,7 @@ extension Transfer {
 
     /// For the history, where it also has to be found by the name of a table.
     var historyText: String {
-        let place = "“\(connection.engine.databaseTitle(database))”", file = url.lastPathComponent
+        let place = "“\(connection.databaseLabel(database))”", file = url.lastPathComponent
         switch kind {
         case .restore(_, let options): return "Restore \(file) into \(place)\(options.replacesExisting ? ", replacing what exists" : "")"
         case .dump(let request):
@@ -169,7 +144,7 @@ extension RestoreDraft {
         switch connection.engine {
         case .redis: "Without it, the keys that exist stay as they are."
         case .mongodb: "Without it, the documents are added to the collections that exist."
-        case .postgres, .mysql, .memcached:
+        case .postgres, .mysql, .sqlite, .bigquery, .memcached:
             if dropsByItself {
                 "Without it, only what the file itself drops or changes is replaced." + (addsRows ? " Other rows are added to the ones that the tables already have." : "")
             } else {
@@ -185,12 +160,6 @@ extension RestoreDraft {
     }
 }
 
-extension DumpInspection {
-    /// A restore that fails or stops leaves nothing (DMP-9). PostgreSQL promises it, unless the file has statements that do not work inside
-    /// a transaction, and then there are warnings about them.
-    func isAllOrNothing(in engine: Engine) -> Bool { engine == .postgres && warnings.isEmpty }
-}
-
 extension DumpFormat {
     var title: String {
         switch self {
@@ -198,6 +167,7 @@ extension DumpFormat {
         case .sql: "SQL"
         case .mongoArchive: "MongoDB archive"
         case .redisKeys: "Redis keys"
+        case .sqliteDatabase: "SQLite database"
         }
     }
 
@@ -205,9 +175,10 @@ extension DumpFormat {
     func explanation(for engine: Engine) -> String {
         switch self {
         case .postgresCustom: "Compressed. Restore it here or with pg_restore."
-        case .sql: "Text that you can read and edit. Restore it here or with \(engine == .mysql ? "mysql" : "psql")."
+        case .sql: "Text that you can read and edit. Restore it here" + (engine.commandLineClient.map { " or with \($0)." } ?? ".")
         case .mongoArchive: "With indexes and options. Restore it here or with mongorestore --archive."
         case .redisKeys: "The value and the expiration of each key. Only this app restores it."
+        case .sqliteDatabase: "A database file. Any program that uses SQLite opens it."
         }
     }
 }
@@ -223,11 +194,21 @@ extension DumpContent {
 }
 
 extension Engine {
+    /// The program of the engine that runs an SQL file.
+    var commandLineClient: String? {
+        switch self {
+        case .postgres: "psql"
+        case .mysql: "mysql"
+        case .sqlite: "sqlite3"
+        case .bigquery, .redis, .memcached, .mongodb: nil
+        }
+    }
+
     /// The parts of a dump. In SQL some are views.
     var partNoun: (singular: String, plural: String) { self == .mongodb ? ("collection", "collections") : ("object", "objects") }
     var itemNoun: (singular: String, plural: String) {
         switch self {
-        case .postgres, .mysql: ("row", "rows")
+        case .postgres, .mysql, .sqlite, .bigquery: ("row", "rows")
         case .mongodb: ("document", "documents")
         case .redis, .memcached: ("key", "keys")
         }

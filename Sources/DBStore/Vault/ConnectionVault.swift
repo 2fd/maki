@@ -26,7 +26,11 @@ public actor ConnectionVault {
         var connections: [ConnectionConfig]
         var settings: [String: Data]
     }
-    private static let currentVersion = 1
+    /// 1 has what the first version of the app could read. 2 has connections that it would misread, or lose when it saves (SVC-4). Then that
+    /// version says that a newer one wrote the vault, and does not touch it.
+    private static let newestVersion = 2
+
+    private static func version(for connections: [ConnectionConfig]) -> Int { connections.contains(where: \.needsNewerVault) ? 2 : 1 }
 
     private let backend: any VaultBackend
     private var revision = 0
@@ -69,9 +73,9 @@ public actor ConnectionVault {
         guard let data = try backendCall({ try backend.load() }) else { return Contents() }
         let decoder = JSONDecoder()
         guard let header = try? decoder.decode(Header.self, from: data), header.version >= 1 else { throw VaultError.corrupted }
-        guard header.version <= Self.currentVersion else { throw VaultError.unsupportedVersion(header.version) }
+        guard header.version <= Self.newestVersion else { throw VaultError.unsupportedVersion(header.version) }
         guard let payload = try? decoder.decode(Payload.self, from: data),
-              payload.connections.allSatisfy({ !$0.hosts.isEmpty }) else { throw VaultError.corrupted }
+              payload.connections.allSatisfy({ $0.problem == nil }) else { throw VaultError.corrupted }
         let contents = Contents(connections: payload.connections, settings: payload.settings)
         cached = contents
         return contents
@@ -80,7 +84,7 @@ public actor ConnectionVault {
     private func write(_ contents: Contents) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        let payload = Payload(version: Self.currentVersion, connections: contents.connections, settings: contents.settings)
+        let payload = Payload(version: Self.version(for: contents.connections), connections: contents.connections.map(\.withoutFileMark), settings: contents.settings)
         let data: Data
         do { data = try encoder.encode(payload) } catch { throw VaultError.unavailable("the connections could not be encoded") }
         try backendCall { try backend.save(data) }
@@ -89,5 +93,16 @@ public actor ConnectionVault {
 
     private func backendCall<T>(_ body: () throws -> T) throws -> T {
         do { return try body() } catch let error as VaultError { throw error } catch { throw VaultError.unavailable(error.localizedDescription) }
+    }
+}
+
+extension ConnectionConfig {
+    /// It has something that did not exist in version 1 of the vault.
+    var needsNewerVault: Bool {
+        let hasNewEngine = switch engine {
+        case .postgres, .mysql, .redis, .memcached, .mongodb: false
+        case .sqlite, .bigquery: true
+        }
+        return hasNewEngine || service != nil || authentication != nil || tls.clientIdentity != nil || agentCredentials != nil || limits != nil
     }
 }

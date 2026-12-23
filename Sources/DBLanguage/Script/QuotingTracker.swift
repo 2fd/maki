@@ -26,12 +26,19 @@ struct QuotingTracker: Sendable {
 
     mutating func observe(_ outline: StatementOutline) {
         unclearSettings = []
+        switch dialect {
+        case .postgres: observePostgres(outline)
+        case .mysql: if outline.tokens.first?.keyword == "SET" { SettingChange.all(in: outline, dialect: dialect).forEach { apply($0) } }
+        case .sqlite, .bigquery: break
+        }
+    }
+
+    private mutating func observePostgres(_ outline: StatementOutline) {
         switch outline.tokens.first?.keyword {
-        case "SET" where dialect == .mysql: SettingChange.all(in: outline, dialect: dialect).forEach { apply($0) }
         case "SET": Self.changes(in: outline, dialect: dialect).forEach { current.backslashEscapes = $0.text.map(Self.isOff) ?? false }
         case "RESET", "DISCARD":
             let target = outline.tokens.dropFirst().first?.text.lowercased()
-            if dialect == .postgres, target == "all" || target == "standard_conforming_strings" { current = SQLQuoting(dialect: dialect) }
+            if target == "all" || target == "standard_conforming_strings" { current = SQLQuoting(dialect: dialect) }
         default: break
         }
     }
@@ -48,6 +55,7 @@ struct QuotingTracker: Sendable {
                 case .session: followed.contains(change.name)
                 case .global: false
                 }
+            case .sqlite, .bigquery: false
             }
         }
     }
@@ -119,9 +127,12 @@ struct SettingChange: Sendable, Hashable {
 
     /// Empty for the forms that assign nothing, such as `SET ROLE`.
     static func all(in outline: StatementOutline, dialect: SQLDialect) -> [SettingChange] {
-        outline.tokens.dropFirst().split { $0.isSymbol(",") }.enumerated().compactMap { index, tokens in
-            // In Postgres, a comma separates the values of one setting.
-            dialect == .postgres && index > 0 ? nil : SettingChange(tokens, dialect: dialect)
+        let tokens = outline.tokens.dropFirst().split { $0.isSymbol(",") }
+        return switch dialect {
+        // A comma separates the values of one setting.
+        case .postgres: tokens.prefix(1).compactMap { SettingChange($0, dialect: dialect) }
+        case .mysql: tokens.compactMap { SettingChange($0, dialect: dialect) }
+        case .sqlite, .bigquery: []
         }
     }
 
@@ -131,8 +142,8 @@ struct SettingChange: Sendable, Hashable {
             self.scope = scope
             rest = rest.dropFirst()
         }
-        if let characterSet = Self.characterSet(rest, dialect) {
-            name = dialect == .postgres ? "client_encoding" : "character_set_client"
+        if let characterSetName = Self.characterSetName(in: dialect), let characterSet = Self.characterSet(rest, dialect) {
+            name = characterSetName
             text = characterSet
             return
         }
@@ -164,12 +175,21 @@ struct SettingChange: Sendable, Hashable {
         "SESSION": .session, "LOCAL": .session, "GLOBAL": .global, "PERSIST": .global, "PERSIST_ONLY": .global,
     ]
 
+    /// The setting that `SET NAMES` changes.
+    private static func characterSetName(in dialect: SQLDialect) -> String? {
+        switch dialect {
+        case .postgres: "client_encoding"
+        case .mysql: "character_set_client"
+        case .sqlite, .bigquery: nil
+        }
+    }
+
     /// `NAMES utf8mb4 COLLATE …`, `CHARACTER SET 'utf8mb4'`. They also change what the server sends, which does not matter here.
     private static func characterSet(_ tokens: ArraySlice<SQLToken>, _ dialect: SQLDialect) -> String? {
         let head = switch tokens.first?.keyword {
         case "NAMES", "CHARSET": 1
         case "CHARACTER" where tokens.dropFirst().first?.keyword == "SET": 2
-        case "CHAR" where dialect == .mysql && tokens.dropFirst().first?.keyword == "SET": 2
+        case "CHAR" where dialect.has(.mysqlCommands) && tokens.dropFirst().first?.keyword == "SET": 2
         default: tokens.count
         }
         guard let value = tokens.dropFirst(head).first else { return nil }

@@ -6,7 +6,7 @@ import Testing
 private let host = TestCertificates.host
 
 /// `SSLRequest` of PostgreSQL: the server answers one byte.
-private struct PostgresLikePrelude: StartTLSPrelude {
+struct PostgresLikePrelude: StartTLSPrelude {
     let initialBytes = Data([0, 0, 0, 8, 4, 210, 22, 47])
     mutating func consume(_ received: inout Data) -> StartTLSStep {
         switch received.removeFirst() {
@@ -164,6 +164,53 @@ private func failure(_ operation: () async throws -> Any) async -> DBError? {
             == .tls("The CA certificate file “zero” could not be read."))
         #expect(await failure { try await connect(server, .verifyFull, name: "") } != nil)
         #expect(server.connectionCount == 0)
+    }
+
+    @Test func theAuthoritiesOfTheSystemNeedTheName() async throws {
+        let server = try await server()
+        for mode in [TLSMode.disable, .prefer, .require, .verifyCA] {
+            #expect(await failure { try await connect(server, mode, authority: "system") }
+                == .tls("The CA certificates of the system only protect with the TLS mode verify-full."))
+        }
+        // The same ones, by the path of their file on a Mac.
+        #expect(await failure { try await connect(server, .verifyCA, authority: "/etc/ssl/cert.pem") }
+            == .tls("The CA certificates of the system only protect with the TLS mode verify-full."))
+        #expect(server.connectionCount == 0)
+        #expect(await failure { try await connect(server, .verifyFull, authority: "system") }
+            == .tls("The server certificate is not signed by an authority that this Mac trusts. Choose its CA certificate file."))
+    }
+
+    // MARK: Without negotiation
+
+    private func direct(_ server: TestServer, _ mode: TLSMode = .verifyFull) async throws -> ByteStream {
+        try await ByteStream.connect(to: server.endpoint, tls: TLSConfig(mode: mode, caCertificatePath: certificates.authority), tlsServerName: host,
+                                     applicationProtocol: "postgresql", timeout: .seconds(10))
+    }
+
+    @Test func startsWithTLSWhenTheServerSpeaksTheProtocol() async throws {
+        let server = try await TestServer(identity: certificates.identity(.valid), applicationProtocols: ["h2", "postgresql"]) { peer, _ in try await peer.echo() }
+        for mode in [TLSMode.require, .verifyCA, .verifyFull] { #expect(try await roundTrip(direct(server, mode)) == "ping") }
+    }
+
+    @Test func refusesAServerThatDoesNotSayTheProtocol() async throws {
+        let server = try await server()
+        #expect(await failure { try await direct(server) } == .tls("The server at \(server.endpoint) does not accept TLS right away for this protocol. "
+            + "Use the normal negotiation."))
+        let other = try await TestServer(identity: certificates.identity(.valid), applicationProtocols: ["h2"]) { peer, _ in try await peer.echo() }
+        guard case .tls = await failure({ try await direct(other) }) else { return #expect(Bool(false)) }
+    }
+
+    @Test func startingWithTLSNeverFallsBack() async throws {
+        let server = try await TestServer { peer, _ in
+            _ = try await peer.receive()
+            try await peer.send("E")
+        }
+        for mode in [TLSMode.disable, .prefer] {
+            #expect(await failure { try await direct(server, mode) } == .tls("Starting with TLS right away needs the TLS mode require or a stricter one."))
+        }
+        #expect(server.connectionCount == 0)
+        #expect(await failure { try await direct(server, .require) } == .tls("The server at \(server.endpoint) does not support TLS."))
+        #expect(server.connectionCount == 1)
     }
 
     // MARK: STARTTLS

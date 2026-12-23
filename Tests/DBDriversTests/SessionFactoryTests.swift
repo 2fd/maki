@@ -6,6 +6,7 @@ import DBNet
 import DBPostgres
 import DBRedis
 import Foundation
+import Synchronization
 import Testing
 @testable import DBDrivers
 
@@ -16,7 +17,7 @@ import Testing
         .mongodb: ServerInfo(product: "MongoDB", version: "8.0.4"),
     ]
 
-    @Test(arguments: Engine.allCases)
+    @Test(arguments: Engine.allCases.filter(\.hasServers))
     func picksTheDriverOfTheEngine(engine: Engine) async throws {
         let server = try await FakeServers.listener(for: engine)
         let session = try await SessionFactory().openSession(for: makeConfig(engine, at: server.endpoint), purpose: .interactive(readOnly: false))
@@ -30,13 +31,14 @@ import Testing
         case .redis: session is RedisSession
         case .memcached: session is MemcachedSession
         case .mongodb: session is MongoSession
+        case .sqlite, .bigquery: false
         }
         #expect(isDriver)
         await session.close()
         withExtendedLifetime(server) {}
     }
 
-    @Test(arguments: Engine.allCases)
+    @Test(arguments: Engine.allCases.filter(\.hasServers))
     func reachesEveryEngineThroughATunnel(engine: Engine) async throws {
         let server = try await FakeServers.listener(for: engine)
         let ssh = try FakeSSH(routes: [hidden.description: server.port])
@@ -55,7 +57,7 @@ import Testing
     }
 
     /// The certificate has the name of the server, not the one of the local end of the tunnel (ENG-2).
-    @Test(arguments: Engine.allCases)
+    @Test(arguments: Engine.allCases.filter(\.hasServers))
     func asksForTheOriginalHostInTLS(engine: Engine) async throws {
         let (hellos, continuation) = AsyncStream.makeStream(of: [UInt8].self)
         let server = try await FakeListener { peer in
@@ -66,7 +68,7 @@ import Testing
             case .mysql:
                 peer.send(FakeServers.mySQLPacket(FakeServers.mySQLGreeting(offersTLS: true), sequence: 0))
                 _ = try await peer.read(36)
-            case .redis, .memcached, .mongodb: break
+            case .redis, .memcached, .mongodb, .sqlite, .bigquery: break
             }
             continuation.yield(try await peer.readSome())
         }
@@ -85,7 +87,7 @@ import Testing
         var config = makeConfig(.postgres, at: hidden)
         config.hosts = []
         #expect(try await failure { try await SessionFactory().openSession(for: config, purpose: .agent(readOnly: true)) }
-            == .connection("The connection has no host."))
+            == .connection("The connection is not complete. Type a host."))
     }
 
     // MARK: MongoDB
@@ -143,6 +145,27 @@ import Testing
         let other = DNSLookup(srv: dns.srv) { _, _ in ["replicaSet=other"] }
         let error = try await failure { try await ssh.factory(dns: other).openSession(for: config, purpose: .interactive(readOnly: false)) }
         #expect(error.localizedDescription.contains("not to “other”"))
+    }
+
+    /// ATL-2: a session that has to reconnect looks up the name of its connection again. Older versions kept that name among the options, where the text of
+    /// a connection without a name could put one, and send the login to other servers.
+    @Test(arguments: ["mongodb+srv://cluster.0.0.1/shop?tls=false", "mongodb://ADDRESS/shop?tls=false&resolvedFrom=%20cluster.0.0.1", "mongodb://ADDRESS/shop?tls=false&RESOLVEDFROM=replicaSet%20cluster.0.0.1"])
+    func onlyANameIsLookedUpAgain(text: String) async throws {
+        let first = try await FakeMongo(), other = try await FakeMongo(), port = Mutex(first.listener.port), names = Mutex<[String]>([])
+        let dns = DNSLookup { name, _ in
+            names.withLock { $0.append(name) }
+            return [SRVRecord(priority: 0, weight: 0, port: port.withLock { $0 }, target: "127.0.0.1")]
+        } txt: { _, _ in [] }
+        let config = try ConnectionStringParser.parse(text.replacing("ADDRESS", with: first.listener.endpoint.description)).config, usesName = config.usesSRV
+        let session = try await SessionFactory(dns: dns, tunnels: TunnelPool()).openSession(for: config, purpose: .interactive(readOnly: false))
+        #expect(first.commands.contains("buildInfo") && names.withLock { $0 } == (usesName ? ["_mongodb._tcp.cluster.0.0.1"] : []))
+
+        port.withLock { $0 = other.listener.port }
+        first.listener.dropConnections()
+        try await waitUntil { await !session.isAlive }
+        try await session.ping()
+        #expect((usesName ? other : first).commands.last == "ping")
+        #expect((other.listener.connectionCount > 0) == usesName && names.withLock { $0.count } == (usesName ? 2 : 0))
     }
 
     /// Whoever answers DNS must not be able to send the credentials to another domain.

@@ -27,7 +27,7 @@ struct ConnectionList: View {
         if !sections.isEmpty {
             list(sections)
         } else if !model.repository.all.isEmpty {
-            EmptyState("No connections match “\(model.searchText)”", message: "The search looks at names, hosts, databases, groups and engines.",
+            EmptyState("No connections match “\(model.searchText)”", message: "The search looks at names, hosts, databases, groups and services.",
                        symbol: "magnifyingglass", actionTitle: "Clear search") { model.searchText = "" }
         } else {
             switch model.repository.state {
@@ -35,7 +35,7 @@ struct ConnectionList: View {
             case .failed(let error):
                 ErrorState("Could not load your connections", message: error.localizedDescription) { Task { await model.load() } }
             case .loaded:
-                EmptyState("No connections yet", message: "Create one, or paste the connection string from your hosting provider or your .env file.",
+                EmptyState("No connections yet", message: "Create one, paste the connection string from your hosting provider, or drop a database file or your .env file.",
                            symbol: "cylinder.split.1x2")
             }
         }
@@ -81,7 +81,7 @@ private struct ConnectionMenu: View {
         Divider()
         Button("Copy connection string", systemImage: "doc.on.doc") { model.copyConnectionString(connection.id) }
         if connection.hasSecrets {
-            Button("Copy with password…", systemImage: "key") { model.copyConnectionStringWithPassword(connection.id) }
+            Button("Copy with \(connection.serviceKind.secretName)…", systemImage: "key") { model.copyConnectionStringWithPassword(connection.id) }
         }
         Divider()
         Button("Delete…", systemImage: "trash", role: .destructive) { model.delete(connection.id) }

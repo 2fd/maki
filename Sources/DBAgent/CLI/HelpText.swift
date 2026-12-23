@@ -46,7 +46,8 @@ enum HelpText {
         """
 
     private static let connections = """
-        List the connections that agents can use, without hosts or credentials.
+        List the connections that agents can use, without hosts or credentials. The engine says the language of the statements, and
+        the service how it is reached: Cloudflare D1 and Turso have the engine sqlite.
 
         Usage: \(cli) connections [options]
 
@@ -70,9 +71,13 @@ enum HelpText {
         \(jobOptions)
         \(format)
 
-        JSON output has columns, rows, rowCount, truncated and durationMs. Depending on the statement it also has affectedRows,
+        JSON output has columns, rows, rowCount, truncated and durationMs. Depending on the statement it also has affectedRows, rowsRead,
         command and notices. If two columns have the same name, the second one is name_2. Several statements give a list.
         The formats jsonl and csv have only the rows.
+
+        BigQuery, Cloudflare D1 and Turso charge for what a statement reads. rowsRead says how much it was in D1 and, for changes, in Turso. BigQuery
+        says it before anything runs: the user sees the data and the cost, and a statement over the limit of the connection is refused without
+        asking. In BigQuery a LIMIT does not make it read less.
 
         """
 
@@ -82,7 +87,7 @@ enum HelpText {
 
         Usage: \(cli) schema <connection> [object] [options]
 
-        The object is a name or schema.name.
+        The object is a name or schema.name. In BigQuery it is dataset.table.
 
         Options:
         \(jobOptions)
@@ -103,13 +108,13 @@ enum HelpText {
           --table <name>       Only this table, view or collection. Repeat it for more. Default: the whole database
           --structure-only     Without the data
           --data-only          Without the structure
-          --format <format>    Only for PostgreSQL: custom, for pg_restore, or sql. Default: custom
+          --format <format>    PostgreSQL: custom, for pg_restore, or sql. SQLite files: db or sql. The first one is the default
           --force              Replace the file if there is one
         \(transferOptions)
           -h, --help           Show this help
 
-        MySQL dumps are .sql files, MongoDB ones are archives of mongodump, and only \(app) reads the ones of Redis. Memcached has
-        no dumps.
+        MySQL, Cloudflare D1 and Turso dumps are .sql files, MongoDB ones are archives of mongodump, and only \(app) reads the ones of Redis.
+        Memcached and BigQuery have no dumps.
 
         \(transferOutput)
         If it fails or is stopped, no file is left.
@@ -129,8 +134,8 @@ enum HelpText {
         \(format)
 
         \(transferOutput)
-        PostgreSQL undoes a restore that fails, unless the file has statements that do not allow it. The other engines keep what was
-        restored until then.
+        A SQLite file and Cloudflare D1 undo a restore that fails, and so does PostgreSQL, unless the file has statements that do not allow it.
+        Turso can keep a part of it. The other engines keep what was restored until then.
 
         """
 

@@ -1,3 +1,4 @@
+import DBAgent
 import DBApprovalUI
 import DBConnectionsUI
 import DBCore
@@ -39,11 +40,13 @@ func drawConnections(in studio: Studio) async throws {
         try await studio.draw("settings-general", size: CGSize(width: 540, height: 460)) { GeneralSettings(settings) { AppLockSettings(lock) } }
         try await studio.draw("settings-editor", size: CGSize(width: 540, height: 460)) { EditorSettings(settings) }
         try await studio.draw("settings-agents", size: CGSize(width: 540, height: 920)) { AgentSettingsView(agents) {} }
+        await policies.pause(because: AgentAlarm(.readChangedDatabase, connectionName: "Shop storefront", requestID: UUID()))
+        try await studio.draw("settings-agents-alarm", size: CGSize(width: 540, height: 1_000)) { AgentSettingsView(agents) {} }
     }
 }
 
 @MainActor
-private func makeConnections(_ connections: [ConnectionConfig]) async throws -> ConnectionsModel {
+func makeConnections(_ connections: [ConnectionConfig]) async throws -> ConnectionsModel {
     let repository = ConnectionRepository(vault: ConnectionVault(backend: InMemoryVaultBackend())) { _ in true }
     await repository.load()
     for connection in connections { try await repository.add(connection) }

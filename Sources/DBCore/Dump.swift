@@ -6,12 +6,14 @@ import System
 public enum DumpFormat: String, Sendable, Hashable, Codable, CaseIterable {
     /// `pg_dump --format=custom`, read by `pg_restore`.
     case postgresCustom
-    /// SQL text, for PostgreSQL and MySQL.
+    /// SQL text, for PostgreSQL, MySQL and SQLite.
     case sql
     /// `mongodump --archive`, without compression.
     case mongoArchive
     /// JSON lines with the serialized value of each key. See `docs/redis-dump.md`.
     case redisKeys
+    /// A SQLite database file, made by SQLite itself (DMP-14, DMP-15).
+    case sqliteDatabase
 
     public var fileExtension: String {
         switch self {
@@ -19,6 +21,7 @@ public enum DumpFormat: String, Sendable, Hashable, Codable, CaseIterable {
         case .sql: "sql"
         case .mongoArchive: "archive"
         case .redisKeys: "redisdump"
+        case .sqliteDatabase: "db"
         }
     }
 
@@ -29,7 +32,31 @@ public enum DumpFormat: String, Sendable, Hashable, Codable, CaseIterable {
         case .mysql: [.sql]
         case .mongodb: [.mongoArchive]
         case .redis: [.redisKeys]
-        case .memcached: []
+        case .sqlite: [.sqliteDatabase, .sql]
+        case .bigquery, .memcached: []
+        }
+    }
+}
+
+extension Engine {
+    /// Why it has no dumps, for people. `nil` if it has.
+    public var missingDumpsReason: String? {
+        guard DumpFormat.supported(by: self).isEmpty else { return nil }
+        return switch self {
+        case .memcached: "\(displayName) has no dumps, because its servers do not list all their keys."
+        case .bigquery: "\(displayName) has no dumps. Export its tables and results as CSV or JSON."
+        case .postgres, .mysql, .sqlite, .redis, .mongodb: "This app cannot make or restore dumps of \(displayName) yet."
+        }
+    }
+}
+
+extension ConnectionConfig {
+    /// What this connection can dump and restore: D1 and Turso cannot give or take a database file. The first one is the default.
+    public var dumpFormats: [DumpFormat] {
+        let formats = DumpFormat.supported(by: engine)
+        return switch serviceKind {
+        case .d1, .turso: formats.filter { $0 != .sqliteDatabase }
+        case .postgres, .mysql, .sqlite, .bigquery, .redis, .memcached, .mongodb: formats
         }
     }
 }
@@ -172,6 +199,9 @@ public enum DumpAvailability: Sendable, Hashable {
 }
 
 /// Dumps and restores with a connection. `DBDump` has the real one; `DBDemo` an in-memory one.
+///
+/// It cannot tell who asks, so the login is a matter of the caller: `config` must come from `ConnectionConfig.forSession`, with the purpose of
+/// the user or of the agent (D13).
 public protocol DumpProviding: Sendable {
     /// For a dump.
     func availability(of format: DumpFormat, for config: ConnectionConfig) async -> DumpAvailability
@@ -188,7 +218,7 @@ public protocol DumpProviding: Sendable {
 extension DumpProviding {
     /// For whoever needs the same in both directions.
     public func availability(restoring file: FileDescriptor, for config: ConnectionConfig) async -> DumpAvailability {
-        guard let format = DumpFormat.supported(by: config.engine).first else { return .available }
+        guard let format = config.dumpFormats.first else { return .available }
         return await availability(of: format, for: config)
     }
 }

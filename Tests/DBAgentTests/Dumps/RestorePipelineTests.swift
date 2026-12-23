@@ -307,6 +307,23 @@ struct RestorePipelineTests {
         #expect(harness.copies.names == [])
     }
 
+    /// DMP-9: it depends on the service, and not on the engine.
+    @Test(arguments: [
+        (ConnectionService.file(SQLiteFile(path: "/notes.db")), nil), (.d1(D1Database(accountID: "a", databaseID: "b")), nil), (.libSQL, "A part of what was restored before the error may still be in the database."),
+    ] as [(ConnectionService, String?)])
+    func whatEachSQLiteKeeps(_ service: ConnectionService, _ reason: String?) async throws {
+        let connection = ConnectionConfig(name: "Notes", engine: .sqlite, hosts: service.hasHost ? [HostPort(host: "db.acme.io", port: 443)] : [], alias: "notes", agentAccess: .readWrite, service: service)
+        let harness = Harness([connection]), file = try source()
+        harness.authority.approveAll()
+        harness.dumps.onInspect { _ in DumpInspection(format: .sql, engine: .sqlite) }
+        harness.dumps.onRestore { _, _, progress in
+            progress(DumpProgress(completedObjects: 2, bytes: 1))
+            throw DBError.server(ServerError(message: "no such table"))
+        }
+        let reply = try #require(await failure { try await harness.restore(on: "notes", from: file.file) })
+        #expect(reply.code == .serverError && reply.reasons.first == reason)
+    }
+
     @Test func postgresUndoesARestoreThatFails() async throws {
         let harness = Harness([Harness.writable]), file = try source()
         harness.authority.approveAll()

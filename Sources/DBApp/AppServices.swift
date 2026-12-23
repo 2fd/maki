@@ -35,6 +35,8 @@ final class AppServices {
         var approvals: @MainActor (AgentPolicyStore, BiometricAuthenticator) -> ApprovalCoordinator = { ApprovalCoordinator(authenticator: $1, policies: $0) }
         var saveLocation: any SaveLocationChooser = SavePanel()
         var restoreFiles: any RestoreFileChooser = OpenPanel()
+        /// Says something that cannot wait until the user looks for it.
+        var notice: @MainActor (Notice) async -> Bool = { await $0.present() }
     }
 
     let settings: AppSettings
@@ -58,6 +60,7 @@ final class AppServices {
     private let sessions: SessionRegistry
     private let closeTunnels: () -> Void
     private let patience: Duration
+    private let notice: @MainActor (Notice) async -> Bool
     /// The coordinator, the policies, the lock and the approved requests only hold it weakly.
     private let broker: AgentBroker
 
@@ -77,7 +80,7 @@ final class AppServices {
         let dumps = DumpService(sessions: sessions), copies = PrivateCopies(folder: surroundings.folder.appending(path: "restores", directoryHint: .isDirectory))
         let workspaces = Workspaces(services: WorkspaceServices(
             provider: sessions, settings: settings, history: history, savedQueries: savedQueries, drafts: drafts, saveLocation: surroundings.panels.saveLocation,
-            transfers: TransferServices(dumps: dumps, copies: copies, files: surroundings.panels.restoreFiles), editConnection: editor.edit))
+            transfers: TransferServices(dumps: dumps, copies: copies, files: surroundings.panels.restoreFiles, close: OpenDatabases.close), editConnection: editor.edit))
 
         let connections = ConnectionsModel(repository: repository, sessions: sessions) { connection in
             workspaces.open(connection)
@@ -118,6 +121,7 @@ final class AppServices {
         self.broker = broker
         closeTunnels = surroundings.closeTunnels
         patience = surroundings.patience
+        notice = surroundings.panels.notice
         agents = AgentService(broker: broker, socketPath: surroundings.folder.appending(path: "agent.sock").path(percentEncoded: false))
         agentSettings = AgentSettingsModel(store: policies, tool: CommandLineTool(executable: surroundings.commandLineTool))
         activity = AgentActivityModel(history: history, sink: audit, running: approvedRequests)
@@ -172,6 +176,16 @@ final class AppServices {
                 let isOver = waitingRequests > 0 && count == 0
                 waitingRequests = count
                 if isOver { onNobodyWaiting?() }
+            }
+        }
+        // The connection has a name, which nobody can see while the app is locked. The settings and the menu have the ones of before (D1-2).
+        Task { [weak self, lock, policies, launch = Date.now] in
+            var known: AgentAlarm?
+            for await alarm in Observations({ lock.isContentHidden ? nil : policies.alarm }) {
+                guard let alarm, alarm != known, alarm.date >= launch else { continue }
+                known = alarm
+                guard let self else { return }
+                if await notice(Notice(alarm)) { windows.show(.activity) }
             }
         }
         // The vault that could not be read before can be read now.

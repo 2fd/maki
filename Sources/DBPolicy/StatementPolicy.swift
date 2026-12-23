@@ -24,6 +24,8 @@ public enum StatementPolicy {
         case .redis: RedisPolicy.assess(text)
         case .memcached: MemcachedPolicy.assess(text)
         case .mongodb: MongoPolicy.assess(text)
+        case .sqlite: SQLPolicy.assess(text, dialect: .sqlite)
+        case .bigquery: SQLPolicy.assess(text, dialect: .bigquery)
         }
         var findings = result.findings
         if result.count == 0, findings.violations.isEmpty { findings.refuse("There is no statement to run.", kind: .unknown) }

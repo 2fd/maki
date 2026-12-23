@@ -216,7 +216,7 @@ enum RealServer {
         guard let url else { throw TestFailure("DBQ_TEST_POSTGRES_URL is not set") }
         var config = try ConnectionStringParser.parse(url).config
         change(&config)
-        return try await PostgresSession.connect(config: config, purpose: purpose, endpoint: config.primaryHost, tlsServerName: config.primaryHost.host,
+        return try await PostgresSession.connect(config: config, purpose: purpose, endpoint: try #require(config.primaryHost), tlsServerName: config.primaryHost?.host ?? "",
                                                  connectTimeout: .seconds(15))
     }
 

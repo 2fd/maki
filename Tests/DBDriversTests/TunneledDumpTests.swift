@@ -25,8 +25,9 @@ import Testing
             ssh = try FakeSSH(routes: [hidden.description: server.port])
             driver = StubDumper(purpose: purpose, work)
             let pool = TunnelPool(executable: ssh.executable, lingerTime: .milliseconds(100))
-            tunnel = try await pool.tunnel(through: SSHConfig(host: "bastion"), to: hidden)
-            session = TunneledSession(TunneledSession.Link(session: driver, server: hidden, tunnel: tunnel), pool: pool) { [dials] in
+            let passage = TunnelPassage(ssh: SSHConfig(host: "bastion"), pool: pool)
+            tunnel = try await passage.tunnel(to: hidden)
+            session = TunneledSession(TunneledSession.Link(session: driver, server: hidden, passage: passage)) { [dials] in
                 dials.add()
                 throw DBError.connection("nobody has to dial")
             }
@@ -138,8 +139,9 @@ import Testing
         let ssh = try FakeSSH(routes: [hidden.description: server.port]), pool = TunnelPool(executable: ssh.executable, lingerTime: .milliseconds(100))
         let driver = StubDumper(purpose: .agent(readOnly: true)) { _, _ in Self.report }
         do {
-            let link = TunneledSession.Link(session: driver, server: hidden, tunnel: try await pool.tunnel(through: SSHConfig(host: "bastion"), to: hidden))
-            let session = TunneledSession(link, pool: pool) { throw DBError.cancelled }
+            let passage = TunnelPassage(ssh: SSHConfig(host: "bastion"), pool: pool)
+            _ = try await passage.tunnel(to: hidden)
+            let session = TunneledSession(TunneledSession.Link(session: driver, server: hidden, passage: passage)) { throw DBError.cancelled }
             let file = try FileDescriptor.open("/dev/null", .writeOnly)
             defer { try? file.close() }
             _ = try await session.dump(Self.request, to: DumpWriter(file)) { _ in }

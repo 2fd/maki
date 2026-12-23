@@ -196,6 +196,6 @@ struct LoginTests {
         let server = try await FakeDatabase(user: .init()).start()
         #expect(await failure { try await connect(server, username: "ana") } == .authentication("The connection has a user but no password."))
         #expect(await failure({ try await connect(server, username: "ana", password: "x", options: ["authMechanism": "MONGODB-AWS"]) })?.kind == .unsupported)
-        #expect(server.connectionCount == 1)
+        #expect(server.connectionCount == 0)
     }
 }

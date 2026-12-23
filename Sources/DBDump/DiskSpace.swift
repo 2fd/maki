@@ -27,7 +27,7 @@ struct DiskSpace: Sendable {
         case .sql: size / 15
         // The same bytes, without compression. The server can be a bit wrong about them after it crashed.
         case .mongoArchive: size / 10 * 9
-        case .redisKeys: nil
+        case .redisKeys, .sqliteDatabase: nil
         }
     }
 
@@ -44,7 +44,7 @@ struct DiskSpace: Sendable {
                 switch session.engine {
                 case .postgres, .mysql: try await Self.sizeOfTables(request.objects, in: session)
                 case .mongodb: request.objects == nil ? try await Self.sizeOfDocuments(in: session) : nil
-                case .redis, .memcached: nil
+                case .sqlite, .bigquery, .redis, .memcached: nil
                 }
             }
         } catch {

@@ -36,7 +36,7 @@ import Testing
         #expect(fields.hosts?.first?.port == 5432)
     }
 
-    @Test(arguments: ["", "   ", "my host", "-oProxyCommand=touch", "a/b", "ada@host", "host:5433", "a,b", "a;b", "host)", "\"host\"", "http://host", "[::1",
+    @Test(arguments: ["", "   ", "my host", "-oProxyCommand=touch", "a/b", "ada@host", "host:5433", "a,,b", "a;b", "host)", "\"host\"", "http://host", "[::1",
                       ":5432", "a%41b", "host?x=1", "host#1", String(repeating: "a", count: 300), "a\u{0}b", "a\nb"])
     func invalidHosts(_ host: String) {
         var fields = ServerFields()
@@ -47,7 +47,7 @@ import Testing
 
     @Test func severalServersAreOnlyForMongoDB() {
         var fields = ServerFields()
-        fields.engine = .mongodb
+        fields.kind = .mongodb
         fields.host = "a, b:27018 ,[::1]:27019"
         #expect(fields.hosts == [HostPort(host: "a", port: 27017), HostPort(host: "b", port: 27018), HostPort(host: "::1", port: 27019)])
         for text in ["a,,b", "a,", "a:0", "a:99999", "a b"] {
@@ -100,7 +100,7 @@ import Testing
 
     @Test func redisDatabasesAreNumbers() {
         var fields = ServerFields()
-        fields.engine = .redis
+        fields.kind = .redis
         fields.host = "cache"
         for (text, isValid) in [("", true), ("0", true), (" 15 ", true), ("-1", false), ("shop", false), ("1.5", false)] {
             fields.database = text
@@ -166,8 +166,8 @@ import Testing
     @Test func zeroBytesAreRefused() {
         var fields = ServerFields()
         fields.host = "db"
-        fields.username = "a\0"
-        fields.password = "b\0"
+        fields.login.username = "a\0"
+        fields.login.password = "b\0"
         fields.database = "c\0"
         #expect(Set(fields.problems.keys) == [.username, .password, .database])
     }
@@ -186,19 +186,22 @@ import Testing
         func text() -> String { String((0..<Int.random(in: 0...12, using: &generator)).compactMap { _ in alphabet.randomElement(using: &generator) }) }
         for _ in 0..<3000 {
             var fields = ConnectionFields()
-            fields.server.engine = Engine.allCases.randomElement(using: &generator) ?? .postgres
+            fields.server.kind = ServiceKind.allCases.randomElement(using: &generator) ?? .postgres
             (fields.name, fields.alias, fields.group) = (text(), text(), text())
             (fields.server.host, fields.server.port, fields.server.database, fields.server.sshHost) = (text(), text(), text(), text())
             fields.server.usesSSH = .random(using: &generator)
             fields.server.usesSRV = .random(using: &generator)
+            (fields.server.file.path, fields.server.bigQuery.project, fields.server.bigQuery.dataset, fields.server.login[tokenOf: .d1]) = ("/" + text(), text(), text(), text())
+            fields.server.tlsMode = .random(using: &generator) ? .disable : .verifyFull
             guard let config = fields.config(id: UUID(), among: ["a"]) else { continue }
-            #expect(!config.hosts.isEmpty)
-            for host in config.hosts {
+            #expect(config.problem == nil)
+            if config.serviceKind == .turso, config.password != nil { #expect(config.tls.mode == .verifyFull || config.hosts[0].isLoopback) }
+            for host in config.hosts where !host.isSocket {
                 #expect(!host.host.isEmpty && !host.host.hasPrefix("-") && !host.host.contains { $0.isWhitespace || "/@?#,".contains($0) })
                 #expect((1...65535).contains(host.port))
             }
             #expect(ConnectionAlias.problem(with: config.alias, among: ["a"]) == nil)
-            fields.server.change(to: Engine.allCases.randomElement(using: &generator) ?? .mysql)
+            fields.server.change(to: ServiceKind.allCases.randomElement(using: &generator) ?? .mysql)
         }
     }
 }
@@ -239,5 +242,15 @@ import Testing
             #expect(fields.problems(among: ["taken"])[.alias] != nil, "\(alias)")
             #expect(fields.config(id: UUID(), among: ["taken"]) == nil)
         }
+    }
+}
+
+/// What the form cannot read, and must not lose.
+@Suite struct HiddenFieldsTests {
+    @Test func savingKeepsWhatTheFormDoesNotShow() throws {
+        var config = makeConnection("Shop")
+        config.limits = QueryLimits(bytesPerQuery: 7)
+        config.tls = TLSConfig(mode: .verifyFull, clientIdentity: ClientIdentity(format: .pem, certificate: Data([1])))
+        #expect(ConnectionFields(config).config(id: config.id, among: []) == config)
     }
 }

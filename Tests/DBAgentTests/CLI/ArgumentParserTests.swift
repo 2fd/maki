@@ -106,7 +106,7 @@ struct ArgumentParserTests {
         (["dump", "shop", "--output", "a", "--force", "--force"], "“--force” is there twice."),
         (["dump", "shop", "--output", "a", "--force=yes"], "“--force” takes no value."),
         (["dump", "shop", "--output", "a", "--structure-only", "--data-only"], "Use “--structure-only” or “--data-only”, not both."),
-        (["dump", "shop", "--output", "a", "--format", "json"], "“--format” must be one of custom, sql, not “json”."),
+        (["dump", "shop", "--output", "a", "--format", "json"], "“--format” must be one of custom, db, sql, not “json”."),
         (["dump", "shop", "--output", "a", "--limit", "5"], "“dbq dump” does not know the option “--limit”. Its options are --output, --table"),
         (["dump", "shop", "--output", "a", "--timeout", "604801"], "“--timeout” must be a whole number of seconds from 1 to 604800"),
         (["restore", "shop"], "There is no file. Write its path after the connection."),

@@ -52,9 +52,9 @@ extension DemoDatabase {
             case .identity? where values[column.info.name] == nil:
                 tables[table].lastIdentity += 1
                 row.append(.int(tables[table].lastIdentity))
-            case .now?: row.append(.temporal(dialect.timestamp(DemoClock.now)))
+            case .now?: row.append(dialect.stored(.temporal(dialect.timestamp(DemoClock.now))))
             case .uuid?: row.append(.text(random.uuid()))
-            case .value(let value)?: row.append(value)
+            case .value(let value)?: row.append(dialect.stored(value))
             case .identity?, nil: row.append(.null)
             }
         }
@@ -67,7 +67,7 @@ extension DemoDatabase {
         for (name, value) in values {
             guard let position = tables[table].position(of: name) else { throw dialect.missingColumn(name) }
             // Text reaches typed columns when the editor could not tell the type. The server converts it or fails.
-            if case .text(let text) = value { row[position] = try ValueParser.parse(text, for: tables[table].columns[position].info) } else { row[position] = value }
+            if case .text(let text) = value { row[position] = try ValueParser.parse(text, for: tables[table].columns[position].info, dialect: dialect) } else { row[position] = value }
         }
     }
 
@@ -82,7 +82,7 @@ extension DemoDatabase {
             let key = values(of: index.columns, in: row, of: target)
             guard !key.values.contains(.null) else { continue }
             if try positions(in: table, where: key).contains(where: { $0 != position }) {
-                throw dialect.duplicateKey(index: index, values: index.columns.map { key[$0]?.displayText ?? "NULL" })
+                throw dialect.duplicateKey(index: index, table: target.ref.name, values: index.columns.map { key[$0]?.displayText ?? "NULL" })
             }
         }
         for foreignKey in target.foreignKeys {

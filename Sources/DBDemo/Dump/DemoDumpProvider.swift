@@ -27,9 +27,8 @@ public final class DemoDumpProvider: DumpProviding {
     // MARK: DumpProviding
 
     public func availability(of format: DumpFormat, for config: ConnectionConfig) async -> DumpAvailability {
-        let formats = DumpFormat.supported(by: config.engine)
-        guard !formats.isEmpty else { return .unavailable("\(config.engine.displayName) has no dumps: the server does not list all of its keys.") }
-        guard formats.contains(format) else { return .unavailable("\(config.engine.displayName) does not use this format.") }
+        if let reason = config.engine.missingDumpsReason { return .unavailable(reason) }
+        guard config.dumpFormats.contains(format) else { return .unavailable("\(config.serviceKind.displayName) does not use this format.") }
         return behavior.unavailable[config.engine].map(DumpAvailability.unavailable) ?? .available
     }
 
@@ -37,7 +36,7 @@ public final class DemoDumpProvider: DumpProviding {
                      progress: @escaping DumpProgressHandler) async throws -> DumpReport {
         let behavior = behavior
         try await checkAvailability(of: request.format, for: config)
-        let contents = try DemoDumpContents(request, engine: config.engine, database: config.database)
+        let contents = try DemoDumpContents(request, engine: config.engine, database: config.hasDatabases ? config.database : nil)
         let writer = DumpWriter(file)
         var hash = SHA256()
         try await run(.dump, contents.inspection, behavior: behavior, progress: progress) { step in
@@ -134,10 +133,13 @@ public final class DemoDumpProvider: DumpProviding {
         }
         if start.starts(with: DemoDumpContents.postgresMagic) { return demo(.postgresCustom) }
         if start.starts(with: DemoDumpContents.mongoMagic) { return demo(.mongoArchive) }
+        if start.starts(with: DemoDumpContents.sqliteMagic) { return demo(.sqliteDatabase) }
         if start.starts(with: Data("{".utf8)) { return demo(.redisKeys) }
         guard !start.contains(0) else { throw DBError.file("The file is not a dump that the app can read.") }
         if has("PostgreSQL database dump") { return demo(.sql) }
         if has("MySQL dump") || has("MariaDB dump") { return demo(.sql, engine: .mysql) }
+        // Every tool for SQLite starts this way.
+        if start.starts(with: Data("PRAGMA ".utf8)) { return demo(.sql, engine: .sqlite) }
         var unknown = demo(.sql)
         (unknown.inspection.engine, unknown.inspection.source, unknown.inspection.database, unknown.items) = (nil, nil, nil, nil)
         return unknown

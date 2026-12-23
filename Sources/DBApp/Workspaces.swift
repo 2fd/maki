@@ -31,7 +31,7 @@ final class Workspaces {
     var unsavedChangeCount: Int { all.values.reduce(0) { $0 + $1.unsavedChangeCount } }
     /// Without the dumps and restores.
     var runningQueryCount: Int { all.values.reduce(0) { $0 + $1.runningQueryCount - $1.runningTransferCount } }
-    var runningDumpCount: Int { all.values.reduce(0) { $0 + $1.runningTransferCount } - restoringEngines.count }
+    var runningDumpCount: Int { all.values.reduce(0) { $0 + $1.runningTransferCount } - restoringServices.count }
     /// One for each restore.
-    var restoringEngines: [Engine] { all.values.compactMap(\.restoringEngine) }
+    var restoringServices: [ServiceKind] { all.values.compactMap(\.restoringService) }
 }

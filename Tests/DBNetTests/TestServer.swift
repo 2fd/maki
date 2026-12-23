@@ -16,22 +16,38 @@ final class TestServer: Sendable {
     let port: Int
     private let listener: NWListener
     private let accepted: Accepted
+    /// In DER, the ones that clients showed.
+    var clientCertificates: [Data] { accepted.certificates.withLock { $0 } }
     var endpoint: HostPort { HostPort(host: "127.0.0.1", port: port) }
     var connectionCount: Int { accepted.connections.withLock { $0.count } }
 
     private final class Accepted: Sendable {
         let connections = Mutex<[NWConnection]>([])
+        let certificates = Mutex<[Data]>([])
     }
 
-    init(identity: SecIdentity? = nil, prelude: Prelude? = nil,
+    /// - Parameters:
+    ///   - needsClientCertificate: Any one is good, and without one the handshake fails.
+    ///   - applicationProtocols: For ALPN.
+    init(identity: SecIdentity? = nil, prelude: Prelude? = nil, needsClientCertificate: Bool = false, applicationProtocols: [String] = [],
          serve: @escaping @Sendable (Peer, Int) async throws -> Void) async throws {
         let queue = DispatchQueue(label: "TestServer")
+        let accepted = Accepted()
         let parameters = NWParameters(tls: nil)
         var protocols: [NWProtocolOptions] = []
         if let identity {
             guard let identity = sec_identity_create(identity) else { throw TestFailure("no identity") }
             let options = NWProtocolTLS.Options()
             sec_protocol_options_set_local_identity(options.securityProtocolOptions, identity)
+            for name in applicationProtocols { sec_protocol_options_add_tls_application_protocol(options.securityProtocolOptions, name) }
+            if needsClientCertificate {
+                sec_protocol_options_set_peer_authentication_required(options.securityProtocolOptions, true)
+                sec_protocol_options_set_verify_block(options.securityProtocolOptions, { _, trust, complete in
+                    let chain = SecTrustCopyCertificateChain(sec_trust_copy_ref(trust).takeRetainedValue()) as? [SecCertificate] ?? []
+                    accepted.certificates.withLock { $0 = chain.map { SecCertificateCopyData($0) as Data } }
+                    complete(!chain.isEmpty)
+                }, queue)
+            }
             protocols.append(options)
         }
         if let prelude {
@@ -42,7 +58,6 @@ final class TestServer: Sendable {
         parameters.defaultProtocolStack.applicationProtocols = protocols
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         let listener = try NWListener(using: parameters)
-        let accepted = Accepted()
         listener.newConnectionHandler = { connection in
             let index = accepted.connections.withLock { $0.append(connection); return $0.count - 1 }
             connection.start(queue: queue)

@@ -11,7 +11,10 @@ public struct ApprovalView: View {
     static let width: CGFloat = 580
     private static let statementHeight: CGFloat = 340
     /// What is left for the notes once everything else has a reasonable size.
-    private static let heightWithoutNotes: CGFloat = 540
+    private static let heightWithoutNotes: CGFloat = 540, costHeight: CGFloat = 105, guaranteeHeight: CGFloat = 50
+    /// The requester, the target and the answers. Then the notes, when they have to scroll.
+    private static let usualHeight: CGFloat = 350, shortNotesHeight: CGFloat = 112
+    private static let rowHeight: CGFloat = 19, readableRows = 6
 
     private let model: ApprovalModel
     private let availableHeight: CGFloat
@@ -37,7 +40,7 @@ public struct ApprovalView: View {
             RequesterHeader(content: content).padding(Spacing.large)
             Divider()
             VStack(alignment: .leading, spacing: Spacing.medium) {
-                TargetRow(content: content)
+                TargetRow(content: content, isCrowded: isCrowded)
                 if case .transfer(let transfer) = content.subject {
                     // The file can have a lot to say in both.
                     SharedHeight(spacing: Spacing.medium) {
@@ -47,7 +50,8 @@ public struct ApprovalView: View {
                     .layoutPriority(-1)
                 } else {
                     subject.layoutPriority(-1)
-                    if hasNotes { notes.frame(maxHeight: max(100, availableHeight - Self.heightWithoutNotes)).fixedSize(horizontal: false, vertical: true) }
+                    if let cost = content.cost { CostCard(content: cost, isCrowded: isCrowded) }
+                    if hasNotes { notes.frame(maxHeight: max(100, availableHeight - heightWithoutNotes)).fixedSize(horizontal: false, vertical: true) }
                 }
             }
             .padding(Spacing.large)
@@ -62,6 +66,13 @@ public struct ApprovalView: View {
         .ignoresSafeArea()
     }
 
+    private var detailsHeight: CGFloat { (content.cost == nil ? 0 : Self.costHeight) + (content.guarantee == nil ? 0 : Self.guaranteeHeight) }
+    private var heightWithoutNotes: CGFloat { Self.heightWithoutNotes + detailsHeight }
+    /// On a small screen the statement would keep only a row or two. What it does matters more than the explanations, so those get shorter.
+    private var isCrowded: Bool {
+        let statement = CGFloat(min(model.statementRows, Self.readableRows) + 1) * Self.rowHeight
+        return Self.usualHeight + detailsHeight + (hasNotes ? Self.shortNotesHeight : 0) + statement > availableHeight
+    }
     private var hasNotes: Bool { !content.warnings.isEmpty || content.effect != nil || content.reason != nil }
 
     private var notes: some View {
@@ -151,23 +162,28 @@ private struct RequesterHeader: View {
 /// Where it runs, and with which permissions.
 private struct TargetRow: View {
     let content: ApprovalContent
+    let isCrowded: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: Spacing.small) {
-            EngineIcon(content.engine, size: 24)
+            EngineIcon(content.kind, size: 24)
             VStack(alignment: .leading, spacing: 2) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) { connection }
-                    VStack(alignment: .leading, spacing: 1) { connection }
+                HStack(alignment: .top, spacing: Spacing.small) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) { connection }
+                        VStack(alignment: .leading, spacing: 1) { connection }
+                    }
+                    Spacer(minLength: 0)
+                    EnvironmentBadge(content.environment)
+                    StatusPill(content.access.displayName, tone: content.access == .readWrite ? .warning : .neutral,
+                               symbol: content.access == .readWrite ? "pencil" : "eye")
                 }
-                // The requester can choose the database, so it has a line of its own.
+                // The requester can choose the database, so it has a line of its own. It is as wide as the panel, because some services only
+                // have a long identifier.
                 Text(content.place).font(.system(size: 12)).foregroundStyle(Palette.text).lineLimit(1).truncationMode(.middle).help(content.place)
                 if let detail = content.placeDetail { Text(detail).font(.system(size: 11)).foregroundStyle(Palette.textSecondary).lineLimit(1) }
+                if let guarantee = content.guarantee, let title = content.guaranteeTitle { GuaranteeNote(title: title, guarantee: guarantee, showsReason: !isCrowded).padding(.top, Spacing.xSmall) }
             }
-            Spacer(minLength: Spacing.small)
-            EnvironmentBadge(content.environment)
-            StatusPill(content.access.displayName, tone: content.access == .readWrite ? .warning : .neutral,
-                       symbol: content.access == .readWrite ? "pencil" : "eye")
         }
     }
 

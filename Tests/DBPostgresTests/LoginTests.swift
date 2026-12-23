@@ -50,18 +50,19 @@ import Testing
     /// The stream really goes to a local server; the target says that it does not.
     @Test func doesNotSendAPasswordInClearOverTheNetwork() async throws {
         let server = try await FakePostgres(.init(login: .cleartext(password: "s3cret-Pass")))
-        let target = ConnectionTarget(config: server.config(), endpoint: HostPort(host: "db.example.com", port: 5432), tlsServerName: "",
-                                      connectTimeout: .seconds(5))
-        let connection = PostgresConnection(stream: try await ByteStream.connect(to: server.endpoint, tls: TLSConfig(mode: .disable), tlsServerName: ""))
-        await #expect(throws: DBError.self) { try await connection.logIn(to: target, database: nil) }
+        let target = try ConnectionTarget(config: server.config(), endpoint: HostPort(host: "db.example.com", port: 5432), tlsServerName: "",
+                                          connectTimeout: .seconds(5), logins: .shared)
+        let stream = try await ByteStream.connect(to: server.endpoint, tls: TLSConfig(mode: .disable), tlsServerName: "")
+        let connection = PostgresConnection(stream: stream, route: try await target.route(to: target.servers[0]))
+        await #expect(throws: DBError.self) { try await connection.logIn(to: target, password: "s3cret-Pass", database: nil) }
         #expect(server.record.current.received.first?.range(of: Data("s3cret-Pass".utf8)) == nil)
     }
 
     @Test(arguments: [("localhost", true), ("127.0.0.1", true), ("127.1.2.3", true), ("::1", true), ("10.0.0.1", false), ("localhost.evil.com", false),
-                      ("127.0.0.1.evil.com", false), ("", false)])
+                      ("127.0.0.1.evil.com", false), ("", false), ("/tmp", true)])
     func knowsWhatIsLocal(host: String, isLoopback: Bool) {
-        let config = ConnectionConfig(name: "", engine: .postgres, hosts: [HostPort(host: host, port: 1)])
-        #expect(ConnectionTarget(config: config, endpoint: HostPort(host: host, port: 1), tlsServerName: "", connectTimeout: .zero).isLoopback == isLoopback)
+        let place = HostPort(host: host, port: 1)
+        #expect(ServerRoute(server: ServerAddress(place), endpoint: place, tlsServerName: "", startsWithTLS: false).isLoopback == isLoopback)
     }
 
     @Test func rejectsAServerThatSkipsItsProof() async throws {

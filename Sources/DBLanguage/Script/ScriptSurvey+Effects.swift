@@ -1,6 +1,6 @@
 import DBCore
 
-/// What the statements take away, create and fill, for the two engines.
+/// What the statements take away, create and fill, for every dialect.
 extension ScriptSurvey {
     /// - Parameter readings: The same statement as each group of servers reads it. A `CREATE` or a `DROP` is only safe if all of them say so.
     mutating func followEffects(of readings: [Statement]) {
@@ -32,7 +32,7 @@ extension ScriptSurvey {
             for name in subject.names where effects.empty(name) {
                 add("\(subject.summary(of: name).forDisplay) deletes all the rows of the table.", about: .deletions, statement)
             }
-            if dialect == .postgres, outline.cascades { note(statement, .deletions, "also empties the tables that refer to it, because of its CASCADE.") }
+            if dialect.has(.cascade), outline.cascades { note(statement, .deletions, "also empties the tables that refer to it, because of its CASCADE.") }
             for name in subject.names {
                 for other in effects.joined(with: name) {
                     add("\(subject.summary(of: name).forDisplay) also deletes the rows of \(other.forDisplay), which it joins.", about: .deletions, statement)
@@ -51,7 +51,7 @@ extension ScriptSurvey {
             if CopyTarget(outline)?.isInput == true { followRows(statement) }
         case "SELECT": followCall(statement)
         case "USE": effects.look(in: subject.name)
-        case "SET", "RESET", "DISCARD": if dialect == .postgres { followSearchPath(statement) }
+        case "SET", "RESET", "DISCARD": if dialect.has(.searchPath) { followSearchPath(statement) }
         case "ROLLBACK", "ABORT": effects.rollBack()
         default: break
         }
@@ -70,13 +70,13 @@ extension ScriptSurvey {
     private mutating func followParents(_ statement: Statement) {
         let outline = statement.outline, name = statement.subject.name
         var cursor = TokenCursor(Array(outline.tokens.dropFirst(statement.subject.length)), dialect: dialect)
-        if dialect == .postgres, cursor.skip("PARTITION", "OF") {
+        if dialect.has(.inheritance), cursor.skip("PARTITION", "OF") {
             code.link()
             effects.join(name, to: cursor.name())
         }
         cursor = TokenCursor(outline.parents, dialect: dialect)
         // `UNION (SELECT …)`
-        let isQuery = dialect == .mysql && ["SELECT", "TABLE", "VALUES", "WITH"].contains(cursor.keyword)
+        let isQuery = dialect.has(.mergeTables) && ["SELECT", "TABLE", "VALUES", "WITH"].contains(cursor.keyword)
         guard !outline.parents.isEmpty, !isQuery else { return }
         code.link()
         repeat { effects.join(name, to: cursor.name()) } while cursor.skip(symbol: ",")
@@ -95,9 +95,9 @@ extension ScriptSurvey {
         if statement.kind == "OWNED" { note(statement, .deletions, "deletes everything that the user has in the database.") }
         guard !Self.kindsOfServer.contains(statement.kind) else { return }
         if subject.hasMoreNames(in: statement.outline) { note(statement, .deletions, "deletes more things than this app reads.") }
-        let cascades = dialect == .postgres && statement.outline.cascades
+        let cascades = dialect.has(.cascade) && statement.outline.cascades
         if statement.kind == "SCHEMA" {
-            guard dialect == .postgres else { return }
+            guard dialect.has(.schemas) else { return }
             for name in subject.names {
                 let what = cascades ? "deletes the schema with everything that it has." : "deletes the schema, which has to be empty by then."
                 add("\(subject.summary(of: name).forDisplay) \(what)", about: .deletions, statement)
@@ -116,7 +116,7 @@ extension ScriptSurvey {
         var first = TokenCursor(Array(rest.prefix { !$0.isSymbol(",") }), dialect: dialect)
         _ = first.skip(symbol: "*")
         // MariaDB
-        if dialect == .mysql { if first.skip("WAIT") { first.advance() } else { _ = first.skip("NOWAIT") } }
+        if dialect.has(.alterWaits) { if first.skip("WAIT") { first.advance() } else { _ = first.skip("NOWAIT") } }
         let actions = [first] + outline.laterActions.map { TokenCursor($0, dialect: dialect) }
         guard Self.relationKinds.contains(statement.kind) else {
             // `ALTER FUNCTION a (b) RENAME TO c`, `ALTER TYPE a SET SCHEMA b`
@@ -131,13 +131,13 @@ extension ScriptSurvey {
 
         let isOwn = effects.hasCreated(statement.subject.name)
         for action in actions { follow(action, of: statement, isOwn) }
-        if dialect == .mysql { followParents(statement) }
+        if dialect.has(.mergeTables) { followParents(statement) }
         if outline.hasMoreActions, !isOwn || !outline.words.isDisjoint(with: ["ATTACH", "CONVERT", "EXCHANGE", "INHERIT", "RENAME"]) {
             isDestructive = true
             moveEverything()
             note(statement, .deletions, "makes more changes than this app reads.")
         }
-        if dialect == .postgres, !isOwn, outline.cascades, outline.words.contains("DROP") {
+        if dialect.has(.cascade), !isOwn, outline.cascades, outline.words.contains("DROP") {
             note(statement, .deletions, "also deletes everything that depends on what it drops, because of its CASCADE.")
         }
     }
@@ -155,18 +155,27 @@ extension ScriptSurvey {
         if action.keyword == "RENAME" || action.skip("SET", "SCHEMA") {
             effects.forget(name)
             code.link()
-        } else if dialect == .mysql, action.keyword == "EXCHANGE" {
+        } else if dialect.has(.partitionActions), action.keyword == "EXCHANGE" {
             isDestructive = true
             moveEverything()
             return note(statement, .deletions, "exchanges its rows with the ones of another table.")
-        } else if dialect == .mysql ? action.skip("CONVERT", "TABLE") : action.skip("ATTACH", "PARTITION") {
+        } else if skipPartitionToJoin(&action) {
             return follow(joinOf: action.name(), to: name, statement)
-        } else if dialect == .postgres, action.skip("INHERIT") {
+        } else if dialect.has(.inheritance), action.skip("INHERIT") {
             return follow(joinOf: name, to: action.name(), statement)
         }
         guard !isOwn, !noteLoss(&action, statement), !keepsData(action) else { return }
         isDestructive = true
         note(statement, .deletions, "changes a \(statement.kind.lowercased()) that can be there before the restore, which can lose data or break what uses it.")
+    }
+
+    /// `CONVERT TABLE a TO PARTITION p` of MariaDB, and `ATTACH PARTITION a`. The name of the table comes next.
+    private func skipPartitionToJoin(_ action: inout TokenCursor) -> Bool {
+        switch dialect {
+        case .postgres: action.skip("ATTACH", "PARTITION")
+        case .mysql: action.skip("CONVERT", "TABLE")
+        case .sqlite, .bigquery: false
+        }
     }
 
     /// The rows of a table are also of another one, and go away with it.
@@ -185,7 +194,7 @@ extension ScriptSurvey {
         let count = action.count
         func isNext(_ words: String...) -> Bool { action.keyword.map(words.contains) ?? false }
         if action.skip("ALTER") {
-            if dialect == .mysql, isNext("CHECK", "CONSTRAINT", "INDEX") { return true }
+            if dialect.has(.alterChecks), isNext("CHECK", "CONSTRAINT", "INDEX") { return true }
             _ = action.skip("COLUMN")
             guard !action.name().isEmpty else { return false }
             if action.skip("DROP") { return isNext("DEFAULT", "IDENTITY") || action.skip("NOT", "NULL") }
@@ -204,13 +213,15 @@ extension ScriptSurvey {
             if isNext("DISABLE", "ENABLE") { action.advance(); return isNext("KEYS") && count == 2 }
             // Alone, it is one more name of the action before it, as in `DROP PARTITION a, b`.
             return isNext("ALGORITHM", "AUTO_INCREMENT", "LOCK") && count <= 3 || count == 1
+        // Their dumps alter nothing.
+        case .sqlite, .bigquery: return false
         }
     }
 
     /// One action of an `ALTER TABLE`, if it takes away values. `pg_dump --clean` drops constraints, defaults and identities, which do not.
     /// - Returns: Whether it is one that drops something.
     private mutating func noteLoss(_ cursor: inout TokenCursor, _ statement: Statement) -> Bool {
-        if dialect == .mysql, cursor.skip("TRUNCATE", "PARTITION") || cursor.skip("DROP", "PARTITION") {
+        if dialect.has(.partitionActions), cursor.skip("TRUNCATE", "PARTITION") || cursor.skip("DROP", "PARTITION") {
             isDestructive = true
             note(statement, .deletions, "deletes the rows of some of its partitions.")
             return true
@@ -225,11 +236,16 @@ extension ScriptSurvey {
         return true
     }
 
-    /// What follows a `DROP` without `COLUMN`. In Postgres, all but one of these words can be the name of a column.
+    /// What follows a `DROP` without `COLUMN`.
     private func isOtherThanColumn(_ cursor: TokenCursor) -> Bool {
         var cursor = cursor
-        if dialect == .postgres { return cursor.keyword == "CONSTRAINT" }
-        return cursor.skip(anyOf: ["CHECK", "CONSTRAINT", "FOREIGN", "INDEX", "KEY", "PRIMARY"]) || cursor.skip("PERIOD", "FOR") || cursor.skip("SYSTEM", "VERSIONING")
+        switch dialect {
+        // The other words can be the name of a column.
+        case .postgres: return cursor.keyword == "CONSTRAINT"
+        case .mysql:
+            return cursor.skip(anyOf: ["CHECK", "CONSTRAINT", "FOREIGN", "INDEX", "KEY", "PRIMARY"]) || cursor.skip("PERIOD", "FOR") || cursor.skip("SYSTEM", "VERSIONING")
+        case .sqlite, .bigquery: return false
+        }
     }
 
     // MARK: Functions
@@ -257,7 +273,7 @@ extension ScriptSurvey {
 
     /// Whether the functions that it names can run in the restore. The ones of a view run when something else reads it.
     private func canCall(_ statement: Statement) -> Bool {
-        if dialect == .mysql, Self.isStored(statement.kind) { return false }
+        if dialect.has(.storedRoutines), Self.isStored(statement.kind) { return false }
         return switch statement.verb {
         case "CREATE": statement.kind != "LANGUAGE"
         case "ALTER": statement.kind == "DOMAIN" || Self.relationKinds.contains(statement.kind)
@@ -270,7 +286,7 @@ extension ScriptSurvey {
     ]
 
     private mutating func followCall(_ statement: Statement) {
-        guard dialect == .postgres, let function = statement.subject.name.last else { return }
+        guard dialect.has(.callsInDumps), let function = statement.subject.name.last else { return }
         let outline = statement.outline
         switch function {
         case "set_config":

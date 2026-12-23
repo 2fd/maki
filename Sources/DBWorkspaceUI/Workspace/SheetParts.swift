@@ -31,7 +31,7 @@ struct SheetHeader<Accessory: View>: View {
             Text(title).font(.system(size: 15, weight: .semibold)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: Spacing.small) {
                 EnvironmentBadge(connection.environment)
-                Text([connection.name, database.map(connection.engine.databaseTitle)].compactMap(\.self).joined(separator: " › ")).lineLimit(1).truncationMode(.middle)
+                Text(connection.path(to: database)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: Spacing.medium)
                 accessory.foregroundStyle(Palette.textSecondary)
             }

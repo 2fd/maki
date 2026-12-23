@@ -19,6 +19,20 @@ struct ActivityItem: Identifiable, Hashable, Sendable {
     var reason: String? { details?.reason }
     var isSchemaRequest: Bool { kind == .schema }
     var transfer: ActivityDetails.Transfer? { details?.transfer }
+    /// Entries of older versions only have the engine.
+    var service: ServiceKind? { details?.service.flatMap(ServiceKind.init) ?? entry.engine?.serviceKind }
+    /// As in `ServiceKind`: `Cloudflare D1`, where the engine is only SQLite.
+    var serviceName: String? { service?.displayName }
+    /// What a statement read and what it was going to cost, where the service charges for it.
+    var usageFacts: [(label: String, value: String)] {
+        guard let usage = details?.usage else { return [] }
+        return (usage.estimate.map { CostContent($0).facts } ?? []) + [
+            usage.rowsRead.map { ("Rows read", $0.formatted()) },
+            usage.bytesRead.map { ("Data read", ByteText.size($0)) },
+            // Less than what the service charges at least, or an answer that it already had. Without a word, it would be what was read.
+            usage.bytesBilled.map { $0 == usage.bytesRead ? nil : ("Charged as", ByteText.size($0)) } ?? usage.bytesRead.map { _ in ("Charged as", "Unknown") },
+        ].compactMap(\.self)
+    }
     /// What a dump or a restore left out.
     var warnings: [String] { transfer?.warnings ?? [] }
     /// The others say what was asked in words of the app.
@@ -88,11 +102,10 @@ struct ActivityItem: Identifiable, Hashable, Sendable {
         case .succeeded where !warnings.isEmpty: "You approved it and it ran, with \(warnings.count == 1 ? "1 warning" : "\(warnings.count.formatted()) warnings")."
         case .succeeded: "You approved it and it ran."
         case .failed where !wasApproved: "It failed before you were asked. It didn’t run."
-        case .failed where kind == .restore && entry.engine.map { $0 != .postgres } == true: "You approved it, but it failed. \(entry.engine?.displayName ?? "") can’t undo a restore, so part of it may be in the database."
+        case .failed where kind == .restore: "You approved it, but it failed." + (service?.failedRestore.map { " \($0)" } ?? "")
         case .failed: "You approved it, but it failed."
         case .cancelled where wasStopped && kind == .restore:
-            "You approved it, and then you stopped it. " + (entry.engine.map { $0 == .postgres } != false ? "PostgreSQL undid it, unless the file has statements that don’t work inside a transaction."
-                : "\(entry.engine?.displayName ?? "") can’t undo a restore, so part of it may be in the database.")
+            "You approved it, and then you stopped it." + (service.map { " \($0.stoppedRestore)" } ?? "")
         case .cancelled where wasStopped: "You approved it, and then you stopped it. Nothing was saved."
         case .cancelled where wasApproved: "You approved it, but the requester left before it ran."
         case .cancelled: "The requester left before you answered."
@@ -113,6 +126,7 @@ struct ActivityItem: Identifiable, Hashable, Sendable {
         case .connectionChanged: "the connection changed"
         case .agentAccessPaused: "agent access was paused"
         case .appLocked: "\(AppIdentity.appName) was locked"
+        case .termsChanged: "what you were told about it changed"
         default: "it was stopped"
         }
     }
@@ -128,6 +142,7 @@ struct ActivityItem: Identifiable, Hashable, Sendable {
         case .agentAccessPaused: "Agent access was paused."
         case .appLocked: "\(AppIdentity.appName) was locked."
         case .approvalMismatch: "The approval was for another request."
+        case .termsChanged: "What you were told about it changed."
         }
     }
 

@@ -4,29 +4,32 @@ actor DemoSQLSession: DemoSession {
     nonisolated let engine: Engine
     nonisolated let purpose: SessionPurpose
     nonisolated let link: DemoLink
+    private let place: DemoPlace
     private let server: DemoServer<DemoDatabase>
     private var database: String
 
-    init(engine: Engine, purpose: SessionPurpose, link: DemoLink, server: DemoServer<DemoDatabase>) {
-        self.engine = engine
+    init(_ config: ConnectionConfig, purpose: SessionPurpose, link: DemoLink, server: DemoServer<DemoDatabase>) {
+        engine = config.engine
         self.purpose = purpose
         self.link = link
         self.server = server
+        place = DemoPlace(config, purpose)
         database = server.home
     }
 
-    var serverInfo: ServerInfo { .demo(engine) }
-    var currentDatabase: String? { database }
+    var serverInfo: ServerInfo { place.serverInfo }
+    var readOnlyGuarantee: ReadOnlyGuarantee { purpose.isReadOnly ? place.guarantee : .unchecked }
+    var currentDatabase: String? { place.hasDatabases ? database : nil }
 
     func execute(_ text: String, options: ExecuteOptions) async throws -> [ResultSet] {
         try await link.send(.execute, timeout: options.timeout)
-        return try server.read(database) { try DemoExecution(database: $0, isReadOnly: purpose.isReadOnly).run(text) }
-            .map { $0.finished(rowLimit: options.rowLimit) }
+        return try server.read(database) { try DemoExecution(database: $0, place: place, isReadOnly: purpose.isReadOnly).run(text) }
+            .map { place.result($0).finished(rowLimit: options.rowLimit) }
     }
 
     func listDatabases() async throws -> [String] {
         try await link.send(.listDatabases)
-        return server.names
+        return place.hasDatabases ? server.names : []
     }
 
     func useDatabase(_ name: String) async throws {
@@ -52,7 +55,7 @@ actor DemoSQLSession: DemoSession {
 
     func browse(_ request: BrowseRequest) async throws -> ResultSet {
         try await link.send(.browse)
-        return try server.read(database) { try $0.browse(request) }.finished()
+        return place.result(try server.read(database) { try $0.browse(request) }).finished()
     }
 
     func count(_ object: ObjectRef, filter: RowFilter) async throws -> RowCount {
@@ -71,4 +74,7 @@ actor DemoSQLSession: DemoSession {
             try database.apply(changes)
         }
     }
+
+    /// For what a service knows about a statement before it runs.
+    func read<Result: Sendable>(_ body: @Sendable (DemoDatabase) throws -> Result) throws -> Result { try server.read(database, body) }
 }

@@ -5,18 +5,19 @@ extension SQLAnalyzer {
     /// Checks the call that starts at `index`, if there is one. Any name before a parenthesis counts, whatever is between them, but
     /// not after `AS`: there it is an alias, as in `AS http_logs(path, status)`, or the type of a `CAST`.
     mutating func checkFunction(at index: Int) {
+        if dialect.has(.functionPaths) { return checkPathFunction(at: index) }
         guard isSymbol("(", index + 1), isName(index), !declaredNames.contains(index), keyword(index - 1) != "AS",
               let exactName = tokens[index].name(in: dialect) else { return }
         let name = exactName.lowercasedASCII
-        // MySQL 5.7 finds functions ignoring accents: `SLÉEP(9)`.
-        if dialect == .mysql, name.utf8.contains(where: { $0 >= 0x80 }) {
+        // MySQL 5.7: `SLÉEP(9)`.
+        if dialect.has(.unaccentedFunctionNames), name.utf8.contains(where: { $0 >= 0x80 }) {
             return result.refuse("Function names with letters outside ASCII are not allowed.", kind: .unknown)
         }
         let isQualified = isSymbol(".", index - 1)
         let schema = isQualified && isName(index - 2) ? tokens[index - 2].name(in: dialect)?.lowercasedASCII : nil
         let displayName = [schema, exactName].compactMap { $0 }.joined(separator: ".")
 
-        let catalog = FunctionCatalog.of(dialect)
+        let catalog = dialect.functions
         if let effect = catalog.effect(of: name, schema: schema) {
             let message = "\(printable(displayName))() \(effect.message)"
             result.refuse(canBeAlias(index) ? "\(message) If it is an alias, write AS before it." : message, kind: effect.kind)
@@ -26,11 +27,10 @@ extension SQLAnalyzer {
         }
         if isQualified {
             // Users can create a function with the name of a known one in any other schema.
-            guard dialect == .postgres, schema == "pg_catalog", catalog.safe.contains(exactName) else { return result.noteUnknownFunction(displayName) }
+            guard let schema, schema == catalog.systemSchema, catalog.safe.contains(exactName) else { return result.noteUnknownFunction(displayName) }
             return
         }
-        // In PostgreSQL, `"LOWER"` is not the built-in function.
-        if catalog.safe.contains(dialect == .postgres ? exactName : name) || isSyntax(at: index) { return }
+        if catalog.safe.contains(dialect.has(.exactFunctionNames) ? exactName : name) || isSyntax(at: index) { return }
         result.noteUnknownFunction(displayName)
     }
 
@@ -42,10 +42,10 @@ extension SQLAnalyzer {
 
     /// True when the name is a keyword or an alias. The function was already looked up in the list of refused ones, so a mistake
     /// here can only lose a warning.
-    private func isSyntax(at index: Int) -> Bool {
+    func isSyntax(at index: Int) -> Bool {
         let previous = keyword(index - 1)
         if let word = keyword(index) {
-            if Self.wordsBeforeParenthesis.contains(word) || (dialect == .mysql && Self.mysqlWordsBeforeParenthesis.contains(word)) { return true }
+            if Self.wordsBeforeParenthesis.contains(word) || dialect.functions.syntaxWords.contains(word) { return true }
             if let expected = Self.contextualWords[word], let previous, expected.contains(previous) { return true }
         }
         if previous == "ORDINALITY" || isSymbol("::", index - 1) { return true }
@@ -58,9 +58,6 @@ extension SQLAnalyzer {
     private static let wordsBeforeParenthesis = words("""
         ALL AND ANY ARRAY AS ASC BETWEEN BY CASE COLLATE CROSS DEFAULT DESC DISTINCT ELSE EXCEPT EXISTS FROM GROUP HAVING ILIKE IN INTERSECT INTERVAL
         INTO IS JOIN LATERAL LIKE LIMIT NOT OFFSET ON ONLY OR RETURNING ROW SELECT SET SOME SYMMETRIC THEN TO UNION USING VALUES VARIADIC WHEN WHERE
-        """)
-    private static let mysqlWordsBeforeParenthesis = words("""
-        BINARY DISTINCTROW DIV ESCAPE INDEX KEY MATCH OF PARTITION REGEXP RLIKE STRAIGHT_JOIN XOR
         """)
     /// Words that are not reserved: syntax only after one of these.
     private static let contextualWords: [String: Set<String>] = [

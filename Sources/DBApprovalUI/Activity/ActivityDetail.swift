@@ -29,10 +29,11 @@ struct ActivityDetail: View {
                 VStack(alignment: .leading, spacing: 0) {
                     row("Requester", item.requester.map { $0.chain ?? $0.name } ?? "Unknown")
                     if let folder = item.requester?.folder { row("Folder", folder) }
-                    row("Connection", [item.entry.connectionName, item.entry.engine?.displayName].compactMap(\.self).joined(separator: " · "))
+                    row("Connection", [item.entry.connectionName, item.serviceName].compactMap(\.self).joined(separator: " · "))
                     if let database = item.entry.database { row("Database", database.revealedName) }
                     row("Date", item.entry.date.formatted(date: .abbreviated, time: .standard))
                     if let duration = item.duration { row("Duration", duration) }
+                    ForEach(item.usageFacts, id: \.label) { row($0.label, $0.value) }
                     if let result = item.result { row("Result", result) }
                 }
             }

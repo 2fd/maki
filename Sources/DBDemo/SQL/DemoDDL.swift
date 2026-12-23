@@ -4,10 +4,27 @@ import DBCore
 struct DemoDDL {
     let dialect: SQLDialect
 
-    func statement(for table: DemoTable) -> String {
+    /// `nil` if the server does not say it: in BigQuery, the definition of a table costs a query.
+    func statement(for table: DemoTable) -> String? {
         let name = dialect.quotedName(of: table.ref)
-        guard let view = table.view else { return dialect == .postgres ? postgresTable(table, name: name) : mysqlTable(table, name: name) }
-        return "CREATE \(table.ref.kind == .materializedView ? "MATERIALIZED VIEW" : "VIEW") \(name) AS\n\(view.definition);"
+        if let view = table.view { return "CREATE \(table.ref.kind == .materializedView ? "MATERIALIZED VIEW" : "VIEW") \(name) AS\n\(view.definition);" }
+        return switch dialect {
+        case .postgres: postgresTable(table, name: name)
+        case .mysql: mysqlTable(table, name: name)
+        case .sqlite: sqliteTable(table, name: name)
+        case .bigquery: nil
+        }
+    }
+
+    private func sqliteTable(_ table: DemoTable, name: String) -> String {
+        let key = table.columnInfos.filter(\.isPrimaryKey).map(\.name)
+        let columns = table.columnInfos.map { column in
+            "\(quoted(column.name)) \(column.typeName)" + (key == [column.name] ? " PRIMARY KEY" : column.isNullable ? "" : " NOT NULL")
+                + (column.defaultValue.map { " DEFAULT \($0)" } ?? "")
+        }
+        let body = (columns + (key.count > 1 ? ["PRIMARY KEY (\(list(key)))"] : []) + table.foreignKeys.map(constraint)).map { "  \($0)" }.joined(separator: ",\n")
+        let indexes = table.indexes.filter { !$0.isPrimary }.map { "CREATE \($0.isUnique ? "UNIQUE " : "")INDEX \(quoted($0.name)) ON \(name) (\(list($0.columns)));" }
+        return (["CREATE TABLE \(name) (\n\(body)\n);"] + indexes).joined(separator: "\n")
     }
 
     private func postgresTable(_ table: DemoTable, name: String) -> String {

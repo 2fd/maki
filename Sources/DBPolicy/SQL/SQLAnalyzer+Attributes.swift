@@ -5,7 +5,7 @@ import DBLanguage
 /// the row of a function in `FROM` that returns one value: `SELECT s.pg_sleep FROM generate_series(5, 5) s`.
 extension SQLAnalyzer {
     mutating func checkAttributes(from start: Int) {
-        guard dialect == .postgres else { return }
+        guard dialect.has(.attributeCalls) else { return }
         let rows = RowNames(in: self, from: start)
         // Names that belong to a value, so that the whole of `(a).b.c` does.
         var attributes: Set<Int> = []
@@ -14,7 +14,7 @@ extension SQLAnalyzer {
             let isOfValue = isSymbol(")", owner) || isSymbol("]", owner) || tokens[owner].kind == .parameter || attributes.contains(owner)
             if isOfValue { attributes.insert(index) }
             guard !isSymbol("(", index + 1), let name = tokens[index].name(in: dialect) else { continue }
-            let catalog = FunctionCatalog.of(dialect)
+            let catalog = dialect.functions
             if let effect = catalog.effect(of: name.lowercasedASCII, schema: nil) {
                 if !isOfValue, let row = tokens[owner].name(in: dialect), rows.isColumn(name, of: row) || (isWrite && Self.rowsOfWrites.contains(row)) { continue }
                 let message = "“.\(printable(name))” can call a function that \(effect.message)"

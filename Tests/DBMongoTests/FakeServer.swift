@@ -2,6 +2,7 @@ import DBCore
 import DBLanguage
 import Foundation
 import Network
+import Security
 import Synchronization
 @testable import DBMongo
 
@@ -34,10 +35,12 @@ final class FakeServer: Sendable {
     let port: Int
     var endpoint: HostPort { HostPort(host: "127.0.0.1", port: port) }
     /// Without the handshake, which every connection repeats.
-    var commands: [MongoDocument] { requests.filter { !["isMaster", "buildInfo", "saslStart", "saslContinue"].contains($0.name) }.map(\.command) }
+    var commands: [MongoDocument] { requests.filter { !["isMaster", "hello", "buildInfo", "saslStart", "saslContinue", "authenticate", "connectionStatus"].contains($0.name) }.map(\.command) }
     var requests: [Request] { shared.log.withLock { $0 } }
     var protocolErrors: [String] { shared.errors.withLock { $0 } }
     var connectionCount: Int { shared.connections.withLock { $0.count } }
+    /// In DER, the ones that clients showed.
+    var clientCertificates: [Data] { shared.certificates.withLock { $0 } }
 
     private let listener: NWListener
     private let shared: Shared
@@ -46,12 +49,15 @@ final class FakeServer: Sendable {
         let log = Mutex<[Request]>([])
         let errors = Mutex<[String]>([])
         let connections = Mutex<[NWConnection]>([])
+        let certificates = Mutex<[Data]>([])
     }
 
-    init(_ handler: @escaping Handler) async throws {
-        let parameters = NWParameters(tls: nil)
+    /// - Parameter identity: With one, the server uses TLS and asks for a certificate. Any one is good.
+    init(identity: SecIdentity? = nil, _ handler: @escaping Handler) async throws {
+        let shared = Shared(), queue = DispatchQueue(label: "FakeServer")
+        let parameters = NWParameters(tls: identity.map { Self.tls($0, shared, queue) })
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
-        let listener = try NWListener(using: parameters), shared = Shared(), queue = DispatchQueue(label: "FakeServer")
+        let listener = try NWListener(using: parameters)
         listener.newConnectionHandler = { connection in
             let index = shared.connections.withLock { $0.append(connection); return $0.count - 1 }
             connection.start(queue: queue)
@@ -74,6 +80,19 @@ final class FakeServer: Sendable {
         self.listener = listener
         self.shared = shared
         Self.running.withLock { $0.append(self) }
+    }
+
+    private static func tls(_ identity: SecIdentity, _ shared: Shared, _ queue: DispatchQueue) -> NWProtocolTLS.Options {
+        let options = NWProtocolTLS.Options()
+        guard let identity = sec_identity_create(identity) else { return options }
+        sec_protocol_options_set_local_identity(options.securityProtocolOptions, identity)
+        sec_protocol_options_set_peer_authentication_required(options.securityProtocolOptions, true)
+        sec_protocol_options_set_verify_block(options.securityProtocolOptions, { _, trust, complete in
+            let chain = SecTrustCopyCertificateChain(sec_trust_copy_ref(trust).takeRetainedValue()) as? [SecCertificate] ?? []
+            shared.certificates.withLock { $0 = chain.map { SecCertificateCopyData($0) as Data } }
+            complete(!chain.isEmpty)
+        }, queue)
+        return options
     }
 
     /// Servers live until the tests end: a session does not keep its server.

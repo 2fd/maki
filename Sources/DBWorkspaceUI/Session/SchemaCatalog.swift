@@ -14,13 +14,15 @@ struct Loadable<Value: Sendable>: Sendable {
 @MainActor @Observable
 final class SchemaCatalog {
     private(set) var databases: [String] = []
-    /// Only PostgreSQL has them.
+    /// Of PostgreSQL, and the datasets of BigQuery.
     private(set) var schemas: [String] = []
     private(set) var schema: String?
     /// Tables, views and collections of `schema`.
     private(set) var objects = Loadable<[ObjectInfo]>()
     /// What the other schemas have, for Open Quickly. Empty until somebody asks for it, because the sidebar must not wait for it.
     private var everything = Loadable<[ObjectInfo]>()
+    /// The one that the connection names, to start in it.
+    @ObservationIgnored var usualSchema: @MainActor () -> String? = { nil }
     /// Somebody asked before the list of schemas arrived.
     @ObservationIgnored private var isElsewhereWanted = false
     @ObservationIgnored private var structures: [ObjectRef: ObjectStructure] = [:]
@@ -131,7 +133,7 @@ final class SchemaCatalog {
             guard !Task.isCancelled else { return }
             self.schemas = schemas
             if isElsewhereWanted, !schemas.isEmpty { loadObjectsElsewhere() }
-            if schema == nil || !schemas.contains(schema ?? "") { schema = Self.preferredSchema(schemas) }
+            if schema == nil || !schemas.contains(schema ?? "") { schema = preferredSchema(schemas) }
             let objects = try await link.read { [schema] in try await $0.listObjects(schema: schema) }
             guard !Task.isCancelled else { return }
             self.objects = Loadable(value: objects.sorted { $0.ref.name.localizedStandardCompare($1.ref.name) == .orderedAscending })
@@ -141,11 +143,11 @@ final class SchemaCatalog {
             objects.failure = Failure(error)
             guard case .connected = link.status else { return }
         }
-        // Last, because the list of tables is what the user waits for. Without permission to list them, the current one is enough.
+        // Last, because the list of tables is what the user waits for. Without permission to list them, the current one is enough. A service has none.
         let databases = try? await link.read { try await $0.listDatabases() }
         guard !Task.isCancelled else { return }
         self.databases = databases ?? self.databases
     }
 
-    private static func preferredSchema(_ schemas: [String]) -> String? { schemas.contains("public") ? "public" : schemas.first }
+    private func preferredSchema(_ schemas: [String]) -> String? { [usualSchema(), "public"].compactMap(\.self).first(where: schemas.contains) ?? schemas.first }
 }

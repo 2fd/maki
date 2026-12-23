@@ -24,7 +24,7 @@ enum ForeignFile {
         if head.starts(with: "REDIS".utf8), head.dropFirst(5).prefix(4).allSatisfy({ (0x30...0x39).contains($0) }) {
             return "It is a snapshot of a Redis server (RDB). Only a server can load it, when it starts. Load it there and make a dump of that server."
         }
-        if head.starts(with: "SQLite format 3".utf8) { return "It is a database of SQLite, not a dump of a server." }
+        if isSQLiteLog(head) { return "It is a part of a database of SQLite, which SQLite writes next to it. Choose the file of the database itself." }
         // `SQLScriptReader` explains UTF-16, which has a zero in each letter.
         if head.starts(with: [0xFF, 0xFE]) || head.starts(with: [0xFE, 0xFF]) { return nil }
         if isBSON(head) {
@@ -35,7 +35,12 @@ enum ForeignFile {
         return text(head)
     }
 
-    private static let known = "It reads SQL files, the custom format of pg_dump, archives of mongodump, and .redisdump files."
+    private static let known = "It reads SQL files, database files of SQLite, the custom format of pg_dump, archives of mongodump, and .redisdump files."
+
+    /// `-wal` and `-journal`. https://www.sqlite.org/fileformat2.html
+    private static func isSQLiteLog(_ head: [UInt8]) -> Bool {
+        head.starts(with: [0x37, 0x7F, 0x06, 0x82]) || head.starts(with: [0x37, 0x7F, 0x06, 0x83]) || head.starts(with: [0xD9, 0xD5, 0x05, 0xF9, 0x20, 0xA1, 0x63, 0xD7])
+    }
 
     // MARK: Archives of files
 

@@ -12,7 +12,8 @@ enum LibpqConninfo {
     ]
 
     /// `nil` when the text is something else. Throws when it is a conninfo string with a mistake.
-    static func parse(_ text: Scalars) throws -> [(key: String, value: String)]? {
+    /// - Parameter isWhole: it is what a tool got as settings, so it does not need to say a server or a database.
+    static func parse(_ text: Scalars, isWhole: Bool = false) throws -> [(key: String, value: String)]? {
         var pairs: [(key: String, value: String)] = []
         var index = text.startIndex
         func skipBlanks() { while index < text.endIndex, text[index].isBlank { index += 1 } }
@@ -34,7 +35,7 @@ enum LibpqConninfo {
             pairs.append((key, isKeywordAssignment(in: text, at: index) ? "" : try value(in: text, at: &index)))
         }
         let locators: Set = ["host", "hostaddr", "dbname"]
-        return pairs.contains { locators.contains($0.key) } ? pairs : nil
+        return isWhole && !pairs.isEmpty || pairs.contains { locators.contains($0.key) } ? pairs : nil
     }
 
     private static func keyEnd(in text: Scalars, from start: Int) -> Int {

@@ -10,12 +10,20 @@ struct CollectionShape: Sendable {
         case timeSeries
     }
 
+    enum Indexes: Sendable {
+        case known([MongoDocument])
+        /// This user cannot read them.
+        case refused
+        /// The service has none.
+        case unavailable
+    }
+
     let name: String
     let kind: Kind
     /// `nil` when this user cannot read them.
     let options: MongoDocument?
-    /// `nil` when this user cannot read them.
-    let indexes: [MongoDocument]?
+    let indexes: Indexes
+    let product: MongoProduct
 
     static func kind(of entry: MongoDocument) -> Kind {
         switch entry["type"]?.stringValue {
@@ -25,11 +33,16 @@ struct CollectionShape: Sendable {
         }
     }
 
-    /// Only these documents can be found again by their `_id`.
-    var hasIdentity: Bool { kind == .collection }
+    /// Only these documents can be found again by their `_id`. Data Federation has no index on it, and changes nothing.
+    var hasIdentity: Bool { kind == .collection && product != .dataFederation }
 
-    /// What creates it, in mongosh syntax.
+    /// What creates it, in mongosh syntax, and what this description lacks.
     var definition: String {
+        guard product.chargesForReading else { return creation }
+        return creation + "\n// The fields are not listed: \(product.rawValue) charges for each read. Open the collection to see its documents."
+    }
+
+    private var creation: String {
         var options = options ?? [:]
         if kind == .view {
             guard self.options != nil else { return "// This user has no permission to read the definition of the view." }
@@ -40,14 +53,20 @@ struct CollectionShape: Sendable {
         options["uuid"] = nil
         var lines = self.options == nil ? ["// This user has no permission to read the options of the collection."] : []
         lines.append("db.createCollection(\(MongoshText.quoted(name))\(options.isEmpty ? "" : ", " + MongoshText.value(.document(options))))")
-        if indexes == nil { lines.append("// This user has no permission to read the indexes.") }
-        lines += (indexes ?? []).compactMap { index in
+        switch indexes {
+        case .known: break
+        case .refused: lines.append("// This user has no permission to read the indexes.")
+        case .unavailable: lines.append("// \(product.rawValue) has no indexes.")
+        }
+        lines += knownIndexes.compactMap { index in
             guard index["name"]?.stringValue != "_id_", let key = index["key"] else { return nil }
             let options = MongoDocument(index.filter { !["v", "key", "ns", "background"].contains($0.key) })
             return "\(MongoshText.collection(name)).createIndex(\(MongoshText.value(key)), \(MongoshText.value(.document(options))))"
         }
         return lines.joined(separator: "\n")
     }
+
+    var knownIndexes: [MongoDocument] { if case .known(let indexes) = indexes { indexes } else { [] } }
 }
 
 extension IndexInfo {

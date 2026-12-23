@@ -173,7 +173,8 @@ struct RestoreTests {
         let bytes = archive([("a", [note(1), note(2)]), ("b", [note(1)]), ("c", [note(1)])])
         #expect(await failure { try await restore(bytes, into: session, RestoreOptions(replacesExisting: true)) } == .server(ServerError(
             message: "you are over your space quota. Nothing is undone: at least 2 documents inserted, and 1 of 3 collections complete. "
-                + "It stopped at “b”, before the indexes and the views. What “b” had before was already dropped.", code: "AtlasError")))
+                + "It stopped at “b”, before the indexes and the views. What “b” had before was already dropped.", code: "AtlasError",
+            hint: "The cluster is full: its tier has a limit of storage. Delete documents or indexes that nobody needs, or move it to a larger tier.")))
         #expect(await database.collections == ["a": notes(1..<3), "b": [], "c": documents(0..<1)])
 
         // Nobody knows whether this one was dropped, so the message cannot say that nothing changed.

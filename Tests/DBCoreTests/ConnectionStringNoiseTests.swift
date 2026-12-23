@@ -60,13 +60,13 @@ struct ConnectionStringNoiseTests {
 
     @Test func severalConnectionStringsUseTheFirst() throws {
         let parsed = try ConnectionStringParser.parse("A=postgres://one.acme.io/a\nB=redis://two.acme.io")
-        #expect(parsed.config.primaryHost.host == "one.acme.io")
+        #expect(parsed.config.primaryHost?.host == "one.acme.io")
         #expect(note(parsed, contains: "more than one connection string"))
     }
 
     @Test func commentedLinesAreNotAnotherConnection() throws {
         let parsed = try ConnectionStringParser.parse("# A=postgres://old.acme.io/a\nA=postgres://new.acme.io/a")
-        #expect(parsed.config.primaryHost.host == "new.acme.io")
+        #expect(parsed.config.primaryHost?.host == "new.acme.io")
         #expect(!note(parsed, contains: "more than one connection string"))
     }
 
@@ -104,7 +104,7 @@ struct ConnectionStringNoiseTests {
     func libpqQuoting(_ text: String, _ password: String) throws {
         let config = try ConnectionStringParser.parse(text).config
         #expect(config.password == password)
-        #expect(config.primaryHost.host == "db.acme.io")
+        #expect(config.primaryHost?.host == "db.acme.io")
     }
 
     @Test(arguments: ["host=db.acme.io password='' user=ana", "host=db.acme.io password= user=ana"])
@@ -116,10 +116,9 @@ struct ConnectionStringNoiseTests {
         try Expected("host=::1 dbname=shop", .postgres, "[::1]:5432", database: "shop", tls: .disable).check()
         try Expected("host=db.acme.io sslmode=verify-ca sslrootcert=/tmp/ca.pem application_name='my app' target_session_attrs=any", .postgres,
                      "db.acme.io:5432", tls: .verifyCA, options: ["application_name": "my app", "target_session_attrs": "any"]).check()
-        let several = try Expected("host=a.acme.io,b.acme.io port=5433,5434", .postgres, "a.acme.io:5433", tls: .prefer).check()
-        #expect(note(several, contains: "Only the first host"))
-        let socket = try Expected("host=/tmp dbname=shop", .postgres, "localhost:5432", database: "shop", tls: .disable).check()
-        #expect(note(socket, contains: "Unix sockets"))
+        let several = try Expected("host=a.acme.io,b.acme.io port=5433,5434", .postgres, "a.acme.io:5433", "b.acme.io:5434", tls: .prefer).check()
+        #expect(!note(several, contains: "Only the first host"))
+        try Expected("host=/tmp dbname=shop", .postgres, "/tmp:5432", database: "shop", tls: .disable).check()
         let missing = try Expected("dbname=shop", .postgres, "localhost:5432", database: "shop", tls: .disable).check()
         #expect(note(missing, contains: "no host"))
     }

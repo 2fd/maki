@@ -3,6 +3,8 @@ import Foundation
 
 /// Compatible servers put their own name and version after the MySQL version that they imitate.
 enum ServerProduct {
+    static func isVitess(_ server: ServerInfo) -> Bool { server.product == "Vitess" || server.product == "PlanetScale" }
+
     static func info(version: String, comment: String) -> ServerInfo {
         func digits(_ text: some StringProtocol) -> String { String(text.prefix { $0.isASCII && ($0.isNumber || $0 == ".") }) }
         func text(after mark: String) -> Substring? { version.range(of: mark, options: .caseInsensitive).map { version[$0.upperBound...] } }

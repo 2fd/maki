@@ -74,7 +74,7 @@ import Testing
     func repeatedInputIsLinear(fragment: String) throws {
         let bytes = Data("DELIMITER $$\n".utf8) + Data(String(repeating: fragment, count: 300_000 / fragment.utf8.count).utf8)
         let elapsed = try ContinuousClock().measure {
-            for dialect in SQLDialect.allCases { _ = try ScriptContent(bytes, dialect) }
+            for dialect in [SQLDialect.postgres, .mysql] { _ = try ScriptContent(bytes, dialect) }
         }
         #expect(elapsed < .seconds(20), "\(fragment.debugDescription) took \(elapsed)")
     }

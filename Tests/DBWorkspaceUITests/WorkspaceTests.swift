@@ -374,7 +374,7 @@ struct WorkspaceTests {
         func name(_ engine: Engine, _ port: Int, usesSRV: Bool = false) -> String {
             var connection = ConnectionConfig(name: "", engine: engine, hosts: [HostPort(host: "db.example.com", port: port)])
             connection.usesSRV = usesSRV
-            return connection.serverName
+            return connection.placeName
         }
         #expect(name(.postgres, 5432) == "db.example.com")
         #expect(name(.postgres, 6432) == "db.example.com:6432")
@@ -437,7 +437,7 @@ struct WorkspaceTests {
         fixture.workspace.update(connection)
         #expect(fixture.workspace.context.prompt?.reason == .changeConnection)
         // Without an answer, the window stays where the changes belong.
-        #expect(fixture.workspace.connection.primaryHost.host == "db.example.com")
+        #expect(fixture.workspace.connection.primaryHost?.host == "db.example.com")
         #expect(fixture.workspace.connection.name == "Shop EU")
         // Nor does the old server receive the new password.
         #expect(fixture.workspace.connection.password != connection.password)
@@ -499,7 +499,7 @@ struct WorkspaceTests {
         #expect(context.prompt?.reason == .changeConnection && context.prompt?.work.changeCount == 2)
         // Saving cannot take that value.
         #expect(context.prompt?.save == nil)
-        #expect(fixture.workspace.connection.primaryHost.host == "db.example.com")
+        #expect(fixture.workspace.connection.primaryHost?.host == "db.example.com")
     }
 
     @Test func shortcutsAreNotRepeated() {

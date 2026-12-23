@@ -45,7 +45,7 @@ func drawAgents(in studio: Studio) async throws {
 }
 
 private struct DemoDirectory: ConnectionDirectory {
-    func allConnections() async throws -> [ConnectionConfig] { DemoData.connections }
+    func allConnections() async throws -> [ConnectionConfig] { DemoData.connections + DemoData.services }
 }
 
 @MainActor
@@ -84,21 +84,24 @@ private let peer = PeerIdentity(chain: [
     PeerProcess(pid: 4_003, name: AppIdentity.cliName), PeerProcess(pid: 4_002, name: "zsh"), PeerProcess(pid: 4_001, name: "claude"), PeerProcess(pid: 4_000, name: "Terminal"),
 ], workingDirectory: "/Users/ada/dev/shop-api")
 
-private func makeRequest(_ statement: String, on connection: ConnectionConfig, reason: String? = nil) -> ApprovalRequest {
-    makeRequest(.query(statement: statement), on: connection, assessment: StatementPolicy.assess(statement, engine: connection.engine), reason: reason)
+func makeRequest(_ statement: String, on connection: ConnectionConfig, reason: String? = nil, estimate: QueryEstimate? = nil, guarantee: ReadOnlyGuarantee? = nil) -> ApprovalRequest {
+    makeRequest(.query(statement: statement), on: connection, assessment: StatementPolicy.assess(statement, engine: connection.engine), reason: reason, estimate: estimate, guarantee: guarantee)
 }
 
-private func makeRequest(_ operation: AgentOperation, on connection: ConnectionConfig, assessment: StatementAssessment, reason: String?) -> ApprovalRequest {
+private func makeRequest(_ operation: AgentOperation, on connection: ConnectionConfig, assessment: StatementAssessment, reason: String?, estimate: QueryEstimate? = nil,
+                         guarantee: ReadOnlyGuarantee? = nil) -> ApprovalRequest {
     ApprovalRequest(receivedAt: .now, expiresAt: .now.addingTimeInterval(118), peer: peer, connection: connection, database: connection.database, operation: operation,
-                    access: connection.agentAccess, assessment: assessment, reason: reason, rowLimit: 1_000)
+                    access: connection.agentAccess, assessment: assessment, reason: reason, rowLimit: 1_000, estimate: estimate, guarantee: guarantee)
 }
 
 private var sampleActivity: [AuditRecord] {
-    let production = DemoData.connections[2], cache = DemoData.connections[3]
+    let production = DemoData.connections[2], cache = DemoData.connections[3], edge = DemoData.services[1], warehouse = DemoData.services[4]
     func record(_ minutes: Double, _ connection: ConnectionConfig, _ operation: AgentOperation, _ outcome: AuditOutcome, reason: String? = nil, duration: TimeInterval? = 0.042,
-                transfer: AgentTransfer? = nil) -> AuditRecord {
-        AuditRecord(id: UUID(), date: .now.addingTimeInterval(-minutes * 60), peer: peer, connectionID: connection.id, connectionName: connection.name, database: connection.database, operation: operation,
+                transfer: AgentTransfer? = nil, usage: AuditRecord.Usage? = nil) -> AuditRecord {
+        var record = AuditRecord(id: UUID(), date: .now.addingTimeInterval(-minutes * 60), peer: peer, connectionID: connection.id, connectionName: connection.name, database: connection.database, operation: operation,
                     reason: reason, outcome: outcome, duration: duration, transfer: transfer)
+        record.usage = usage
+        return record
     }
     let dump = AgentTransfer(path: "/Users/ada/dev/shop-api/orders.dump", format: .postgresCustom, bytes: 4_213_977, objects: 1, items: 48_210, warnings: ["The table “public.refunds” was left out: permission denied."])
     return [
@@ -109,6 +112,9 @@ private var sampleActivity: [AuditRecord] {
                reason: "Copy the orders, to reproduce the bug of the discounts.", duration: 12.4, transfer: dump),
         record(12, production, .query(statement: "SELECT totl FROM orders"), .failed(message: "column \"totl\" does not exist (42703)")),
         record(11, production, .schema(object: "public.orders"), .succeeded(rows: 18)),
+        record(5, edge, .query(statement: "SELECT count(*) FROM users"), .succeeded(rows: 1), usage: .init(rowsRead: 184_220)),
+        record(3, warehouse, .query(statement: "SELECT status, count(*) FROM shop.orders GROUP BY status"), .succeeded(rows: 4), duration: 2.1,
+               usage: .init(estimate: DemoData.estimateWithCost, bytesRead: 11 << 30, bytesBilled: 11 << 30)),
         record(1, production, .query(statement: "SELECT status, count(*) FROM orders GROUP BY status"), .succeeded(rows: 4), reason: "Comparing this week with the last one."),
     ]
 }

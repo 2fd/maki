@@ -12,15 +12,18 @@ public struct DumpService: DumpProviding {
     private let sessions: any SessionProviding
     private let tools: PostgresTools
     private let space: DiskSpace
+    /// For the private copies of database files.
+    private let folder: URL
 
     /// - Parameter sessions: The provider of the rest of the app, so that dumps share its SSH tunnels. Its sessions have to conform to
     ///   `DumpingSession` when the ones of the driver do.
     public init(sessions: any SessionProviding) { self.init(sessions: sessions, tools: PostgresTools(), space: DiskSpace()) }
 
-    init(sessions: any SessionProviding, tools: PostgresTools, space: DiskSpace) {
+    init(sessions: any SessionProviding, tools: PostgresTools, space: DiskSpace, folder: URL = FileManager.default.temporaryDirectory) {
         self.sessions = sessions
         self.tools = tools
         self.space = space
+        self.folder = folder
     }
 
     // MARK: Before anything is asked
@@ -29,13 +32,14 @@ public struct DumpService: DumpProviding {
     /// `dump` says it.
     @concurrent
     public func availability(of format: DumpFormat, for config: ConnectionConfig) async -> DumpAvailability {
-        do { try Self.check(format, for: config.engine) } catch { return .unavailable(error.localizedDescription) }
+        do { try Self.check(format, for: config) } catch { return .unavailable(error.localizedDescription) }
         return config.engine == .postgres ? await tools.availability() : .available
     }
 
     /// Only an archive of PostgreSQL needs a tool, `pg_restore`. The app restores the other files by itself.
     @concurrent
     public func availability(restoring file: FileDescriptor, for config: ConnectionConfig) async -> DumpAvailability {
+        if let reason = config.engine.missingDumpsReason { return .unavailable(reason) }
         guard config.engine == .postgres, let input = try? DumpReader(file), (try? PostgresArchive.isArchive(input)) == true else { return .available }
         return await PostgresArchive.availability(of: input, tools: tools)
     }
@@ -48,7 +52,7 @@ public struct DumpService: DumpProviding {
             let position = lseek(file.rawValue, 0, SEEK_CUR)
             // The tools of PostgreSQL move it.
             defer { if position >= 0 { lseek(file.rawValue, position, SEEK_SET) } }
-            return try await DumpFile(file).inspect(tools: tools)
+            return try await DumpFile(file).inspect(tools: tools, folder: folder)
         }
     }
 
@@ -57,7 +61,7 @@ public struct DumpService: DumpProviding {
     @concurrent
     public func dump(_ request: DumpRequest, of config: ConnectionConfig, to file: FileDescriptor, progress: @escaping DumpProgressHandler) async throws -> DumpReport {
         try await Self.withKnownErrors {
-            try Self.check(request.format, for: config.engine)
+            try Self.check(request.format, for: config)
             try Self.checkDatabase(of: config)
             guard file.isRegularFile else { throw DBError.file("A dump can only be written to a regular file.") }
             progress(DumpProgress(current: "Connecting"))
@@ -74,11 +78,12 @@ public struct DumpService: DumpProviding {
     @concurrent
     public func restore(_ file: FileDescriptor, into config: ConnectionConfig, options: RestoreOptions, progress: @escaping DumpProgressHandler) async throws -> DumpReport {
         try await Self.withKnownErrors {
+            if let reason = config.engine.missingDumpsReason { throw DBError.unsupported(reason) }
             try Self.checkDatabase(of: config)
             let source = try DumpFile(file)
             progress(DumpProgress(current: "Checking the file", totalBytes: source.input.size))
             // Not the inspection that somebody showed before: what the file is, is decided by the bytes that go to the server.
-            let inspection = try await source.inspect(for: config.engine, tools: tools)
+            let inspection = try await source.inspect(for: config, tools: tools, folder: folder)
             progress(DumpProgress(current: "Connecting", totalBytes: source.input.size))
             return try await withSession(for: config, isReadOnly: false) { session in
                 try await session.restore(inspection, from: source.input, options: options, progress: progress)
@@ -103,19 +108,16 @@ public struct DumpService: DumpProviding {
 
     // MARK: Checks
 
-    private static func check(_ format: DumpFormat, for engine: Engine) throws(DBError) {
-        let formats = DumpFormat.supported(by: engine)
-        guard !formats.isEmpty else {
-            throw .unsupported("\(engine.displayName) has no dumps, because its servers do not list all their keys.")
-        }
-        guard formats.contains(format) else {
-            throw .unsupported("\(engine.displayName) has no dumps in this format, but in \(formats.map(\.nameForPeople).joined(separator: " or ")).")
+    private static func check(_ format: DumpFormat, for config: ConnectionConfig) throws(DBError) {
+        if let reason = config.engine.missingDumpsReason { throw .unsupported(reason) }
+        guard config.dumpFormats.contains(format) else {
+            throw .unsupported("\(config.serviceKind.displayName) has no dumps in this format, but in \(config.dumpFormats.map(\.nameForPeople).joined(separator: " or ")).")
         }
     }
 
     /// Without one, each server chooses a different thing, and nobody would know where a restore wrote.
     private static func checkDatabase(of config: ConnectionConfig) throws(DBError) {
-        guard config.engine == .redis || config.database?.isEmpty == false else { throw .unsupported("Choose a database first.") }
+        guard !config.hasDatabases || config.engine == .redis || config.database?.isEmpty == false else { throw .unsupported("Choose a database first.") }
     }
 
     /// Whatever fails is a `DBError`. The text of another error was not written for people, and nobody knows what it can have (CON-9).
@@ -140,6 +142,7 @@ extension DumpFormat {
         case .sql: "SQL"
         case .mongoArchive: "an archive of mongodump"
         case .redisKeys: "a .redisdump file"
+        case .sqliteDatabase: "a database file"
         }
     }
 }

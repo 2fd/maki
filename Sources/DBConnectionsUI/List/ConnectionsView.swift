@@ -20,9 +20,9 @@ public struct ConnectionsView: View {
         }
         .frame(minWidth: 720, minHeight: 420)
         .background(PasteShortcut(action: model.handlePasteShortcut))
-        .dropDestination(for: String.self) { texts, _ in
-            guard let text = texts.first else { return false }
-            model.newConnection(from: text)
+        .dropDestination(for: DroppedItem.self) { items, _ in
+            guard let item = items.first else { return false }
+            model.newConnection(from: item)
             return true
         } isTargeted: { isDropTarget = $0 }
         .overlay { if isDropTarget { DropHint() } }
@@ -52,21 +52,21 @@ extension ConnectionsModel.Question {
     var title: String {
         switch self {
         case .delete(let connection): "Delete “\(connection.name)”?"
-        case .copyWithPassword(let connection): "Copy “\(connection.name)” with its password?"
+        case .copyWithPassword(let connection): "Copy “\(connection.name)” with its \(connection.serviceKind.secretName)?"
         }
     }
 
     var message: String {
         switch self {
-        case .delete: "Its settings, password and saved queries are deleted from this Mac. The database does not change."
-        case .copyWithPassword: "Every app on this Mac can read the clipboard. The password stays there until you copy something else."
+        case .delete: "Its settings, login and saved queries are deleted from this Mac. The database does not change."
+        case .copyWithPassword(let connection): "Every app on this Mac can read the clipboard. The \(connection.serviceKind.secretName) stays there until you copy something else."
         }
     }
 
     var confirmation: String {
         switch self {
         case .delete: "Delete connection"
-        case .copyWithPassword: "Copy with password"
+        case .copyWithPassword(let connection): "Copy with \(connection.serviceKind.secretName)"
         }
     }
 
@@ -95,7 +95,7 @@ private struct BrandPanel: View {
             .controlSize(.large)
             .buttonSizing(.flexible)
             Spacer()
-            Text("Press ⌘V or drop a connection string anywhere in this window")
+            Text("Press ⌘V to paste a connection string, or drop a database file, a key or a .env file in this window")
                 .font(.system(size: 11))
                 .foregroundStyle(Palette.textSecondary)
                 .multilineTextAlignment(.center)

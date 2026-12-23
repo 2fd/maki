@@ -2,52 +2,65 @@ import DBCore
 import DBLanguage
 import Foundation
 
-/// A session with a MongoDB server or a compatible one: Atlas, DocumentDB, FerretDB.
+/// A session with a MongoDB server or a compatible one: see `MongoProduct`.
 public actor MongoSession: DatabaseSession {
     public nonisolated let engine = Engine.mongodb
     public nonisolated let purpose: SessionPurpose
     public let serverInfo: ServerInfo
 
     let link: MongoLink
+    let product: MongoProduct
     /// `test` is what mongosh uses when the connection names none.
     private(set) var database: String
 
     /// Reads of the app that should never take long, so that a server that stopped answering is noticed.
     static let metadataTimeout = Duration.seconds(30)
 
-    /// Opens one connection to `endpoint` and logs in. To find the right server first, see `MongoTopology.selectServer`.
+    /// Opens one connection to `endpoint` and logs in, and in a read-only session asks the server what the user can do. To find the right
+    /// server first, see `MongoTopology.selectServer`.
     ///
     /// - Parameters:
+    ///   - config: With the login that is for `purpose`: see `ConnectionConfig.forSession`.
     ///   - endpoint: Where to connect: a host of `config`, or the local end of a tunnel to it.
     ///   - tlsServerName: The host that the certificate must name.
+    ///   - lookUpAgain: When the servers of `config` came from DNS. The session asks it when it has to reconnect.
     public static func connect(config: ConnectionConfig, purpose: SessionPurpose, endpoint: HostPort, tlsServerName: String,
-                               connectTimeout: Duration) async throws -> MongoSession {
-        let dialer = try MongoDialer(config: config, endpoint: endpoint, tlsServerName: tlsServerName, connectTimeout: connectTimeout)
-        let link = MongoLink(dialer: dialer, connection: try await dialer.open(), purpose: purpose)
+                               connectTimeout: Duration, lookUpAgain: MongoTopology.ServerLookup? = nil) async throws -> MongoSession {
+        let dialer = try MongoDialer(config: config, purpose: purpose, endpoint: endpoint, tlsServerName: tlsServerName, connectTimeout: connectTimeout, lookUpAgain: lookUpAgain)
+        let link = MongoLink(dialer: dialer, connection: try await dialer.open())
         do {
             let build = try await link.run(timeout: connectTimeout) { try await $0.call(["buildInfo": 1], database: "admin", .first, .harmless) }
-            return MongoSession(link: link, purpose: purpose, database: config.database.flatMap { $0.isEmpty ? nil : $0 } ?? "test",
-                                serverInfo: ServerInfo(buildInfo: build, host: config.primaryHost.host))
+            let product = MongoProduct(buildInfo: build, host: config.primaryHost?.host ?? endpoint.host)
+            await link.recognize(product)
+            return MongoSession(link: link, purpose: purpose, product: product, database: config.database.flatMap { $0.isEmpty ? nil : $0 } ?? "test",
+                                serverInfo: product.information(build))
         } catch {
             await link.close()
             throw error
         }
     }
 
-    private init(link: MongoLink, purpose: SessionPurpose, database: String, serverInfo: ServerInfo) {
+    private init(link: MongoLink, purpose: SessionPurpose, product: MongoProduct, database: String, serverInfo: ServerInfo) {
         self.link = link
         self.purpose = purpose
+        self.product = product
         self.database = database
         self.serverInfo = serverInfo
     }
 
     public var currentDatabase: String? { database }
     public var isAlive: Bool { get async { await link.isAlive } }
+    /// It is of the server only when the user of this session can do nothing but read. MongoDB has no read-only sessions.
+    public var readOnlyGuarantee: ReadOnlyGuarantee { get async { await link.guarantee } }
+    /// Data Federation bills what each query reads. The session itself does no counts nor samples there.
+    public nonisolated var chargesForReading: Bool { product.chargesForReading }
     public func cancel() async { await link.cancel() }
     public func close() async { await link.close() }
 
     public func ping() async throws {
-        _ = try await link.run(timeout: Self.metadataTimeout) { try await $0.call(["ping": 1], database: "admin", .first, .harmless) }
+        // Data Federation does not document it.
+        let question: MongoDocument = product == .dataFederation ? ["buildInfo": 1] : ["ping": 1]
+        _ = try await link.run(timeout: Self.metadataTimeout) { try await $0.call(question, database: "admin", .first, .harmless) }
     }
 
     public func execute(_ text: String, options: ExecuteOptions) async throws -> [ResultSet] {
@@ -97,12 +110,13 @@ public actor MongoSession: DatabaseSession {
         return result
     }
 
+    /// Where reading has a price, this always reads every document, so it is only for when the user asks for it (ATL-3).
     public func count(_ object: ObjectRef, filter: RowFilter) async throws -> RowCount {
-        let filter = try BrowseQuery.filter(filter)
-        let command = BrowseQuery.count(object, filter: filter)
+        let filter = try BrowseQuery.filter(filter), readsDocuments = !filter.isEmpty || product.chargesForReading
+        let command = BrowseQuery.count(object, filter: filter, readsDocuments: readsDocuments)
         let database = database
         return try await link.run { operation in
-            if filter.isEmpty {
+            if !readsDocuments {
                 let reply = try await operation.call(command, database: database, .first, .harmless)
                 // For a view there are no statistics: the server runs it and counts.
                 return RowCount(value: Int(clamping: reply["n"]?.integerValue ?? 0), isEstimate: object.kind != .view)
@@ -112,22 +126,5 @@ public actor MongoSession: DatabaseSession {
             try await CommandRunner(operation: operation, database: database).forEachDocument(command) { total = $0["n"]?.integerValue ?? 0 }
             return RowCount(value: Int(clamping: total), isEstimate: false)
         }
-    }
-}
-
-private extension ServerInfo {
-    init(buildInfo: MongoDocument, host: String) {
-        let host = host.lowercased()
-        let compatible = buildInfo["ferretdb"]?.documentValue?["version"]?.stringValue ?? buildInfo["ferretdbVersion"]?.stringValue
-        let product = if compatible != nil {
-            "FerretDB"
-        } else if host.hasSuffix(".docdb.amazonaws.com") || host.hasSuffix(".docdb-elastic.amazonaws.com") {
-            "Amazon DocumentDB"
-        } else if host.hasSuffix(".mongodb.net") {
-            "MongoDB Atlas"
-        } else {
-            "MongoDB"
-        }
-        self.init(product: product, version: compatible ?? buildInfo["version"]?.stringValue ?? "unknown")
     }
 }

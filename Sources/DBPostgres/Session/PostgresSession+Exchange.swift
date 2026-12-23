@@ -57,7 +57,7 @@ extension PostgresSession {
                 case .proceed: continue
                 case .finished: break reading
                 case .reachedRowLimit:
-                    guard request.canStopEarly, connection.backendKey != nil else { continue }
+                    guard request.canStopEarly, connection.canCancel else { continue }
                     isStoppedEarly = true
                     stopAtRowLimit()
                 case .copyIn where request.rows != nil && sending == nil: sending = Task.detached { [stream = connection.stream] in await request.rows?.send(to: stream) }

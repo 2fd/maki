@@ -87,7 +87,7 @@ import Testing
         (Data([0x1F, 0x8B, 8, 0]), ["gzip", "gunzip"]), (Data("BZh91AY".utf8), ["bzip2", "bunzip2"]), (Data([0xFD, 0x37, 0x7A, 0x58, 0x5A, 0]), ["xz", "unxz"]),
         (Data([0x28, 0xB5, 0x2F, 0xFD, 4]), ["Zstandard", "zstd -d"]), (Data([0x04, 0x22, 0x4D, 0x18]), ["LZ4"]), (Data([0x50, 0x4B, 3, 4]), ["zip"]),
         (Samples.tar(of: "toc.dat"), ["tar format of pg_dump", "--format=custom"]), (Samples.tar(of: "shop.sql"), ["tar archive", "tar -xf"]),
-        (Data("REDIS0011\u{FA}\tredis-ver".utf8), ["snapshot of a Redis server"]), (Data("SQLite format 3\0".utf8), ["SQLite"]),
+        (Data("REDIS0011\u{FA}\tredis-ver".utf8), ["snapshot of a Redis server"]),
         (Data([0x16, 0, 0, 0, 0x02]) + Data("name\0".utf8) + Data([4, 0, 0, 0, 0x61, 0x6E, 0x61, 0, 0, 0, 0, 0]), ["collection", "mongodump --archive"]),
         (Data([0, 1, 2, 3, 4, 5, 6, 7]), ["not a dump"]), (Data("\n [{\"a\": 1}]".utf8), ["JSON"]), (Data(#"{"options":{},"indexes":[]}"#.utf8), ["JSON"]),
         (Data("\u{FEFF}<?xml version=\"1.0\"?>".utf8), ["XML"]), (Data([0xFF, 0xFE]) + Data("-\0-\0".utf8), ["UTF-16", "UTF-8"]), (Data(), ["empty"]),

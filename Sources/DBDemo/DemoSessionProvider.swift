@@ -32,10 +32,16 @@ public final class DemoSessionProvider: SessionProviding {
         let link = DemoLink { [self] in behavior }
         try await link.send(.connect)
         return switch server(for: config) {
-        case .sql(let server): DemoSQLSession(engine: config.engine, purpose: purpose, link: link, server: server)
+        case .sql(let server): Self.sqlSession(config, purpose, link, server)
         case .documents(let server): DemoMongoSession(purpose: purpose, link: link, server: server)
         case .keys(let server): DemoKeyValueSession(engine: config.engine, purpose: purpose, link: link, server: server)
         }
+    }
+
+    /// Only BigQuery can say what a statement will cost.
+    private static func sqlSession(_ config: ConnectionConfig, _ purpose: SessionPurpose, _ link: DemoLink, _ server: DemoServer<DemoDatabase>) -> any DatabaseSession {
+        let session = DemoSQLSession(config, purpose: purpose, link: link, server: server)
+        return config.engine == .bigquery ? DemoWarehouseSession(session, config) : session
     }
 
     private func server(for config: ConnectionConfig) -> Server {
@@ -53,6 +59,8 @@ public final class DemoSessionProvider: SessionProviding {
         switch engine {
         case .postgres: .sql(DemoServer(home: database ?? "shop", data: DemoShop.database(.postgres), empty: ["postgres"], DemoDatabase(dialect: .postgres)))
         case .mysql: .sql(DemoServer(home: database ?? "shop", data: DemoShop.database(.mysql), empty: ["scratch"], DemoDatabase(dialect: .mysql)))
+        case .sqlite: .sql(DemoServer(home: "main", data: DemoShop.database(.sqlite), empty: [], DemoDatabase(dialect: .sqlite)))
+        case .bigquery: .sql(DemoServer(home: "example-project", data: DemoShop.database(.bigquery), empty: [], DemoDatabase(dialect: .bigquery)))
         case .mongodb: .documents(DemoServer(home: database ?? "shop", data: DemoCollections.store(), empty: ["scratch"], DemoDocumentStore()))
         case .redis: .keys(DemoServer(home: database ?? "0", data: DemoKeys.redis(), empty: (0..<16).map(String.init), DemoKeyspace(engine: .redis)))
         case .memcached: .keys(DemoServer(home: "", data: DemoKeys.memcached(), empty: [], DemoKeyspace(engine: .memcached)))

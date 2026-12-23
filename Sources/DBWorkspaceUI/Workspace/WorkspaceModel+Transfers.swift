@@ -22,8 +22,9 @@ extension WorkspaceModel {
     /// The one that the window shows. Without it, the user learns why.
     private func databaseToTransfer() -> String? {
         let engine = connection.engine
-        guard !DumpFormat.supported(by: engine).isEmpty else {
-            failure = Failure("\(engine.displayName) has no dumps", detail: "Its servers do not promise to list all their keys, so a copy could miss some and nobody would know.")
+        guard engine.missingDumpsReason == nil else {
+            failure = Failure("\(engine.displayName) has no dumps", detail: engine == .memcached
+                ? "Its servers do not promise to list all their keys, so a copy could miss some and nobody would know." : engine.missingDumpsReason ?? "")
             return nil
         }
         if let database = databaseInUse, !database.isEmpty { return database }
@@ -50,7 +51,7 @@ extension WorkspaceModel {
     /// Reads everything again that a restore may have changed. Returns how many open tables have changes that are not saved: those stay
     /// as they are.
     func restored(into database: String, of connection: ConnectionConfig) -> Int {
-        guard self.connection.isSameServer(as: connection), database == databaseInUse else { return 0 }
+        guard self.connection.isSameTarget(as: connection), database == databaseInUse else { return 0 }
         context.reload()
         let concerned = tabs.filter { ($0.model.belongsToDatabase || $0.key != nil) && $0.model.canPerform(.refresh) }
         let kept = concerned.filter { $0.model.unsavedChangeCount > 0 || $0.model.isShowingSheet }
@@ -58,7 +59,8 @@ extension WorkspaceModel {
         return kept.count
     }
 
-    private var databaseInUse: String? { link.database ?? connection.database ?? (connection.engine == .redis ? "0" : nil) }
+    /// A connection that is one database has no name for it in its session, and the dumps and restores call it as here.
+    private var databaseInUse: String? { connection.onlyDatabaseName ?? link.database ?? connection.database ?? (connection.engine == .redis ? "0" : nil) }
 }
 
 extension Transfers {
@@ -67,11 +69,7 @@ extension Transfers {
         let dumps = running.count { !$0.isRestore }
         return [
             dumps == 0 ? nil : dumps == 1 ? "A dump is still running and will be stopped. Its file will be deleted." : "\(dumps.formatted()) dumps are still running and will be stopped. Their files will be deleted.",
-            running.first(where: \.isRestore).map { restore in
-                let engine = restore.connection.engine
-                let outcome = !restore.mayLeaveChanges ? "\(engine.displayName) undoes what it did." : engine == .postgres ? "What it already did may stay in the database." : "\(engine.displayName) cannot undo what it already did."
-                return "A restore is still running and will be stopped. \(outcome)"
-            },
+            running.lazy.compactMap { restore in restore.undo.map { "A restore is still running and will be stopped. \($0.closingNote(restore.service))" } }.first,
         ].compactMap(\.self)
     }
 }

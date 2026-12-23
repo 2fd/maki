@@ -11,6 +11,7 @@ enum FakeServers {
         case .redis: try await redis()
         case .memcached: try await memcached()
         case .mongodb: try await FakeMongo().listener
+        case .sqlite, .bigquery: throw DBError.unsupported("They have no servers.")
         }
     }
 

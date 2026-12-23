@@ -174,8 +174,8 @@ struct ArgumentParser {
         guard let output = values[.output] else { throw UsageError(message: "There is no file for the dump. Use “--output <path>”.") }
         guard output != "-" else { throw UsageError(message: "A dump cannot go to the standard output. Use “--output <path>”.") }
         guard !flags.isSuperset(of: [.structureOnly, .dataOnly]) else { throw UsageError(message: "Use “--structure-only” or “--data-only”, not both.") }
-        // The other engines have one format each, and then there is nothing to choose.
-        return DumpOptions(output: output, replacesFile: flags.contains(.force), format: try choice(among: [.postgresCustom, .sql], \.commandName), tables: tables.isEmpty ? nil : tables,
+        // The other engines have one format each, and then there is nothing to choose. The app knows which one is for which.
+        return DumpOptions(output: output, replacesFile: flags.contains(.force), format: try choice(among: [.postgresCustom, .sqliteDatabase, .sql], \.commandName), tables: tables.isEmpty ? nil : tables,
                            content: flags.contains(.structureOnly) ? .structureOnly : flags.contains(.dataOnly) ? .dataOnly : .structureAndData)
     }
 

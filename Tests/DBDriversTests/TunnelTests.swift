@@ -151,7 +151,7 @@ import Testing
             == .tunnel("The SSH tunnel through “bastion” failed: me@bastion: Permission denied (publickey)."))
     }
 
-    @Test(arguments: Engine.allCases, [TLSMode.disable, .require])
+    @Test(arguments: Engine.allCases.filter(\.hasServers), [TLSMode.disable, .require])
     func explainsThatTheSSHHostCannotReachTheServer(engine: Engine, tls: TLSMode) async throws {
         let ssh = try FakeSSH(routes: [:])
         #expect(try await failure { try await ssh.factory().openSession(for: makeConfig(engine, at: hidden, tls: tls, ssh: "bastion"), purpose: interactive) }
@@ -174,7 +174,7 @@ import Testing
             .hasPrefix("The replica set “rs0” has no primary that can be reached. Its primary is db2.internal:7000"))
     }
 
-    @Test(arguments: Engine.allCases)
+    @Test(arguments: Engine.allCases.filter(\.hasServers))
     func aSilentServerIsNamedByItsAddress(engine: Engine) async throws {
         let server = try await FakeListener { peer in while true { _ = try await peer.readSome() } }
         let ssh = try FakeSSH(routes: [hidden.description: server.port])
@@ -211,6 +211,23 @@ import Testing
         // Correcting it does not bother the user with another SSH login.
         config.password = "right"
         #expect(await (try factory.openSession(for: config, purpose: interactive)).isAlive)
+        #expect(try ssh.launches.count == 1)
+    }
+
+    /// The driver of an agent must not come back through another tunnel, in the middle of a restore for example.
+    @Test func anAgentOnlyHasTheTunnelsOfItsFirstConnection() async throws {
+        let server = try await FakePostgres(), other = HostPort(host: "replica.internal", port: 7001)
+        let ssh = try FakeSSH(routes: [hidden.description: server.port, other.description: server.port])
+        let passage = TunnelPassage(ssh: SSHConfig(host: "bastion"), pool: TunnelPool(executable: ssh.executable, lingerTime: .milliseconds(100)))
+        let first = try await passage.tunnel(to: hidden)
+        passage.settle(on: hidden, staysOpen: false)
+        #expect(try await passage.tunnel(to: hidden) === first)
+        #expect(try await failure { try await passage.tunnel(to: other) } == .connection("The SSH tunnel dropped."))
+        try await ssh.drop()
+        try await waitUntil { !first.isOpen }
+        #expect(try await failure { try await passage.tunnel(to: hidden) } == .connection("The SSH tunnel dropped."))
+        passage.close()
+        #expect(try await failure { try await passage.tunnel(to: hidden) } == .connection("The session is closed."))
         #expect(try ssh.launches.count == 1)
     }
 

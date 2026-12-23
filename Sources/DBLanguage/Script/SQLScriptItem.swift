@@ -66,6 +66,8 @@ public struct SQLScriptStatement: Sendable, Hashable {
         case .postgres: postgresRefusal
         case .mysql: readings.ambiguity ?? (subject.verb == "LOAD" && readings.all.contains(where: \.readsLocalFile)
             ? "LOAD DATA LOCAL reads a file of this Mac, which is not allowed in a restore." : nil)
+        case .sqlite: sqliteRefusal
+        case .bigquery: "This app cannot read SQL files of \(dialect.engine.displayName) yet."
         }
     }
 

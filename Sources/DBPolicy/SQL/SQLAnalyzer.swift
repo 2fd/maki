@@ -23,6 +23,8 @@ struct SQLAnalyzer {
     var isPlanOnly = false
     /// The statement writes, so clauses such as `INSERT INTO` are expected.
     var isWrite = false
+    /// Of BigQuery. Only the statements with such a call need it.
+    lazy var numericCalls = VectorSearch.numericCalls(in: tokens)
 
     init(tokens all: [SQLToken], dialect: SQLDialect) {
         self.dialect = dialect
@@ -91,9 +93,9 @@ struct SQLAnalyzer {
             }
             switch token.kind {
             case .executableComment: result.refuse("MySQL runs the contents of /*! … */ comments.", kind: .unknown)
-            case .quotedIdentifier where token.name(in: dialect) == nil:
+            case .quotedIdentifier where token.defect == nil && token.name(in: dialect) == nil:
                 result.refuse("Names with Unicode escapes (U&\"…\") are not allowed.", kind: .unknown)
-            case .blockComment: checkHint(token)
+            case .blockComment where dialect.has(.hints): checkHint(token)
             default: break
             }
         }
@@ -122,9 +124,11 @@ struct SQLAnalyzer {
     private mutating func analyzeStatement() {
         switch keyword(0) {
         case "EXPLAIN": analyzeExplain()
-        case "DESCRIBE" where dialect == .mysql, "DESC" where dialect == .mysql: analyzeExplain()
+        case "DESCRIBE" where dialect.has(.describe), "DESC" where dialect.has(.describe): analyzeExplain()
         case "SHOW": analyzeShow()
-        case "SELECT", "WITH", "VALUES", "TABLE": scanQuery(from: 0)
+        case "SELECT", "WITH": scanQuery(from: 0)
+        case "VALUES" where dialect.has(.valuesStatement), "TABLE" where dialect.has(.tableStatement), "FROM" where dialect.has(.pipes): scanQuery(from: 0)
+        case "PRAGMA" where dialect.has(.pragmas): analyzePragma()
         case let head?: analyzeOther(head)
         case nil where isSymbol("(", 0): scanQuery(from: 0)
         case nil: result.refuse("The statement does not start with a known word.", kind: .unknown)
@@ -158,46 +162,81 @@ struct SQLAnalyzer {
 
     private mutating func analyzeExplain() {
         var index = 1
-        var isAnalyzed = false
-        var hasOptions = false
-        options: while let word = keyword(index) {
-            switch word {
-            case "ANALYZE",
-                 "ANALYSE" where dialect == .postgres:
-                isAnalyzed = true
-                index += 1
-            case "VERBOSE" where dialect == .postgres: index += 1
-            case "EXTENDED" where dialect == .mysql && index + 1 < tokens.count,
-                 "PARTITIONS" where dialect == .mysql && index + 1 < tokens.count:
-                index += 1
-            case "FORMAT" where dialect == .mysql && isSymbol("=", index + 1): index += 3
-            case "FOR" where dialect == .mysql && keyword(index + 1) == "CONNECTION" && tokens.count == index + 3: return
-            case "FOR" where dialect == .mysql && (keyword(index + 1) == "SCHEMA" || keyword(index + 1) == "DATABASE"): index += 3
-            default: break options
-            }
-            hasOptions = true
+        let options: ExplainOptions
+        switch dialect {
+        case .postgres: options = postgresExplainOptions(&index)
+        case .mysql: options = mysqlExplainOptions(&index)
+        case .sqlite:
+            skipSQLiteExplain(&index)
+            options = .read(runs: false, isAny: index > 1)
+        case .bigquery: return result.refuse("BigQuery has no EXPLAIN statement.", kind: .unknown)
         }
-        if dialect == .postgres, isSymbol("(", index), let first = keyword(index + 1), Self.explainOptions.contains(first) {
-            let close = end(ofGroupAt: index)
-            for option in index + 1..<max(index + 1, close - 1) where isSymbol("(", option - 1) || isSymbol(",", option - 1) {
-                guard let name = keyword(option), Self.explainOptions.contains(name) else {
-                    return result.refuse("EXPLAIN has an unknown option.", kind: .unknown)
-                }
-                if name == "ANALYZE" || name == "ANALYSE" { isAnalyzed = true }
-            }
-            index = close
+        let isAnalyzed: Bool, hasOptions: Bool
+        switch options {
+        case .unknown: return result.refuse("EXPLAIN has an unknown option.", kind: .unknown)
+        case .forConnection: return
+        case .read(let runs, let isAny): (isAnalyzed, hasOptions) = (runs, isAny)
         }
         switch keyword(index) {
-        case "SELECT", "WITH", "VALUES", "TABLE": break
+        case "SELECT", "WITH", "VALUES": break
+        case "TABLE" where dialect.has(.tableStatement): break
         case let head? where Self.dataHeads.contains(head): break
         case nil where isSymbol("(", index): break
         default:
-            if dialect == .mysql, !hasOptions, isTableDescription(from: index) { return }
+            if dialect.has(.describe), !hasOptions, isTableDescription(from: index) { return }
             return result.refuse("EXPLAIN is only allowed for a query.", kind: .unknown)
         }
         isPlanOnly = !isAnalyzed
         if isAnalyzed { result.warn(.info, "EXPLAIN ANALYZE runs the statement.") }
         scanQuery(from: index)
+    }
+
+    private enum ExplainOptions {
+        /// `runs`: the statement is not only planned.
+        case read(runs: Bool, isAny: Bool)
+        /// What another session does. There is no statement.
+        case forConnection
+        case unknown
+    }
+
+    private func postgresExplainOptions(_ index: inout Int) -> ExplainOptions {
+        let start = index
+        var isAnalyzed = false
+        words: while let word = keyword(index) {
+            switch word {
+            case "ANALYZE", "ANALYSE": isAnalyzed = true
+            case "VERBOSE": break
+            default: break words
+            }
+            index += 1
+        }
+        let hasWords = index > start
+        guard isSymbol("(", index), let first = keyword(index + 1), Self.explainOptions.contains(first) else { return .read(runs: isAnalyzed, isAny: hasWords) }
+        let close = end(ofGroupAt: index)
+        for option in index + 1..<max(index + 1, close - 1) where isSymbol("(", option - 1) || isSymbol(",", option - 1) {
+            guard let name = keyword(option), Self.explainOptions.contains(name) else { return .unknown }
+            if name == "ANALYZE" || name == "ANALYSE" { isAnalyzed = true }
+        }
+        index = close
+        return .read(runs: isAnalyzed, isAny: true)
+    }
+
+    private func mysqlExplainOptions(_ index: inout Int) -> ExplainOptions {
+        let start = index
+        var isAnalyzed = false
+        words: while let word = keyword(index) {
+            switch word {
+            case "ANALYZE":
+                isAnalyzed = true
+                index += 1
+            case "EXTENDED" where index + 1 < tokens.count, "PARTITIONS" where index + 1 < tokens.count: index += 1
+            case "FORMAT" where isSymbol("=", index + 1): index += 3
+            case "FOR" where keyword(index + 1) == "CONNECTION" && tokens.count == index + 3: return .forConnection
+            case "FOR" where keyword(index + 1) == "SCHEMA" || keyword(index + 1) == "DATABASE": index += 3
+            default: break words
+            }
+        }
+        return .read(runs: isAnalyzed, isAny: index > start)
     }
 
     /// `DESCRIBE [schema.]table [column | 'pattern']`
@@ -240,6 +279,7 @@ struct SQLAnalyzer {
             }
             // Its WHERE accepts any expression.
             scan(from: 2, isShow: true)
+        case .sqlite, .bigquery: result.refuse("\(dialect.engine.displayName) has no SHOW statement.", kind: .unknown)
         }
     }
 }

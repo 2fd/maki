@@ -39,7 +39,7 @@ struct ConnectionStringFormatterTests {
         var generator = SplitMix(seed: 11)
         let texts = ["ana", "a@b", "p:w", "100%", "%41", "#?/&=+ ", "ñandú 🛒", "\"'`\\", "[x]", "<password>", "a,b;c", "\u{301}x", "$VAR", "tls", "é"]
         let hosts = ["db.acme.io", "localhost", "10.0.0.1", "::1", "2001:db8::1", "my_db-1", "fe80::1%en0"]
-        for engine in Engine.allCases {
+        for engine in Engine.allCases where engine.hasServers {
             for mode in TLSMode.allCases {
                 for _ in 0..<60 {
                     func maybe(_ values: [String]) -> String? { Bool.random(using: &generator) ? values.randomElement(using: &generator) : nil }

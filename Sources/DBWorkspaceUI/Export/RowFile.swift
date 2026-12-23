@@ -35,6 +35,7 @@ actor RowFile {
     }
 
     func append(_ result: ResultSet) throws {
+        if case .insert = format { try result.checkIsExact() }
         var output = Buffer()
         var writer: Writer
         if let started = self.writer { writer = started } else { writer = try start(with: result.columns, &output) }

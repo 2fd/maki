@@ -13,7 +13,6 @@ public struct ConnectionMask: Sendable {
         case statement
     }
 
-    private static let server = "<server>", sshServer = "<SSH server>", user = "<user>"
     /// Words before the name of a user in the messages of the servers.
     private static let userWords: Set = ["user", "username", "role", "login", "account"]
     private static let quotes = Set("'\"`“”‘’«»".unicodeScalars)
@@ -22,23 +21,38 @@ public struct ConnectionMask: Sendable {
     /// The names in a certificate, which are the end of the message.
     private static let certificatePhrase = Array("it is for ".unicodeScalars)
     /// Endings of the files that the messages name, which look like the ones of a domain.
-    private static let fileEndings: Set = ["conf", "cnf", "pem", "crt", "cer", "key", "log", "sock"]
+    private static let fileEndings: Set = ["conf", "cnf", "pem", "crt", "cer", "key", "p12", "pfx", "log", "sock", "db", "sqlite", "sqlite3"]
     /// The second part of algorithms such as `curve25519-sha256@libssh.org`.
     private static let algorithmOwners: Set = ["openssh.com", "libssh.org"]
     private static let longestMessage = 8_000, longestUser = 256
 
     /// Longest first: one may be the start of another.
     private let hosts: [(name: [Unicode.Scalar], replacement: String)]
+    /// Hidden in every message.
+    private let paths: [(name: [Unicode.Scalar], replacement: String)], identifiers: [(name: [Unicode.Scalar], replacement: String)]
     private let users: [[Unicode.Scalar]]
+    /// The CLI of AWS writes who is logged in, which the connection does not have.
+    private let hidesCloudAccount: Bool
     /// A MongoDB SRV name stands for servers of its domain, with names that only DNS knows.
     private let domain: String?
 
     public init(_ connection: ConnectionConfig) {
-        let named = connection.hosts.map { ($0.host, Self.server) } + [connection.ssh.map { ($0.host, Self.sshServer) }].compactMap(\.self)
-        hosts = named.map { (Array($0.0.lowercased().unicodeScalars), $0.1) }.filter { !$0.0.isEmpty }.sorted { $0.0.count > $1.0.count }
-        users = [connection.username, connection.ssh?.username].compactMap(\.self).filter { !$0.isEmpty }.map { Array($0.unicodeScalars) }
-        let parent = connection.primaryHost.host.lowercased().drop { $0 != "." }
+        hosts = Self.sorted(Self.servers(of: connection))
+        paths = Self.sorted(Self.paths(of: connection))
+        identifiers = Self.sorted(Self.identifiers(of: connection))
+        users = Self.users(of: connection).filter { !$0.isEmpty }.map { Array($0.unicodeScalars) }
+        hidesCloudAccount = Self.logsInWithAWS(connection)
+        let parent = (connection.primaryHost?.host ?? "").lowercased().drop { $0 != "." }
         domain = connection.usesSRV && parent.dropFirst().contains(".") ? String(parent) : nil
+    }
+
+    private static func sorted(_ marks: [Mark]) -> [(name: [Unicode.Scalar], replacement: String)] {
+        marks.map { (lowercased($0.name.unicodeScalars), $0.replacement) }.filter { !$0.0.isEmpty }.sorted { $0.0.count > $1.0.count }
+    }
+
+    /// Lowercase may have another length outside of ASCII, so each character stays by itself.
+    private static func lowercased(_ scalars: some Sequence<Unicode.Scalar>) -> [Unicode.Scalar] {
+        scalars.map { $0.properties.lowercaseMapping.unicodeScalars.first ?? $0 }
     }
 
     /// The message of an error, without those names and not longer than what a log needs.
@@ -55,8 +69,7 @@ public struct ConnectionMask: Sendable {
 
     func hide(in text: String, _ subject: Subject) -> String {
         let scalars = Array(text.unicodeScalars)
-        // Lowercase may have another length outside of ASCII, so each character stays by itself.
-        let lowercased = scalars.map { $0.properties.lowercaseMapping.unicodeScalars.first ?? $0 }
+        let lowercased = Self.lowercased(scalars)
         var result = String.UnicodeScalarView()
         var index = 0
         while index < scalars.count {
@@ -73,6 +86,13 @@ public struct ConnectionMask: Sendable {
     }
 
     private func name(at start: Int, in text: [Unicode.Scalar], _ lowercased: [Unicode.Scalar], _ subject: Subject) -> (end: Int, String)? {
+        // What follows a path can be more of it, as in `shop.db-wal`.
+        for path in paths where lowercased[start...].starts(with: path.name) { return (start + path.name.count, path.replacement) }
+        for identifier in identifiers {
+            // `project.dataset.table` names it too.
+            if let end = Self.end(of: identifier.name, at: start, in: lowercased, canHavePoint: true) { return (end, identifier.replacement) }
+        }
+        if hidesCloudAccount, let found = Self.cloudAccount(at: start, in: lowercased, subject) { return found }
         for user in users {
             guard let end = Self.end(of: user, at: start, in: text), let userEnd = Self.endOfUser(from: start, to: end, in: text, lowercased, subject) else { continue }
             return (userEnd, Self.user)
@@ -138,17 +158,18 @@ public struct ConnectionMask: Sendable {
         return algorithmOwners.contains { server.hasPrefix($0) } ? nil : end
     }
 
-    private static func isPartOfName(_ scalar: Unicode.Scalar) -> Bool {
+    static func isPartOfName(_ scalar: Unicode.Scalar) -> Bool {
         scalar.properties.isAlphabetic || ("0"..."9").contains(scalar) || "-_.".unicodeScalars.contains(scalar)
     }
 
     /// Where `name` ends, if it is at `start` and it is not the start of a longer name.
-    private static func end(of name: [Unicode.Scalar], at start: Int, in text: [Unicode.Scalar]) -> Int? {
+    /// - Parameter canHavePoint: What comes after a point is another name, and not more of this one.
+    private static func end(of name: [Unicode.Scalar], at start: Int, in text: [Unicode.Scalar], canHavePoint: Bool = false) -> Int? {
         let end = start + name.count
         guard end <= text.count, text[start..<end].elementsEqual(name) else { return nil }
         guard end < text.count, isPartOfName(text[end]) else { return end }
         let isEndOfSentence = text[end] == "." && (end + 1 == text.count || !isPartOfName(text[end + 1]))
-        return isEndOfSentence ? end : nil
+        return isEndOfSentence || (canHavePoint && text[end] == ".") ? end : nil
     }
 
     /// `:5432`, or ` port 22` as `ssh` writes it.

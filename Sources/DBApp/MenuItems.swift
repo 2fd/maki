@@ -13,6 +13,9 @@ struct AppItems: View {
         if services.agents.problem != nil {
             Button("Agents can’t connect…", systemImage: "exclamationmark.triangle") { services.windows.show(.settings) }.disabled(isLocked)
         }
+        if services.policies.alarm != nil {
+            Button("Why agent access is paused…", systemImage: "exclamationmark.triangle") { services.windows.show(.settings) }.disabled(isLocked)
+        }
         Toggle("Pause agent access", systemImage: "pause.circle", isOn: Binding { services.policies.policy.isPaused } set: { pause($0) })
             .disabled(isLocked || services.policies.loadProblem != nil)
         Divider()

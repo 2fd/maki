@@ -18,8 +18,10 @@ public actor PostgresSession: DatabaseSession {
     var types = TypeCatalog()
     /// Shown with the next result.
     var pendingNotices: [String] = []
-    private var database: String?
-    private var isClosed = false
+    var database: String?
+    /// Logged in, and waiting for `open` to choose one of them.
+    var candidates: [Int: Candidate] = [:]
+    private(set) var isClosed = false
     private let turnstile = Turnstile()
     private var operation: Operation?
     private var lastID = 0
@@ -54,14 +56,24 @@ public actor PostgresSession: DatabaseSession {
 
     /// A connection unused for this long may be dead without a sign of it, for example after the Mac slept.
     var idleLimit = Duration.seconds(30)
-    private static let probeLimit = Duration.seconds(5)
 
     // MARK: Connecting
 
+    /// Goes to the servers of the connection in their order, and stays in the first one that answers and is of the kind that
+    /// `target_session_attrs` asks for (PG-2).
     /// - Parameters:
-    ///   - endpoint: Differs from the host of `config` when a tunnel is open.
+    ///   - connectTimeout: For each server, login included, unless the connection says another one. A tunnel and a login with a cloud have
+    ///     limits of their own.
+    ///   - reach: Gives the address to connect to for the one of a server: the local end of a tunnel, for example. `nil` goes straight to it.
+    public static func connect(config: ConnectionConfig, purpose: SessionPurpose, connectTimeout: Duration,
+                               reach: (@Sendable (HostPort) async throws -> HostPort)? = nil) async throws -> PostgresSession {
+        try await connect(to: ConnectionTarget(config: config, connectTimeout: connectTimeout, logins: .shared, reach: reach), purpose: purpose)
+    }
+
+    /// The same for whoever knows where to connect.
+    /// - Parameters:
+    ///   - endpoint: Differs from the first host of `config` when a tunnel is open. Then it is the only server.
     ///   - tlsServerName: Name for SNI and `verify-full`.
-    ///   - connectTimeout: For the whole operation, login included.
     public static func connect(config: ConnectionConfig, purpose: SessionPurpose, endpoint: HostPort, tlsServerName: String,
                                connectTimeout: Duration) async throws -> PostgresSession {
         try await connect(config: config, purpose: purpose, endpoint: endpoint, tlsServerName: tlsServerName, connectTimeout: connectTimeout, tools: PostgresTools())
@@ -70,9 +82,13 @@ public actor PostgresSession: DatabaseSession {
     /// - Parameter tools: The programs that do the dumps.
     static func connect(config: ConnectionConfig, purpose: SessionPurpose, endpoint: HostPort, tlsServerName: String,
                         connectTimeout: Duration, tools: PostgresTools) async throws -> PostgresSession {
-        let target = ConnectionTarget(config: config, endpoint: endpoint, tlsServerName: tlsServerName, connectTimeout: connectTimeout)
+        try await connect(to: ConnectionTarget(config: config, endpoint: endpoint, tlsServerName: tlsServerName, connectTimeout: connectTimeout, logins: .shared),
+                          purpose: purpose, tools: tools)
+    }
+
+    static func connect(to target: ConnectionTarget, purpose: SessionPurpose, tools: PostgresTools = PostgresTools()) async throws -> PostgresSession {
         let session = PostgresSession(target: target, purpose: purpose, tools: tools)
-        try await session.perform { try await $0.open(database: config.database) }
+        try await session.perform { try await $0.open(database: target.config.database) }
         return session
     }
 
@@ -80,88 +96,6 @@ public actor PostgresSession: DatabaseSession {
         self.target = target
         self.purpose = purpose
         self.tools = tools
-    }
-
-    /// Replaces the current connection, once the new one works.
-    private func open(database name: String?) async throws {
-        let started = ContinuousClock.now
-        let stream = try await openStream()
-        let limit = Watchdog(target.connectTimeout - (.now - started), closing: stream)
-        let candidate = PostgresConnection(stream: stream)
-        do {
-            try throwIfInterrupted()
-            activity = .loggingIn(stream)
-            defer { activity = nil }
-            try await candidate.logIn(to: target, database: name)
-            let (identity, current) = try await identify(candidate)
-            if purpose.isReadOnly { try await prepareReadOnly(candidate) }
-            guard !limit.hasFired, !isClosed else { throw DBError.connection("The connection is closed.") }
-            let previous = connection
-            (connection, server, database) = (candidate, identity, current ?? name ?? target.user)
-            // OIDs of other databases mean other types.
-            types = TypeCatalog()
-            await previous?.terminate()
-        } catch {
-            candidate.close()
-            try throwIfInterrupted()
-            guard !limit.hasFired else { throw DBError.timeout("\(target.endpoint) accepted the connection but did not complete the login in time.") }
-            throw error
-        }
-    }
-
-    private func openStream() async throws -> ByteStream {
-        try throwIfInterrupted()
-        let connecting = Task { [target] in try await target.openStream() }
-        activity = .connecting(connecting)
-        defer { activity = nil }
-        do {
-            return try await connecting.value
-        } catch {
-            try throwIfInterrupted()
-            throw error
-        }
-    }
-
-    private func identify(_ connection: PostgresConnection) async throws -> (ServerIdentity, database: String?) {
-        let query = try FrontendMessage.query("SELECT pg_catalog.version(), current_database()")
-        let response = try await exchange(Request(query, interruptibility: .disconnect), on: connection)
-        // The console of PgBouncer does not run it, but is still useful.
-        let row = CatalogRow(values: response.results.first?.rows.first ?? [])
-        return (ServerIdentity(banner: row.text(0) ?? "", reported: connection.serverVersion), row.text(1))
-    }
-
-    /// Makes sure that there is a connection to send a statement to. Only interactive sessions reconnect (ENG-4).
-    func ready() async throws -> PostgresConnection {
-        if let connection, connection.isOpen {
-            if .now - connection.lastUsed < idleLimit { return try await speakingUTF8(connection) }
-            if await answers(connection) { return try await speakingUTF8(connection) }
-            try throwIfInterrupted()
-        }
-        let hadTransaction = connection.map { $0.transaction != .idle } ?? false
-        connection = nil
-        if hadTransaction {
-            throw DBError.connection("The connection dropped and the server rolled back the open transaction. Start it again.")
-        }
-        guard case .interactive = purpose else { throw DBError.connection("The connection to the server dropped.") }
-        try await open(database: database)
-        pendingNotices.append("The connection had dropped and was opened again. Session settings and temporary tables were lost.")
-        guard let connection else { throw DBError.connection("The connection is closed.") }
-        return connection
-    }
-
-    private func answers(_ connection: PostgresConnection) async -> Bool {
-        let limit = Watchdog(Self.probeLimit, closing: connection.stream)
-        defer { withExtendedLifetime(limit) {} }
-        let probe = Request(FrontendMessage.sync, interruptibility: .disconnect, expectsResult: false)
-        return (try? await exchange(probe, on: connection)) != nil && connection.isOpen
-    }
-
-    /// Undoes a change of `client_encoding` by the user, because every text goes out as UTF-8.
-    func speakingUTF8(_ connection: PostgresConnection) async throws -> PostgresConnection {
-        if !connection.speaksUTF8, connection.transaction != .failed {
-            _ = try await exchange(Request(try FrontendMessage.query("SET client_encoding TO 'UTF8'")), on: connection)
-        }
-        return connection
     }
 
     // MARK: Taking turns
@@ -204,8 +138,8 @@ public actor PostgresSession: DatabaseSession {
         case .loggingIn(let stream): stream.close()
         case .answering(_, let connection, .disconnect): connection.close()
         case .answering(_, let connection, .cancelOnServer):
-            // Without a key there is no way to stop the statement but to leave.
-            if connection.backendKey == nil { connection.close() } else { stopOnServer() }
+            // Without that there is no way to stop the statement but to leave.
+            if !connection.canCancel { connection.close() } else { stopOnServer() }
         case .working(let stop): stop()
         case .answering(_, _, .none), nil: break
         }
@@ -248,6 +182,8 @@ public actor PostgresSession: DatabaseSession {
     public var serverInfo: ServerInfo { server.info }
     public var currentDatabase: String? { database }
     public var isAlive: Bool { !isClosed && connection?.isOpen == true }
+    /// The address of the server in use, as `reach` got it. `nil` only until the first connection works.
+    public var serverAddress: HostPort? { connection?.route.server.endpoint }
 
     /// Stops the statement that is running and drops the ones that wait for their turn.
     public func cancel() async {
@@ -285,9 +221,10 @@ public actor PostgresSession: DatabaseSession {
         connection.close()
     }
 
-    /// `nil` if the server gave no key: then there is no way to stop a statement but to close the connection.
+    /// `nil` if the server cannot do it: then there is no way to stop a statement but to close the connection.
     func cancelRequest(for connection: PostgresConnection) -> CancelRequest? {
-        connection.backendKey.map { CancelRequest(target: target, key: $0, isEncrypted: connection.stream.isEncrypted) }
+        guard connection.canCancel, let key = connection.backendKey else { return nil }
+        return CancelRequest(route: connection.route, tls: target.config.tls, key: key, isEncrypted: connection.stream.isEncrypted)
     }
 
     /// PostgreSQL ties a connection to one database, so this opens another one. The current one stays if that fails.
@@ -300,6 +237,7 @@ public actor PostgresSession: DatabaseSession {
         guard connection?.isOpen != true || connection?.transaction == .idle else {
             throw DBError.unsupported("There is an open transaction. Commit it or roll it back before changing the database.")
         }
-        try await open(database: name)
+        // The current server first: the others may be behind it.
+        try await open(database: name, preferring: connection?.route.server)
     }
 }

@@ -23,12 +23,41 @@ public enum DemoData {
                    options: ["application_name": "database"], environment: .development, color: .pink),
     ]
 
+    /// Connections that are not to a server, with the data of the same shop. They are apart until every screen can show them.
+    ///
+    /// The first `.bigquery` runs in a region whose price nobody knows, and the second one in the United States.
+    public static let services: [ConnectionConfig] = [
+        service(21, "Shop on this Mac", .file(SQLiteFile(path: "/Users/ada/Shop/shop.db")), environment: .local, color: .green, access: .readWrite),
+        service(22, "Shop storefront", .d1(D1Database(accountID: "00000000000000000000000000000000", databaseID: "00000000-0000-4000-8000-000000000000")),
+                token: "example-token", agents: AgentCredentials(password: "example-reader-token"), environment: .production, color: .orange),
+        service(23, "Shop mirror", .libSQL, host: "shop.example.com", token: "example-token", environment: .staging, color: .teal),
+        service(24, "Sales Europe", .bigQuery(BigQueryProject(project: "example-project", dataset: "shop", location: "EU")), google: google(),
+                agents: AgentCredentials(authentication: google(as: "agents@example-project.iam.gserviceaccount.com")), limit: 50 << 30, environment: .production, color: .purple),
+        service(25, "Sales United States", .bigQuery(BigQueryProject(project: "example-us", dataset: "shop", location: "US", billingProject: "example-billing")),
+                google: google(), limit: 50 << 30, environment: .development, color: .blue),
+    ]
+
+    private static func service(_ number: UInt8, _ name: String, _ service: ConnectionService, host: String? = nil, token: String? = nil, google: Authentication? = nil,
+                                agents: AgentCredentials? = nil, limit: Int64? = nil, environment: ConnectionEnvironment, color: ConnectionColor,
+                                access: AgentAccess = .readOnly) -> ConnectionConfig {
+        ConnectionConfig(id: id(number), name: name, engine: service.engine, hosts: host.map { [HostPort(host: $0, port: 443)] } ?? [],
+                         password: token, tls: TLSConfig(mode: host == nil ? .disable : .verifyFull), environment: environment,
+                         color: color, group: "Services", alias: ConnectionAlias.slugify(name), agentAccess: access, service: service,
+                         authentication: google, agentCredentials: agents, limits: limit.map { QueryLimits(bytesPerQuery: $0) })
+    }
+
+    private static func google(as account: String? = nil) -> Authentication {
+        .google(GoogleCredentials(source: .authorizedUser, impersonatedAccount: account))
+    }
+
+    private static func id(_ number: UInt8) -> UUID { UUID(uuid: (0xDE, 0xE0, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, number)) }
+
     private static func connection(_ number: UInt8, _ name: String, _ engine: Engine, _ host: String, user: String? = nil, database: String? = nil,
                                    tls: TLSMode = .prefer, ssh: SSHConfig? = nil, usesSRV: Bool = false, options: [String: String] = [:],
                                    environment: ConnectionEnvironment, color: ConnectionColor = .gray, group: String? = nil,
                                    access: AgentAccess = .readOnly, safeMode: SafeMode = .off) -> ConnectionConfig {
-        ConnectionConfig(id: UUID(uuid: (0xDE, 0xE0, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, number)), name: name, engine: engine,
-                         hosts: [HostPort(host: host, port: engine.defaultPort)], usesSRV: usesSRV, username: user,
+        ConnectionConfig(id: id(number), name: name, engine: engine,
+                         hosts: [HostPort(host: host, port: engine.defaultPort ?? 0)], usesSRV: usesSRV, username: user,
                          password: user == nil ? nil : "example-password", database: database, tls: TLSConfig(mode: tls), ssh: ssh, options: options,
                          environment: environment, color: color, group: group, alias: ConnectionAlias.slugify(name), agentAccess: access, safeMode: safeMode)
     }

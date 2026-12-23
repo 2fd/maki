@@ -8,6 +8,9 @@ enum SQLPolicy {
         if text.unicodeScalars.contains(where: isForbiddenControl) {
             findings.refuse("The text contains control characters.", kind: .unknown)
         }
+        if dialect.has(.legacyMarker), SQLLexer.tokenize(text, dialect: dialect).contains(where: isLegacyMarker) {
+            findings.refuse("Legacy SQL is not allowed.", kind: .unknown)
+        }
         for statement in statements {
             var analyzer = SQLAnalyzer(tokens: SQLLexer.tokenize(statement.text, dialect: dialect), dialect: dialect)
             findings.merge(analyzer.findings())
@@ -24,17 +27,21 @@ enum SQLPolicy {
         }
     }
 
+    private static func isLegacyMarker(_ token: SQLToken) -> Bool {
+        token.kind == .lineComment && token.text.lowercased().drop { "#- \t".contains($0) }.hasPrefix("legacysql")
+    }
+
     /// The server gets the whole text, not the piece that was analyzed. Outside of that piece there can only be comments and
     /// semicolons: this catches comments that never end and any disagreement between splitter and lexer.
     private static func checkSurroundings(of statement: SourceStatement, in text: String, dialect: SQLDialect, _ findings: inout Findings) {
         let whole = SQLLexer.tokenize(text, dialect: dialect)
         if whole.contains(where: { $0.isTrivia && $0.defect != nil }) {
-            findings.refuse("A comment is not closed, or servers read it in different ways.", kind: .unknown)
+            findings.refuse("A comment is not closed, or servers read it or a blank in different ways.", kind: .unknown)
         }
         var code = whole.filter { !$0.isTrivia }[...]
         while code.first?.isSymbol(";") == true { code.removeFirst() }
         while code.last?.isSymbol(";") == true { code.removeLast() }
-        if dialect == .mysql, code.first?.keyword == "DELIMITER" {
+        if dialect.has(.delimiterLines), code.first?.keyword == "DELIMITER" {
             return findings.refuse("DELIMITER is not allowed in read-only mode.")
         }
         let analyzed = SQLLexer.tokenize(statement.text, dialect: dialect).filter { !$0.isTrivia }

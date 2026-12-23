@@ -6,6 +6,9 @@ struct RequestPlan: Sendable {
     /// The one that the session will use.
     var database: String?
     var assessment: StatementAssessment
+    /// See `ApprovalRequest`.
+    var estimate: QueryEstimate?
+    var guarantee: ReadOnlyGuarantee?
     /// `nil` for a statement.
     var transfer: TransferDesk.Work?
 }
@@ -46,9 +49,15 @@ enum RequestChecks {
         return UntrustedText.hasHiddenCharacters(name) ? "has invisible characters." : nil
     }
 
+    /// Why `--database` says nothing about this connection.
+    static func hint(aboutDatabasesOf connection: ConnectionConfig) -> String {
+        let name = connection.serviceKind.displayName
+        return connection.engine == .bigquery ? "In \(name), write the dataset before the name of the table." : "\(name) has a single database."
+    }
+
     /// For the requests without a file.
     static func assess(_ job: AgentJob, on connection: ConnectionConfig) throws(Refusal) -> StatementAssessment {
-        if job.database != nil, connection.engine == .memcached { throw .blocked(.unsupported, "Memcached has a single database.") }
+        if job.database != nil, !connection.hasDatabases { throw .blocked(.unsupported, hint(aboutDatabasesOf: connection)) }
         switch job.operation {
         case .dump, .restore: throw .blocked(.malformedRequest, "The request has no open file.")
         case .schema(let object):

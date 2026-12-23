@@ -120,7 +120,7 @@ extension WindowTests {
                 let form = try fixture.form(editing: name)
                 fixture.sessions.set { $0.isStuck = true }
                 form.runTest()
-                try await snapshot("form-\(form.fields.server.engine.rawValue)", size: sheet) { ConnectionForm(form) }
+                try await snapshot("form-\(form.kind.rawValue)", size: sheet) { ConnectionForm(form) }
                 fixture.sessions.set { $0.isStuck = false }
                 form.cancel()
             }

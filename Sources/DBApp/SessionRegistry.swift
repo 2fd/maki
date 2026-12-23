@@ -24,6 +24,9 @@ final class SessionRegistry: SessionProviding {
         return try await track(try await provider.openSession(for: config, purpose: purpose))
     }
 
+    /// The protocol has an answer of its own, so nothing else would notice that this one is missing.
+    func marked(_ config: ConnectionConfig) async throws -> ConnectionConfig { try await provider.marked(config) }
+
     /// Ends every session and returns when all of them ended. No other can open after this.
     func closeAll() async {
         let closers = state.withLock { state in

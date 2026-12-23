@@ -96,3 +96,20 @@ final class PairListener: ToolListener {
 
     func close() { door.finish() }
 }
+
+extension FakePostgres {
+    /// A sandbox may forbid it.
+    static let canListenAtASocket: Bool = {
+        let path = "\(ProcessInfo.processInfo.environment["TMPDIR"] ?? NSTemporaryDirectory())/p\(UInt32.random(in: 0...UInt32.max))"
+        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        defer { Darwin.close(descriptor); unlink(path) }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { return false }
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
+        return withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } == 0
+        }
+    }()
+}

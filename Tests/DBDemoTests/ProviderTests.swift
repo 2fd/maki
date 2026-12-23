@@ -60,7 +60,7 @@ struct ProviderTests {
     }
 
     @Test func exampleConnections() async throws {
-        let connections = DemoData.connections
+        let connections = DemoData.connections + DemoData.services
         #expect(connections.count >= 10)
         #expect(Set(connections.map(\.id)).count == connections.count)
         #expect(Set(connections.map(\.engine)) == Set(Engine.allCases))
@@ -70,7 +70,8 @@ struct ProviderTests {
         for (index, connection) in connections.enumerated() {
             #expect(ConnectionAlias.problem(with: connection.alias, among: connections[..<index].map(\.alias)) == nil)
             #expect(connection.hosts.allSatisfy { $0.host == "localhost" || $0.host.hasSuffix(".example.com") })
-            #expect(!"\(connection)".contains("example-password"))
+            #expect(connection.problem == nil)
+            #expect(!"\(connection)".contains("example-password") && !"\(connection)".contains("example-token"))
             let session = try await provider.openSession(for: connection, purpose: .interactive(readOnly: true))
             #expect(session.engine == connection.engine)
         }

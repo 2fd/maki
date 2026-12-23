@@ -42,9 +42,20 @@ public actor StoreAuditSink: AuditSink {
 
     private func removeObserver(_ id: UUID) { observers[id] = nil }
 
+    /// The warnings of a service can quote the statement, which the store redacts and this does not. And the project that pays is of the connection, which
+    /// leaves nothing on the disk (D7).
+    private static func forTheDisk(_ usage: AuditRecord.Usage) -> AuditRecord.Usage {
+        var usage = usage
+        usage.estimate?.warnings = []
+        usage.estimate?.billingProject = nil
+        return usage
+    }
+
     /// `HistoryStore` redacts the statement and the error message together. The reason goes in the details, so it is done here.
     static func entry(for record: AuditRecord, on connection: ConnectionConfig?) -> HistoryEntry {
         var details = ActivityDetails(kind: .query, peer: record.peer)
+        details.usage = record.usage.map(Self.forTheDisk)
+        details.service = connection?.serviceKind.rawValue
         // The requester writes this name.
         let database = record.database.map { StatementRedactor.redact($0, engine: nil).statement }
         let place = database.map { connection?.engine.databaseTitle($0) ?? $0 }

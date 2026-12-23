@@ -12,6 +12,13 @@ struct RunConfirmation: Identifiable, Sendable {
     let reasons: [String]
     let connection: ConnectionConfig
     let database: String?
+    /// For a statement that already ran, and would run again to show more rows.
+    var rerun: Rerun?
+
+    struct Rerun: Sendable {
+        let result: StatementResult.ID
+        let limit: Int
+    }
 
     /// A long script takes a while to lay out and colour, so not on the main thread.
     @concurrent
@@ -21,7 +28,7 @@ struct RunConfirmation: Identifiable, Sendable {
         return RunConfirmation(run: run, text: StatementText(text, language: language), reasons: reasons, connection: connection, database: database)
     }
 
-    var title: String { run.statements.count == 1 ? "Run this statement?" : "Run \(run.statements.count.formatted()) statements?" }
+    var title: String { rerun != nil ? "Run it again?" : run.statements.count == 1 ? "Run this statement?" : "Run \(run.statements.count.formatted()) statements?" }
 
     /// Says that the text is not the whole run.
     var selectionNote: String? {

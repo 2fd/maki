@@ -1,9 +1,10 @@
 import Foundation
 
-/// Why a session is opened. Drivers must enforce `readOnly` in the server or refuse to connect (RO-3).
+/// Why a session is opened. Drivers must enforce `readOnly` in the server where it can be done, or refuse to connect (RO-3), and say in
+/// `readOnlyGuarantee` who enforces it.
 public enum SessionPurpose: Sendable, Hashable {
     case interactive(readOnly: Bool)
-    /// Short-lived session for one agent request (RO-8).
+    /// Short-lived session for one agent request (RO-8). It logs in with `ConnectionConfig.agentCredentials`, if there are any (D13).
     case agent(readOnly: Bool)
 
     public var isReadOnly: Bool {
@@ -28,6 +29,11 @@ public protocol DatabaseSession: AnyObject, Sendable {
     nonisolated var engine: Engine { get }
     nonisolated var purpose: SessionPurpose { get }
     var serverInfo: ServerInfo { get async }
+    /// Who enforces the read-only mode in this session, once it is connected (D14). Without one of its own, a session says `.unchecked`.
+    var readOnlyGuarantee: ReadOnlyGuarantee { get async }
+    /// Reading has a price, so the app reads nothing that nobody asked for (ATL-3). Only for what the connection does not say by itself: see
+    /// `ServiceKind.chargesForReading`.
+    var chargesForReading: Bool { get async }
     /// Database (or Redis database number) in use.
     var currentDatabase: String? { get async }
 
@@ -40,10 +46,12 @@ public protocol DatabaseSession: AnyObject, Sendable {
     /// False once the connection dropped.
     var isAlive: Bool { get async }
 
+    /// Empty for a connection that is one database: then `currentDatabase` is `nil`, and nobody calls `useDatabase`. See
+    /// `ConnectionConfig.hasDatabases`.
     func listDatabases() async throws -> [String]
     /// Postgres has no `USE`: that driver reconnects internally.
     func useDatabase(_ name: String) async throws
-    /// Schemas for Postgres (system schemas excluded); empty for other engines.
+    /// Schemas for Postgres (system schemas excluded) and datasets for BigQuery; empty for other engines.
     func listSchemas() async throws -> [String]
     /// Tables, views and collections. Empty for key-value engines.
     func listObjects(schema: String?) async throws -> [ObjectInfo]
@@ -59,6 +67,11 @@ public protocol DatabaseSession: AnyObject, Sendable {
     func apply(_ changes: ChangeSet) async throws
 }
 
+extension DatabaseSession {
+    public var readOnlyGuarantee: ReadOnlyGuarantee { get async { .unchecked } }
+    public var chargesForReading: Bool { get async { false } }
+}
+
 /// Implemented by Redis and Memcached sessions.
 public protocol KeyValueSession: DatabaseSession {
     /// `pattern` uses glob syntax. `cursor` is `nil` for the first page.
@@ -69,6 +82,16 @@ public protocol KeyValueSession: DatabaseSession {
 }
 
 /// Opens sessions, including tunnels and SRV lookups. `DBDrivers` has the real one; `DBDemo` an in-memory one.
+///
+/// `config` is the whole connection. The provider chooses the login that is for `purpose`: see `ConnectionConfig.forSession` (D13).
 public protocol SessionProviding: Sendable {
     func openSession(for config: ConnectionConfig, purpose: SessionPurpose) async throws -> any DatabaseSession
+    /// The connection for a request that somebody has to approve, with what tells the thing at its end from another one that takes its place
+    /// meanwhile (APR-8). Only a file can be changed like that: a server says who it is with its certificate.
+    /// - Throws: What `openSession` would for an agent, when it can be known without opening anything.
+    func marked(_ config: ConnectionConfig) async throws -> ConnectionConfig
+}
+
+extension SessionProviding {
+    public func marked(_ config: ConnectionConfig) async throws -> ConnectionConfig { config }
 }

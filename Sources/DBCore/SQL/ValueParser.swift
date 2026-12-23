@@ -3,8 +3,20 @@ import Foundation
 /// Turns text typed by the user into a value for a column (DAT-4). It catches mistakes that have a clear message; the server
 /// has the last word. NULL is not text: the caller sends `DBValue.null`.
 public enum ValueParser {
-    /// Throws `DBError.syntax` with a message for the user.
-    public static func parse(_ text: String, for column: ColumnInfo) throws -> DBValue {
+    /// Throws `DBError.syntax` with a message for the user, or `DBError.unsupported` for a type whose values this app does not write.
+    public static func parse(_ text: String, for column: ColumnInfo, dialect: SQLDialect) throws -> DBValue {
+        switch dialect {
+        case .postgres, .mysql: return try parseByType(text, for: column)
+        case .bigquery:
+            guard column.kind != .array else { throw DBError.unsupported("This app cannot write arrays for BigQuery.") }
+            return try parseByType(text, for: column)
+        case .sqlite: return try parseForSQLite(text, for: column)
+        }
+    }
+
+    /// By the type of the column, which decides what the server stores. The names of the types of PostgreSQL, MySQL and BigQuery do not
+    /// contradict each other.
+    private static func parseByType(_ text: String, for column: ColumnInfo) throws -> DBValue {
         guard !text.containsScalar("\0") else { throw problem("The text contains a zero byte.") }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty, needsContent(column.kind) {
@@ -18,6 +30,8 @@ public enum ValueParser {
         case .integer:
             return try integer(trimmed, typeName: column.typeName)
         case .decimal:
+            let special = Double(trimmed.lowercased()).flatMap { $0.isFinite ? nil : $0 }
+            if let special, SQLDialect.baseType(column.typeName) == "float64" { return .double(special) }
             let isPostgresFloat = ["numeric", "real", "double precision", "float4", "float8"].contains(SQLDialect.baseType(column.typeName))
             if isPostgresFloat, ["nan", "infinity", "-infinity"].contains(trimmed.lowercased()) { return .decimal(trimmed) }
             guard NumberText.isSQLNumber(trimmed) else { throw problem("“\(trimmed.excerpt)” is not a number.") }
@@ -28,11 +42,7 @@ public enum ValueParser {
         case .temporal:
             return .temporal(try temporal(trimmed, typeName: column.typeName))
         case .json:
-            do { _ = try JSONText.compact(trimmed) } catch {
-                let (line, character) = location(ofByte: error.offset, in: trimmed)
-                throw problem("The JSON is not valid (line \(line), character \(character)).")
-            }
-            return .json(trimmed)
+            return .json(try json(trimmed))
         case .binary:
             guard let data = hexadecimal(trimmed) else { throw problem("Type the bytes as hexadecimal, for example 0x1f8b.") }
             return .bytes(data)
@@ -67,7 +77,16 @@ public enum ValueParser {
 
     private static func needsContent(_ kind: ValueKind) -> Bool { ![.text, .other, .enumeration].contains(kind) }
 
-    private static func problem(_ message: String) -> DBError { .syntax(message: message, position: nil) }
+    static func problem(_ message: String) -> DBError { .syntax(message: message, position: nil) }
+
+    /// The same text, if it is JSON.
+    static func json(_ text: String) throws -> String {
+        do { _ = try JSONText.compact(text) } catch {
+            let (line, character) = location(ofByte: error.offset, in: text)
+            throw problem("The JSON is not valid (line \(line), character \(character)).")
+        }
+        return text
+    }
 
     // MARK: Text
 
@@ -147,7 +166,7 @@ public enum ValueParser {
         case "smallint", "int2", "smallserial": bits = 16
         case "mediumint": bits = 24
         case "integer", "int", "int4", "serial": bits = 32
-        case "bigint", "int8", "bigserial": bits = 64
+        case "bigint", "int8", "bigserial", "int64": bits = 64
         case "oid": return (0, UInt64(UInt32.max))
         default: return (.min, .max)
         }
@@ -158,7 +177,7 @@ public enum ValueParser {
     // MARK: Dates
 
     /// Checks ISO dates and times. Other notations go to the server as long as they have digits.
-    private static func temporal(_ text: String, typeName: String) throws -> String {
+    static func temporal(_ text: String, typeName: String) throws -> String {
         let keywords: Set = ["now", "today", "tomorrow", "yesterday", "infinity", "-infinity", "epoch", "allballs"]
         if keywords.contains(text.lowercased()) { return text }
         let type = SQLDialect.baseType(typeName)

@@ -34,7 +34,7 @@ import Testing
     }
 
     @Test func languageFollowsTheEngine() {
-        #expect(Engine.allCases.map { QueryLanguage(engine: $0) } == [.sql(.postgres), .sql(.mysql), .redis, .memcached, .mongo])
+        #expect(Engine.allCases.map { QueryLanguage(engine: $0) } == [.sql(.postgres), .sql(.mysql), .sql(.sqlite), .sql(.bigquery), .redis, .memcached, .mongo])
         #expect(QueryLanguage(engine: .mysql).sqlDialect == .mysql && QueryLanguage(engine: .redis).sqlDialect == nil)
     }
 
@@ -56,6 +56,7 @@ import Testing
             #expect(!words.isEmpty && Set(words).count == words.count, "\(engine)")
             let functions = Vocabulary.functions(for: language)
             #expect(Set(functions).count == functions.count, "\(engine)")
+            if language.sqlDialect != nil { #expect(functions.count > 50 && words.allSatisfy { $0 == $0.uppercased() } && functions.allSatisfy { $0 == $0.lowercased() }, "\(engine)") }
         }
         #expect(Vocabulary.functions(for: .mongo).contains("ObjectId"))
         #expect(Vocabulary.functions(for: .sql(.postgres)).contains("jsonb_set"))

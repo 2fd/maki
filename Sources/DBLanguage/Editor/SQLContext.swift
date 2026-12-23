@@ -16,6 +16,8 @@ public struct SQLContext: Sendable, Hashable {
     }
 
     public struct Table: Sendable, Hashable {
+        /// What is before the schema: the project of `` `project.dataset.table` ``.
+        public let catalog: String?
         public let schema: String?
         /// For a subquery or a table function, its alias.
         public let name: String
@@ -54,9 +56,12 @@ public struct SQLContext: Sendable, Hashable {
         let isInside = current.map { relative < $0.range.upperBound || $0.defect == .unterminated } ?? false
         var prefixStart = relative
         var isLiteral = false
+        var path: [String] = []
         switch current?.kind {
         case .word, .variable: prefixStart = current?.range.lowerBound ?? relative
-        case .quotedIdentifier where isInside: prefixStart = current?.range.lowerBound ?? relative
+        case .quotedIdentifier where isInside:
+            prefixStart = current?.range.lowerBound ?? relative
+            path = current.map { Self.path(in: $0, before: relative, dialect: dialect) } ?? []
         case .string, .bitString, .blockComment, .executableComment: isLiteral = isInside
         case .lineComment: isLiteral = true
         default: break
@@ -67,9 +72,11 @@ public struct SQLContext: Sendable, Hashable {
         clause = isLiteral ? .literal : result.clause
         tables = result.tables
         commonTableExpressions = result.commonTableExpressions
-        qualifier = Self.qualifier(before: prefixStart, in: tokens, dialect: dialect)
+        qualifier = Self.qualifier(before: prefixStart, in: tokens, dialect: dialect) + path
+        // Of a path between quotes, only what is after its last dot.
+        if !path.isEmpty { prefixStart = (units[start..<cursor].lastIndex(of: .dot) ?? cursor) + 1 - start }
         prefixRange = start + prefixStart..<cursor
-        prefix = units.text(in: prefixRange).trimmingQuote()
+        prefix = path.isEmpty ? units.text(in: prefixRange).trimmingQuote() : units.text(in: prefixRange)
     }
 
     private static func qualifier(before position: Int, in tokens: [SQLToken], dialect: SQLDialect) -> [String] {
@@ -77,17 +84,49 @@ public struct SQLContext: Sendable, Hashable {
         var end = position
         var index = (tokens.lastIndex { $0.range.upperBound == end }) ?? -1
         while index >= 1, tokens[index].isSymbol("."), tokens[index].range.upperBound == end,
-              let name = tokens[index - 1].name(in: dialect) {
-            names.insert(name, at: 0)
-            end = tokens[index - 1].range.lowerBound
-            index -= 2
+              var name = tokens[index - 1].name(in: dialect) {
+            index -= 1
+            let last = index
+            while dialect.has(.pathsInNames), let start = DashedName.start(before: index, in: tokens) { index = start }
+            if index < last { name = tokens[index..<last].map(\.text).joined() + name }
+            names.insert(contentsOf: name.path(in: tokens[index], dialect), at: 0)
+            end = tokens[index].range.lowerBound
+            index -= 1
         }
         return names
+    }
+
+    /// The parts of a path between quotes that are complete before the cursor.
+    private static func path(in token: SQLToken, before cursor: Int, dialect: SQLDialect) -> [String] {
+        guard dialect.has(.pathsInNames) else { return [] }
+        let written = String(decoding: Array(token.text.utf16).prefix(cursor - token.range.lowerBound), as: UTF16.self).trimmingQuote()
+        return written.split(separator: ".", omittingEmptySubsequences: false).dropLast().map(String.init)
     }
 }
 
 private extension String {
-    func trimmingQuote() -> String { utf8.first == 0x22 || utf8.first == 0x60 ? String(dropFirst()) : self }
+    func trimmingQuote() -> String { utf8.first.map { [0x22, 0x60, 0x5B].contains($0) } == true ? String(dropFirst()) : self }
+
+    /// A name between quotes can be a whole path.
+    func path(in token: SQLToken, _ dialect: SQLDialect) -> [String] {
+        guard dialect.has(.pathsInNames), token.kind == .quotedIdentifier else { return [self] }
+        return split(separator: ".").map(String.init)
+    }
+}
+
+/// `my-project-2`, which is several tokens.
+private enum DashedName {
+    /// Where the pieces glued before `index` start: a word and a dash.
+    static func start(before index: Int, in tokens: [SQLToken]) -> Int? {
+        guard index >= 2, isDash(tokens[index - 1], between: tokens[index - 2], and: tokens[index]) else { return nil }
+        return index - 2
+    }
+
+    static func isDash(_ dash: SQLToken, between first: SQLToken, and second: SQLToken) -> Bool {
+        dash.isSymbol("-") && isPart(first) && isPart(second) && first.range.upperBound == dash.range.lowerBound && dash.range.upperBound == second.range.lowerBound
+    }
+
+    private static func isPart(_ token: SQLToken) -> Bool { token.kind == .word || token.kind == .number }
 }
 
 /// Walks a statement once, keeping one frame per open parenthesis and one query per `SELECT` level.
@@ -217,8 +256,10 @@ private struct QueryWalker {
         case "SELECT":
             frame.isInWith = false
             enter(.select)
+        case _ where token(-1)?.isSymbol("|>") == true && Self.columnPipes.contains(word): enter(.select)
         case "UNION", "INTERSECT", "EXCEPT":
-            guard frame.isQuery else { return false }
+            // `SELECT * EXCEPT (a)`
+            guard frame.isQuery, token(-1)?.isSymbol("*") != true || !dialect.has(.pipes) else { return false }
             queries.append(Query(parent: queries[frame.query].parent, commonTableExpressions: queries[frame.query].commonTableExpressions))
             frame.query = queries.count - 1
             enter(.statement)
@@ -226,6 +267,7 @@ private struct QueryWalker {
         case "FROM":
             // `EXTRACT(year FROM x)` and `IS DISTINCT FROM` have no tables.
             guard frame.isQuery, previous != "DISTINCT" else { return false }
+            frame.isInWith = false
             enter(.from, expectsTable: true)
         case "JOIN", "STRAIGHT_JOIN": enter(.from, expectsTable: true)
         case "USING":
@@ -236,7 +278,7 @@ private struct QueryWalker {
         case "GROUP" where token(1)?.keyword == "BY": enter(.groupBy)
         case "ORDER" where token(1)?.keyword == "BY": if frame.isQuery { enter(.orderBy) }
         case "BY": break
-        case "HAVING": enter(.having)
+        case "HAVING", "QUALIFY": enter(.having)
         case "LIMIT", "OFFSET", "FETCH": enter(.limit)
         case "RETURNING": enter(.returning)
         case "VALUES": enter(.values)
@@ -264,14 +306,18 @@ private struct QueryWalker {
         return true
     }
 
-    /// Reads `[schema.]name [[AS] alias]` at the current token.
+    /// Reads `[[catalog.]schema.]name [[AS] alias]` at the current token.
     private mutating func table() {
         frame.expectsTable = false
         var parts: [String] = []
         var isUnderCursor = false
-        while let part = token(0), let name = part.name(in: dialect) {
-            parts.append(name)
+        while let part = token(0), var name = part.name(in: dialect) {
             isUnderCursor = part.range.lowerBound < cursor && cursor <= part.range.upperBound
+            while dialect.has(.pathsInNames), let dash = token(1), let next = token(2), let last = token(0), DashedName.isDash(dash, between: last, and: next) {
+                name += dash.text + next.text
+                index += 2
+            }
+            parts += name.path(in: part, dialect)
             index += 1
             guard let dot = token(0), dot.isSymbol("."), let next = token(1), next.range.lowerBound == dot.range.upperBound else { break }
             index += 1
@@ -280,26 +326,32 @@ private struct QueryWalker {
         // `FROM f(x)` calls a function; `INSERT INTO t (a)` lists columns.
         if frame.clause == .from, token(0)?.isSymbol("(") == true { return }
         let alias = alias()
-        queries[frame.query].tables.append(.init(schema: parts.dropLast().last, name: name, alias: alias, isDerived: false))
+        queries[frame.query].tables.append(.init(catalog: parts.dropLast(2).last, schema: parts.dropLast().last, name: name, alias: alias, isDerived: false))
     }
 
     /// The alias after `)` in a `FROM` list.
     private mutating func derivedTable() {
         guard let alias = alias() else { return }
-        queries[frame.query].tables.append(.init(schema: nil, name: alias, alias: nil, isDerived: true))
+        queries[frame.query].tables.append(.init(catalog: nil, schema: nil, name: alias, alias: nil, isDerived: true))
     }
 
     private mutating func alias() -> String? {
         if token(0)?.keyword == "AS" { index += 1 }
+        // `FROM t INDEXED BY i`
+        guard token(0)?.keyword != "INDEXED" || token(1)?.keyword != "BY" else { return nil }
         guard let token = token(0), let name = token.name(in: dialect), !Self.neverAlias.contains(token.keyword ?? "") else { return nil }
         index += 1
         return name
     }
 
+    /// The operators of the pipe syntax that take columns, without the ones that mean the same in a query.
+    private static let columnPipes: Set<String> = ["AGGREGATE", "EXTEND", "DROP", "RENAME", "PIVOT", "UNPIVOT", "WINDOW", "DISTINCT"]
+
     /// Keywords that may follow a table.
     private static let neverAlias: Set<String> = [
         "ADD", "ALTER", "CASCADE", "CROSS", "DEFAULT", "DROP", "EXCEPT", "FETCH", "FOR", "FORCE", "FULL", "GROUP", "HAVING", "IGNORE",
-        "INNER", "INTERSECT", "INTO", "JOIN", "LEFT", "LIMIT", "NATURAL", "OFFSET", "ON", "ORDER", "PARTITION", "RENAME", "RESTRICT",
-        "RETURNING", "RIGHT", "SELECT", "SET", "STRAIGHT_JOIN", "TABLESAMPLE", "UNION", "USE", "USING", "VALUES", "WHERE", "WINDOW", "WITH",
+        "INNER", "INTERSECT", "INTO", "JOIN", "LEFT", "LIMIT", "NATURAL", "NOT", "OFFSET", "ON", "ORDER", "PARTITION", "PIVOT", "QUALIFY", "RENAME",
+        "RESTRICT", "RETURNING", "RIGHT", "SELECT", "SET", "STRAIGHT_JOIN", "TABLESAMPLE", "UNION", "UNPIVOT", "USE", "USING", "VALUES", "WHERE",
+        "WINDOW", "WITH",
     ]
 }

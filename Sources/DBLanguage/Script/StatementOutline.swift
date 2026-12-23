@@ -78,13 +78,13 @@ struct StatementOutline: Sendable, Hashable {
         }
         isAfterUnion = false
         (isAfterComma, isAfterAction) = (false, false)
-        if isAfterSemicolon, foreignVerb == nil, scanner.dialect == .postgres, lexeme.kind == .word {
+        if isAfterSemicolon, foreignVerb == nil, scanner.dialect.has(.severalStatements), lexeme.kind == .word {
             let verb = units.keyword(in: lexeme.range.prefix(Self.maximumLength))
             if !Self.innerVerbs.contains(verb) { foreignVerb = verb }
         }
         isAfterSemicolon = isPunctuation && first == .semicolon
         if isPunctuation, first == .openParen {
-            if depth == 0, scanner.dialect == .postgres, !isTruncated, tokens.last?.keyword == "ONLY" { return isInOnly = true }
+            if depth == 0, scanner.dialect.has(.inheritance), !isTruncated, tokens.last?.keyword == "ONLY" { return isInOnly = true }
             if depth == 0 { add(lexeme, in: units, offset) }
             if wasAfterUnion { isInParents = true }
             if let name, depth > 0 || (isInExpression && name.uppercased() != "SET"), !Self.operators.contains(name.uppercased()), !calls.contains(name) {
@@ -142,7 +142,7 @@ struct StatementOutline: Sendable, Hashable {
         case "CHARACTER", "DELETE", "UPDATE": isAfterAction = true
         case "CASCADE" where !wasAfterAction: cascades = true
         case "INHERITS": isInParents = true
-        case "UNION" where dialect == .mysql && role.isDefinition: isAfterUnion = true
+        case "UNION" where dialect.has(.mergeTables) && role.isDefinition: isAfterUnion = true
         default: break
         }
     }

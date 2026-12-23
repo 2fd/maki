@@ -11,6 +11,9 @@ struct CommandRunner: Sendable {
     private static let timeLimited: Set<String> = [
         "find", "aggregate", "count", "distinct", "insert", "update", "delete", "findAndModify", "listCollections", "listIndexes", "listDatabases",
     ]
+    /// The ones of them that also do in Data Federation, whose other commands take fewer options than the ones of a server:
+    /// https://www.mongodb.com/docs/atlas/data-federation/supported-unsupported/query-write-op-commands/
+    private static let timeLimitedInFederation: Set<String> = ["find", "aggregate"]
     private static let cleanupTimeout = Duration.seconds(5)
 
     /// Runs what the user wrote. Only options about transport are added (RO-7).
@@ -93,7 +96,8 @@ struct CommandRunner: Sendable {
                 body["cursor"] = .document(cursor)
             }
         }
-        if let limit = operation.maxTimeMS, let name = body.first?.key, Self.timeLimited.contains(name), body["maxTimeMS"] == nil { body["maxTimeMS"] = limit }
+        let timeLimited = operation.product == .dataFederation ? Self.timeLimitedInFederation : Self.timeLimited
+        if let limit = operation.maxTimeMS, let name = body.first?.key, timeLimited.contains(name), body["maxTimeMS"] == nil { body["maxTimeMS"] = limit }
         return body
     }
 

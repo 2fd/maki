@@ -55,6 +55,7 @@ struct WireResultSet: Codable {
     var columns: [Column]
     var rows: [[String?]]
     var affectedRows: Int?
+    var rowsRead: Int?
     var commandTag: String?
     var seconds: Double
     var isTruncated: Bool
@@ -65,6 +66,7 @@ struct WireResultSet: Codable {
         columns = result.columns.map { Column(name: $0.name, type: $0.typeName, kind: $0.kind.rawValue) }
         rows = result.rows.map { $0.map(WireValue.encode) }
         affectedRows = result.affectedRows
+        rowsRead = result.rowsRead
         commandTag = result.commandTag
         seconds = result.duration / .seconds(1)
         isTruncated = result.isTruncated
@@ -81,7 +83,7 @@ struct WireResultSet: Codable {
         }
         return ResultSet(columns: columns.map { ResultColumn(name: $0.name, typeName: $0.type, kind: ValueKind(rawValue: $0.kind) ?? .other) },
                          rows: values, affectedRows: affectedRows, commandTag: commandTag, duration: Duration(wireSeconds: seconds) ?? .zero,
-                         isTruncated: isTruncated, notices: notices, documents: documents)
+                         isTruncated: isTruncated, notices: notices, documents: documents, rowsRead: rowsRead)
     }
 }
 

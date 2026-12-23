@@ -7,6 +7,17 @@ struct Refusal: Error {
     var outcome: AuditOutcome
     /// When the user stopped it.
     var stop: AuditRecord.Stop?
+    /// Nothing else of agents may run until the user looks at it: see `noticing`.
+    var isAlarm = false
+
+    /// D1 only says that a read changed the database when the change is saved (D1-2), whatever the read was for: a statement, a dump, or what a session does
+    /// when it opens.
+    func noticing(_ error: any Error) -> Refusal {
+        guard case .server(let error)? = error as? DBError, error.code == ServerError.readChangedDatabase else { return self }
+        var refusal = self
+        refusal.isAlarm = true
+        return refusal
+    }
 
     /// Before or instead of the approval.
     static func denied(_ reason: DenialReason) -> Refusal { Refusal(error: AgentError(reason), outcome: .denied(reason)) }
@@ -38,12 +49,41 @@ struct Refusal: Error {
         case DBError.tls: message = "Could not make a secure connection to the server."
         case DBError.tunnel: message = "Could not open the SSH tunnel of the connection."
         case DBError.timeout, is DeadlineExceeded: message = "The server did not answer in time."
+        case DBError.file: message = "The file of the connection cannot be used."
         case DBError.server(let server):
             let code = server.code.map { " with the code \(UntrustedText.singleLine($0, limit: 40))" } ?? ""
             message = "The server refused the session\(code)."
         default: message = "Could not connect to the server."
         }
         return failed(AgentError(.connectionFailed, "\(message) The details are in the activity of \(AppIdentity.appName)."), log: log)
+    }
+
+    /// The service does not accept a statement that nobody approved yet. What it says can be about the data, such as the names that it has, and an
+    /// agent only gets that after an approval. So it only hears what is about its own text; the log has the rest.
+    static func estimating(_ error: any Error, on connection: ConnectionConfig) -> Refusal {
+        guard !Task.isCancelled else { return .denied(.requesterDisconnected) }
+        let service = connection.serviceKind.displayName, app = AppIdentity.appName, mask = ConnectionMask(connection)
+        let log = description(of: error, hiding: mask)
+        switch error {
+        case DBError.server(let server) where server.message.lowercased().hasPrefix("syntax error"):
+            return failed(AgentError(.syntaxError, cut(server.message), server: ServerError(message: cut(server.message), code: server.code, position: server.position)), log: log)
+        case DBError.server(let server):
+            let code = server.code.map { UntrustedText.singleLine($0, limit: 40) }
+            return failed(AgentError(.serverError, "\(service) does not accept the statement. It was not run, and the user was not asked.", reasons: [
+                "It may use a name that does not exist, or that this connection cannot read. “\(AppIdentity.cliName) schema” gives the names.",
+                "The answer of \(service) is in the activity of \(app).",
+            ], server: ServerError(message: "The details are in the activity of \(app).", code: code, position: server.position)), log: log)
+        case DBError.syntax(let message, let position):
+            var refusal = unreadable(message, at: position)
+            refusal.outcome = .blocked(reasons: [cut(log)])
+            return refusal
+        // The driver refused it. The agent wrote the names, or has to know them to write it again, and the log must not keep the ones of the connection (D7).
+        case DBError.unsupported(let reason):
+            return Refusal(error: AgentError(.blockedByPolicy, "The statement was not run.", reasons: [cut(reason)]), outcome: .blocked(reasons: [cut(log)]))
+        case DBError.timeout, is DeadlineExceeded: return failed(AgentError(.timeout, "\(service) did not say in time what the statement reads. It was not run."), log: log)
+        case is DBError: return .connecting(error, hiding: mask)
+        default: return failed(AgentError(.internalError, "\(app) could not find out what the statement reads. It was not run."), log: log)
+        }
     }
 
     /// The user stopped it, and what it was going to do is not done.

@@ -103,7 +103,7 @@ struct SQLSplitter {
                     return .statement(extent)
                 }
             }
-            if codeStart == nil, isAtLineStart, scanner.dialect == .mysql {
+            if codeStart == nil, isAtLineStart, scanner.dialect.has(.mysqlCommands) {
                 switch delimiterDirective() {
                 case .absent: break
                 case .cut: return .starved
@@ -227,12 +227,12 @@ struct SQLSplitter {
             guard lexeme.range.upperBound == units.count else { return .defect(.zeroByte(at: origin + lexeme.range.upperBound)) }
             return .defect(.unterminated(lexeme.kind, at: origin + start))
         }
-        guard lexeme.kind == .invalid || (lexeme.kind == .word && codeStart == nil && scanner.dialect == .mysql) else { return nil }
+        guard lexeme.kind == .invalid || (lexeme.kind == .word && codeStart == nil && scanner.dialect.has(.mysqlCommands)) else { return nil }
         if units[start] == .nul { return .defect(.zeroByte(at: origin + start)) }
         let name: Range<Int>
         if units[start] == .backslash {
             // A letter of `mysql`, a word of `psql`.
-            let wordEnd = scanner.dialect == .postgres ? units.end(from: start + 1) { $0.isASCIILetter || $0.isDigit || $0 == .underscore } : 0
+            let wordEnd = scanner.dialect.has(.psqlCommands) ? units.end(from: start + 1) { $0.isASCIILetter || $0.isDigit || $0 == .underscore } : 0
             name = start..<max(wordEnd, start + 2)
         } else if lexeme.kind == .word, Self.mysqlCommands.contains(units.keyword(in: lexeme.range)) {
             name = lexeme.range

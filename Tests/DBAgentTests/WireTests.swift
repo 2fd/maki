@@ -117,7 +117,7 @@ struct WireTests {
         let object = try #require(try JSONSerialization.jsonObject(with: WireCoding.encode(ServerMessage.reply(.connections([connection])))) as? [String: Any])
         #expect(Set(object.keys) == ["type", "connections"])
         let fields = try #require((object["connections"] as? [[String: String]])?.only)
-        #expect(fields == ["alias": "a", "name": "A", "engine": "mysql", "environment": "production", "access": "readWrite"])
+        #expect(fields == ["alias": "a", "name": "A", "engine": "mysql", "service": "mysql", "environment": "production", "access": "readWrite"])
     }
 
     @Test(arguments: [
@@ -158,7 +158,7 @@ struct WireTests {
         let expected: [String: Int32] = [
             "connection_failed": 1, "server_error": 1, "syntax_error": 1, "unsupported": 1, "file_error": 1, "internal_error": 1,
             "malformed_request": 2, "message_too_large": 2, "connection_not_found": 2, "invalid_file": 2,
-            "denied": 3, "expired": 3, "queue_full": 3, "connection_changed": 3, "approval_mismatch": 3, "authentication_unavailable": 3, "app_locked": 3,
+            "denied": 3, "expired": 3, "queue_full": 3, "connection_changed": 3, "approval_mismatch": 3, "terms_changed": 3, "authentication_unavailable": 3, "app_locked": 3,
             "requester_disconnected": 3, "stopped_by_user": 3, "blocked_by_policy": 4, "agent_access_paused": 4,
             "app_not_running": 5, "app_unreachable": 5, "unsupported_protocol": 5, "too_many_clients": 5, "timeout": 6, "outcome_unknown": 7,
         ]

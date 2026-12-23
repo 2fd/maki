@@ -204,6 +204,7 @@ private final class ProgressReport: Sendable {
         case .readingFile: line = "Reading the file…"
         case .waitingForUnlock: line = "\(app) is locked. Waiting for the user to unlock it…"
         case .waitingForApproval: line = "Waiting for approval in \(app)…"
+        case .estimating: line = wasApproved ? "Checking again how much it reads…" : "Asking the service how much it reads…"
         case .connecting:
             approved.withLock { $0 = true }
             line = "Approved. Connecting…"

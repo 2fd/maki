@@ -16,7 +16,7 @@ struct RealServerTests {
     init() throws { config = try ConnectionStringParser.parse(try #require(serverURL)).config }
 
     private func connect(_ purpose: SessionPurpose = .interactive(readOnly: false)) async throws -> MySQLSession {
-        try await MySQLSession.connect(config: config, purpose: purpose, endpoint: config.primaryHost, tlsServerName: config.primaryHost.host, connectTimeout: .seconds(15))
+        try await MySQLSession.connect(config: config, purpose: purpose, endpoint: try #require(config.primaryHost), tlsServerName: config.primaryHost?.host ?? "", connectTimeout: .seconds(15))
     }
 
     /// Creates the table `name`, runs the body and drops the table, whatever happens.
@@ -51,7 +51,7 @@ struct RealServerTests {
         var wrong = config
         wrong.password = "wrong \(name)"
         let error = await failure {
-            try await MySQLSession.connect(config: wrong, purpose: .interactive(readOnly: false), endpoint: wrong.primaryHost, tlsServerName: wrong.primaryHost.host, connectTimeout: .seconds(15))
+            try await MySQLSession.connect(config: wrong, purpose: .interactive(readOnly: false), endpoint: try #require(wrong.primaryHost), tlsServerName: wrong.primaryHost?.host ?? "", connectTimeout: .seconds(15))
         }
         guard case .authentication(let message) = error else { Issue.record("got \(String(describing: error))"); return }
         #expect(!message.contains(name))

@@ -5,7 +5,7 @@ import Synchronization
 
 /// Calls that a test can hold or break.
 enum Operation: Hashable, Sendable {
-    case open, listDatabases, useDatabase, listSchemas, listObjects, describe, browse, count, preview, apply, execute, scanKeys, readKey, mutate
+    case open, listDatabases, useDatabase, listSchemas, listObjects, describe, browse, count, preview, apply, execute, estimate, scanKeys, readKey, mutate
 }
 
 struct Executed: Sendable, Equatable {
@@ -74,6 +74,13 @@ final class FakeServer: SessionProviding {
         var dropsAfterFailedChange = false
         /// Answers by statement, for the ones that `FakeSession.answer` does not know.
         var answers: [String: [ResultSet]] = [:]
+        /// What BigQuery says of each statement. The others are small.
+        var estimates: [String: QueryEstimate] = [:]
+        var estimated: [String] = []
+        var guarantee = ReadOnlyGuarantee.unchecked
+        var chargesForReading = false
+        /// Of every browse.
+        var rowsRead: Int?
         /// Of Redis and Memcached, by database.
         var keys: [String: [Data: FakeKey]] = [:]
         /// Memcached servers can refuse to list their keys.
@@ -93,7 +100,8 @@ final class FakeServer: SessionProviding {
         try await enter(.open)
         if config.engine.isKeyValue { return FakeKeySession(server: self, engine: config.engine, purpose: purpose, database: config.database ?? "0") }
         // MySQL is the only one that can be in none.
-        let session = FakeSession(server: self, engine: config.engine, purpose: purpose, database: config.database ?? (config.engine == .mysql ? nil : "shop"))
+        let session = FakeSession(server: self, engine: config.engine, purpose: purpose, database: config.database ?? (config.engine == .mysql ? nil : "shop"), isOneDatabase: !config.hasDatabases,
+                                  readOnlyGuarantee: state.withLock(\.guarantee))
         state.withLock { $0.sessions.append(session) }
         return session
     }
@@ -146,14 +154,20 @@ final class FakeServer: SessionProviding {
     }
 }
 
-actor FakeSession: DatabaseSession {
+actor FakeSession: QueryEstimating {
     nonisolated let engine: Engine
+    /// As a file or a service: it has no name for its database.
+    private let isOneDatabase: Bool
+    let readOnlyGuarantee: ReadOnlyGuarantee
+    var chargesForReading: Bool { server.state.withLock(\.chargesForReading) }
     nonisolated let purpose: SessionPurpose
     private let server: FakeServer
     private var database: String?
     private(set) var isAlive = true
 
-    init(server: FakeServer, engine: Engine, purpose: SessionPurpose, database: String?) {
+    init(server: FakeServer, engine: Engine, purpose: SessionPurpose, database: String?, isOneDatabase: Bool, readOnlyGuarantee: ReadOnlyGuarantee) {
+        self.isOneDatabase = isOneDatabase
+        self.readOnlyGuarantee = readOnlyGuarantee
         self.server = server
         self.engine = engine
         self.purpose = purpose
@@ -183,7 +197,14 @@ actor FakeSession: DatabaseSession {
     }
 
     var serverInfo: ServerInfo { ServerInfo(product: engine.displayName, version: "17.2") }
-    var currentDatabase: String? { engine == .memcached ? nil : database }
+    var currentDatabase: String? { isOneDatabase ? nil : database }
+
+    func estimate(_ text: String) async throws -> QueryEstimate {
+        server.state.withLock { $0.estimated.append(text) }
+        try await enter(.estimate)
+        try Task.checkCancellation()
+        return server.state.withLock { $0.estimates[text] } ?? QueryEstimate(scan: .atMost(1 << 20), cost: .init(amount: 0.00001), billingProject: "acme", region: "US", kind: .read, statementType: "SELECT")
+    }
     func execute(_ text: String, options: ExecuteOptions) async throws -> [ResultSet] {
         server.state.withLock { $0.executed.append(Executed(text: text, limit: options.rowLimit, database: database ?? "")) }
         try await enter(.execute)
@@ -216,7 +237,7 @@ actor FakeSession: DatabaseSession {
             guard let from = words.firstIndex(where: { $0.uppercased() == "FROM" }), from + 1 < words.count else {
                 return [ResultSet(columns: [ResultColumn(name: "?column?", typeName: "int4", kind: .integer)], rows: [[.int(1)]], commandTag: "SELECT 1", duration: .milliseconds(2))]
             }
-            let table = try table(ObjectRef(schema: engine == .postgres ? "public" : nil, name: words[from + 1]))
+            let table = try table(ObjectRef(schema: engine == .postgres || isOneDatabase ? "public" : nil, name: words[from + 1]))
             let rows = Array(table.rows.prefix(limit ?? .max))
             return [ResultSet(columns: table.structure.columns.map { ResultColumn(name: $0.name, typeName: $0.typeName, kind: $0.kind) }, rows: rows, commandTag: "SELECT \(rows.count)",
                               duration: .milliseconds(23), isTruncated: rows.count < table.rows.count)]
@@ -229,7 +250,7 @@ actor FakeSession: DatabaseSession {
 
     func listDatabases() async throws -> [String] {
         try await enter(.listDatabases)
-        return server.state.withLock { $0.databases.keys.sorted() }
+        return isOneDatabase ? [] : server.state.withLock { $0.databases.keys.sorted() }
     }
 
     func useDatabase(_ name: String) async throws {
@@ -243,7 +264,7 @@ actor FakeSession: DatabaseSession {
 
     func listSchemas() async throws -> [String] {
         try await enter(.listSchemas)
-        return engine == .postgres ? server.state.withLock(\.schemas) : []
+        return engine == .postgres || engine == .bigquery ? server.state.withLock(\.schemas) : []
     }
 
     func listObjects(schema: String?) async throws -> [ObjectInfo] {
@@ -275,7 +296,7 @@ actor FakeSession: DatabaseSession {
         }
         let page = rows.dropFirst(request.offset).prefix(request.limit), limit = server.state.withLock(\.largestAnswer) ?? .max, isCut = page.count > limit
         return ResultSet(columns: table.structure.columns.map { ResultColumn(name: $0.name, typeName: $0.typeName, kind: $0.kind) }, rows: Array(page.prefix(limit)), duration: .milliseconds(23),
-                         isTruncated: isCut, notices: isCut ? ["The result was cut at 512 MB."] : [])
+                         isTruncated: isCut, notices: isCut ? ["The result was cut at 512 MB."] : [], rowsRead: server.state.withLock(\.rowsRead))
     }
 
     func count(_ object: ObjectRef, filter: RowFilter) async throws -> RowCount {

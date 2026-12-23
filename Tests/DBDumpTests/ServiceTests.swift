@@ -133,8 +133,8 @@ import Testing
     @Test func everyFileIsOnlyForItsEngine() async throws {
         let files: [(engines: [Engine], content: Data)] = [
             ([.postgres], Data(Samples.postgres.utf8)), ([.mysql], Data(Samples.mysql.utf8)), ([.redis], Data(Samples.redis.utf8)), ([.mongodb], try Samples.mongo()),
-            // Any of the two could be right.
-            ([.postgres, .mysql], Data("CREATE TABLE a (b int);".utf8)),
+            // Any of them could be right.
+            ([.postgres, .mysql, .sqlite], Data("CREATE TABLE a (b int);".utf8)),
         ]
         for (engines, content) in files {
             for engine in Engine.allCases {
@@ -145,9 +145,10 @@ import Testing
                     continue
                 }
                 let message = try await failure { try await restore(sessions, content, makeConfig(engine)) }.localizedDescription
-                #expect(message.hasPrefix("The file is a") && message.hasSuffix("this connection is to \(engine.displayName). Nothing was restored."), "\(message)")
                 // Nobody reaches a server for this.
                 #expect(sessions.log.configs.isEmpty)
+                if let reason = engine.missingDumpsReason { #expect(message == reason); continue }
+                #expect(message.hasPrefix("The file is a") && message.hasSuffix("this connection is to \(engine.displayName). Nothing was restored."), "\(message)")
             }
         }
         // Without its tools too.

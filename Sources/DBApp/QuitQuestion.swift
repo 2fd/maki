@@ -9,11 +9,11 @@ struct QuitQuestion: Equatable {
     var requests = 0
     /// Of the user and of the agents, like the restores.
     var dumps = 0
-    /// The engine of each restore.
-    var restores: [Engine] = []
+    /// The service of each restore.
+    var restores: [ServiceKind] = []
 
     /// `nil` when nothing would be lost.
-    init?(changes: Int = 0, queries: Int = 0, requests: Int = 0, dumps: Int = 0, restores: [Engine] = []) {
+    init?(changes: Int = 0, queries: Int = 0, requests: Int = 0, dumps: Int = 0, restores: [ServiceKind] = []) {
         guard changes > 0 || queries > 0 || requests > 0 || dumps > 0 || !restores.isEmpty else { return nil }
         (self.changes, self.queries, self.requests, self.dumps, self.restores) = (changes, queries, requests, dumps, restores)
     }
@@ -29,7 +29,7 @@ struct QuitQuestion: Equatable {
         let approved = services.approvedRequests.running
         self.init(changes: changes, queries: workspaces.runningQueryCount, requests: approved.count { $0 == .statement },
                   dumps: workspaces.runningDumpCount + approved.count { $0 == .dump },
-                  restores: workspaces.restoringEngines + approved.compactMap { if case .restore(let engine) = $0 { engine } else { nil } })
+                  restores: workspaces.restoringServices + approved.compactMap { if case .restore(let service) = $0 { service } else { nil } })
     }
 
     var title: String {
@@ -58,14 +58,22 @@ struct QuitQuestion: Equatable {
         }
     }
 
+    private static func list(_ names: [String]) -> String { names.formatted(.list(type: .and).locale(Locale(identifier: "en_US"))) }
+
     /// What the restores leave in the databases (DMP-9).
     private var remains: [String] {
-        let others = Engine.allCases.filter { $0 != .postgres && restores.contains($0) }.map(\.displayName)
-        let names = others.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
-        return [
-            restores.contains(.postgres) ? "PostgreSQL undoes what it restored, unless the file has statements that do not work inside a transaction." : nil,
-            others.isEmpty ? nil : "\(names) cannot undo what was already restored.",
-        ].compactMap(\.self)
+        RestoreUndo.allCases.compactMap { undo in
+            let services = ServiceKind.allCases.filter { $0.restoreUndo == undo && restores.contains($0) }.map(\.displayName)
+            guard !services.isEmpty else { return nil }
+            let names = Self.list(services)
+            return switch undo {
+            case .whole: "\(names) undoes what it restored."
+            case .unlessWarned: "\(names) undoes what it restored, unless the file has statements that do not work inside a transaction."
+            case .onlyFailures: "\(names) goes on by itself with a file that it already has."
+            case .inParts: "\(names) keeps the parts that it already saved."
+            case .nothing: "\(names) cannot undo what was already restored."
+            }
+        }
     }
 
     @MainActor var notice: Notice { Notice(title: title, message: message, confirmation: changes > 0 ? "Discard changes" : "Quit") }

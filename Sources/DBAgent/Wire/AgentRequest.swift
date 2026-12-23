@@ -79,6 +79,9 @@ public enum AgentProgress: Sendable, Hashable {
     /// The app copies and inspects the file of a restore, to show the user what it has.
     case readingFile
     case waitingForUnlock, waitingForApproval
+    /// The app asks a service what the statement reads and costs: before the user is asked, and again once it is approved (BQ-2). Nothing has
+    /// run yet.
+    case estimating
     /// Approved. Nothing has run yet.
     case connecting
     /// From here on the statement may have an effect, even if no reply arrives.
@@ -112,15 +115,40 @@ public struct AgentStatus: Sendable, Hashable, Codable {
 public struct AgentConnection: Sendable, Hashable, Codable {
     public var alias: String
     public var name: String
+    /// The language of its statements.
     public var engine: Engine
+    /// How it is reached: Cloudflare D1 and Turso are SQLite too, and have limits and costs of their own.
+    public var service: ServiceKind
     public var environment: ConnectionEnvironment
     public var access: AgentAccess
-    public init(alias: String, name: String, engine: Engine, environment: ConnectionEnvironment, access: AgentAccess) {
+    /// - Parameter service: `nil` for the one that every connection of `engine` has.
+    public init(alias: String, name: String, engine: Engine, service: ServiceKind? = nil, environment: ConnectionEnvironment, access: AgentAccess) {
         self.alias = alias
         self.name = name
         self.engine = engine
+        self.service = service ?? engine.serviceKind
         self.environment = environment
         self.access = access
+    }
+
+    private enum CodingKeys: String, CodingKey { case alias, name, engine, service, environment, access }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let service = try container.decode(String.self, forKey: .service)
+        guard let kind = ServiceKind(rawValue: service) else { throw DecodingError.dataCorruptedError(forKey: .service, in: container, debugDescription: "unknown service") }
+        self.init(alias: try container.decode(String.self, forKey: .alias), name: try container.decode(String.self, forKey: .name), engine: try container.decode(Engine.self, forKey: .engine),
+                  service: kind, environment: try container.decode(ConnectionEnvironment.self, forKey: .environment), access: try container.decode(AgentAccess.self, forKey: .access))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(alias, forKey: .alias)
+        try container.encode(name, forKey: .name)
+        try container.encode(engine, forKey: .engine)
+        try container.encode(service.rawValue, forKey: .service)
+        try container.encode(environment, forKey: .environment)
+        try container.encode(access, forKey: .access)
     }
 }
 

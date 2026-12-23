@@ -3,6 +3,7 @@ import DBLanguage
 import DBMongo
 import DBPostgres
 import DBRedis
+import DBSQLite
 import Darwin
 import Foundation
 import System
@@ -21,26 +22,30 @@ struct DumpFile {
 
     // MARK: Contents
 
-    /// - Parameter engine: Of the server that will get it. `nil` when nobody chose one yet.
-    /// - Throws: When it could never be restored, or not in that server.
-    func inspect(for engine: Engine? = nil, tools: PostgresTools) async throws -> DumpInspection {
+    /// - Parameters:
+    ///   - target: Where it will be restored. `nil` when nobody chose it yet.
+    ///   - folder: For the private copy that SQLite needs to look into a database file. It goes away at the end.
+    /// - Throws: When it could never be restored, or not there.
+    func inspect(for target: ConnectionConfig? = nil, tools: PostgresTools, folder: URL) async throws -> DumpInspection {
         let format = try format()
         // First, because it may be a file that not even its own tools could read here.
-        if let engine, !DumpFormat.supported(by: engine).contains(format) { throw Self.mismatch(format.origin, engine) }
+        if let target, !target.dumpFormats.contains(format) { throw Self.mismatch(format, target) }
         return switch format {
         case .postgresCustom: try await PostgresArchive.inspect(input, tools: tools)
         case .mongoArchive: try MongoArchive.inspect(input)
         case .redisKeys: try await RedisDumpFile.inspect(input)
-        case .sql: try await inspectScript(for: engine)
+        case .sql: try await inspectScript(for: target)
+        case .sqliteDatabase: try await SQLiteDatabaseFile.inspect(input, folder: folder)
         }
     }
 
-    private func inspectScript(for engine: Engine?) async throws -> DumpInspection {
+    private func inspectScript(for target: ConnectionConfig?) async throws -> DumpInspection {
+        let engine = target?.engine
         var script = try await SQLScriptInspector.inspect(input)
         if script.dump.engine == nil, let engine, let dialect = SQLDialect(engine: engine) {
             script = try await SQLScriptInspector.inspect(input, dialect: dialect)
         }
-        if let engine, let origin = script.dump.engine, origin != engine { throw Self.mismatch("a dump of \(origin.displayName)", engine) }
+        if let target, let origin = script.dump.engine, origin != engine { throw Self.mismatch("a dump of \(origin.displayName)", target) }
         // If nobody knows the engine, some of them can be of the one that the file is not for.
         guard script.dump.engine == nil || script.refusals.isEmpty else { throw Self.refused(for: script.refusals) }
         var inspection = script.dump
@@ -48,8 +53,14 @@ struct DumpFile {
         return inspection
     }
 
-    private static func mismatch(_ origin: String, _ target: Engine) -> DBError {
-        .unsupported("The file is \(origin), and this connection is to \(target.displayName). Nothing was restored.")
+    private static func mismatch(_ format: DumpFormat, _ target: ConnectionConfig) -> DBError {
+        guard format == .sqliteDatabase, target.engine == .sqlite else { return mismatch(format.origin, target) }
+        return .unsupported("The file is \(format.origin), and \(target.serviceKind.displayName) only takes SQL. "
+            + "Write it as SQL first, for example with “sqlite3 file.db .dump > file.sql” in Terminal. Nothing was restored.")
+    }
+
+    private static func mismatch(_ origin: String, _ target: ConnectionConfig) -> DBError {
+        .unsupported("The file is \(origin), and this connection is to \(target.serviceKind.displayName). Nothing was restored.")
     }
 
     private static func refused(for reasons: [String]) -> DBError {
@@ -67,6 +78,7 @@ struct DumpFile {
         if try PostgresArchive.isArchive(input) { return .postgresCustom }
         if MongoArchive.recognizes(head.prefix(MongoArchive.signatureLength)) { return .mongoArchive }
         if RedisDumpFile.recognizes(head.prefix(RedisDumpFile.signatureLength)) { return .redisKeys }
+        if SQLiteDatabaseFile.recognizes(head) { return .sqliteDatabase }
         if let reason = ForeignFile.explanation(for: head) { throw DBError.unsupported(reason) }
         return .sql
     }
@@ -79,6 +91,7 @@ private extension DumpFormat {
         case .sql: "an SQL file"
         case .mongoArchive: "a dump of MongoDB"
         case .redisKeys: "a dump of Redis"
+        case .sqliteDatabase: "a database of SQLite"
         }
     }
 }

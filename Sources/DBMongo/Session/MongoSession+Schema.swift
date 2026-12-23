@@ -13,13 +13,14 @@ extension MongoSession {
     public func listObjects(schema: String?) async throws -> [ObjectInfo] {
         let database = database
         let list = try await link.run(timeout: Self.metadataTimeout) { operation in
-            // These options work without any privilege on the database itself, only on its collections.
-            try await Self.documents(of: ["listCollections": 1, "nameOnly": true, "authorizedCollections": true], operation, database)
+            // These options work without any privilege on the database itself, only on its collections. Data Federation does not document them.
+            try await Self.documents(of: operation.product == .dataFederation ? ["listCollections": 1]
+                : ["listCollections": 1, "nameOnly": true, "authorizedCollections": true], operation, database)
         }
         let entries = list.compactMap { entry in entry["name"]?.stringValue.map { (name: $0, kind: CollectionShape.kind(of: entry)) } }
             .filter { !$0.name.hasPrefix("system.") }.sorted { $0.name < $1.name }
         // The server knows how many documents a collection has. For a view or a time series it would read them all.
-        let counts = try await estimates(of: entries.filter { $0.kind == .collection }.map(\.name), in: database)
+        let counts = product.chargesForReading ? [:] : try await estimates(of: entries.filter { $0.kind == .collection }.map(\.name), in: database)
         return entries.map { ObjectInfo(ref: ObjectRef(name: $0.name, kind: $0.kind == .view ? .view : .collection), estimatedRows: counts[$0.name]) }
     }
 
@@ -47,12 +48,14 @@ extension MongoSession {
 
     // MARK: Structure
 
-    /// Collections have no schema: the columns come from the first and the last documents.
+    /// Collections have no schema: the columns come from the first and the last documents. Nobody asks for them where reading has a price,
+    /// because the app also describes collections by itself, to complete what the user types.
     public func describe(_ object: ObjectRef) async throws -> ObjectStructure {
         let database = database, name = object.name
         var (shape, fields) = try await link.run(timeout: Self.metadataTimeout) { operation in
             let shape = try await Self.shape(of: name, operation, database)
             var fields = FieldSample(hasIdentity: shape.hasIdentity)
+            guard !operation.product.chargesForReading else { return (shape, fields) }
             try await CommandRunner(operation: operation, database: database).forEachDocument(Self.sample(of: name)) { fields.add($0) }
             return (shape, fields)
         }
@@ -73,7 +76,7 @@ extension MongoSession {
             }
         }
         return ObjectStructure(ref: ObjectRef(name: name, kind: shape.kind == .view ? .view : .collection), columns: fields.columns,
-                               indexes: (shape.indexes ?? []).compactMap(IndexInfo.init), ddl: shape.definition)
+                               indexes: shape.knownIndexes.compactMap(IndexInfo.init), ddl: shape.definition)
     }
 
     private static func sample(of name: String) -> MongoDocument {
@@ -99,15 +102,18 @@ extension MongoSession {
         }
 
         let kind = CollectionShape.kind(of: entry)
-        var indexes: [MongoDocument]? = []
-        if kind != .view {
+        var indexes = CollectionShape.Indexes.known([])
+        if operation.product == .dataFederation {
+            indexes = .unavailable
+        } else if kind != .view {
             do {
-                indexes = try await documents(of: ["listIndexes": .string(name)], operation, database)
+                indexes = .known(try await documents(of: ["listIndexes": .string(name)], operation, database))
             } catch let failure as ServerFailure where failure.isAny(of: ServerFailure.Code.unauthorized) {
-                indexes = nil
+                indexes = .refused
             }
         }
-        return CollectionShape(name: name, kind: kind, options: refusal == nil ? entry["options"]?.documentValue ?? [:] : nil, indexes: indexes)
+        return CollectionShape(name: name, kind: kind, options: refusal == nil ? entry["options"]?.documentValue ?? [:] : nil, indexes: indexes,
+                               product: operation.product)
     }
 
     /// All the documents of a command that returns a cursor.

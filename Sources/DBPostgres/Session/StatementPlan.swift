@@ -12,6 +12,8 @@ struct StatementPlan {
         var isPlainRead: Bool
         /// `COPY` from or to the client, which would leave the server waiting for data.
         var isClientCopy: Bool
+        /// It changes the session for the statements after it, which a pooler can send to another one.
+        var changesSession = false
     }
 
     let pieces: [Piece]
@@ -36,7 +38,7 @@ struct StatementPlan {
             rest = rest.drop { $0.range.lowerBound < statement.range.lowerBound }
             let own = rest.prefix { $0.range.upperBound <= statement.range.upperBound }.filter { !$0.isTrivia }
             return Piece(text: statement.text, offset: statement.range.lowerBound, isPlainRead: Self.isPlainRead(own),
-                         isClientCopy: Self.isClientCopy(own))
+                         isClientCopy: Self.isClientCopy(own), changesSession: Self.changesSession(own))
         }
     }
 
@@ -58,6 +60,19 @@ struct StatementPlan {
             guard index < 2 || !tokens[index - 2].isSymbol("."), harmlessBeforeParenthesis.contains(word) else { return false }
         }
         return true
+    }
+
+    private static func changesSession(_ tokens: [SQLToken]) -> Bool {
+        let words = tokens.prefix(4).map(\.keyword)
+        guard words.count > 1 else { return false }
+        return switch words[0] {
+        // The rest of `SET` only lasts for a transaction.
+        case "SET": !["LOCAL", "TRANSACTION", "CONSTRAINTS"].contains(words[1])
+        case "PREPARE": words[1] != "TRANSACTION"
+        case "LISTEN": true
+        case "CREATE": ["TEMP", "TEMPORARY"].contains(words.dropFirst().first { !["OR", "REPLACE", "GLOBAL", "LOCAL"].contains($0) })
+        default: false
+        }
     }
 
     private static func isClientCopy(_ tokens: [SQLToken]) -> Bool {

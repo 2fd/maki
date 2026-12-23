@@ -32,7 +32,8 @@ struct StatementNames: Sendable, Hashable {
     private(set) var hasMoreDatabases = false
     private var current: Name?
     private var isAfterEqual = false
-    private var isMySQL = false
+    /// The name before the dot is a database: see `LanguageFeatures.databasesInNames`.
+    private var namesDatabases = false
     /// `NEXTVAL(other.s)`
     private var isSequenceNext = false
 
@@ -47,9 +48,9 @@ struct StatementNames: Sendable, Hashable {
     /// - Returns: The name before the parentheses that the lexeme opens, as it is written.
     mutating func observe(_ lexeme: SQLScanner.Lexeme, in scanner: SQLScanner, _ role: Role) -> String? {
         let units = scanner.units, first = units[lexeme.range.lowerBound]
-        isMySQL = scanner.dialect == .mysql
+        namesDatabases = scanner.dialect.has(.databasesInNames)
         // With an `sql_mode` that this app does not know, what looks like a string can be a name.
-        let isName = lexeme.kind == .word || lexeme.kind == .quotedIdentifier || (isMySQL && lexeme.kind == .string && first == .doubleQuote)
+        let isName = lexeme.kind == .word || lexeme.kind == .quotedIdentifier || (namesDatabases && lexeme.kind == .string && first == .doubleQuote)
         let wasAfterEqual = isAfterEqual, wasInSequence = isSequenceNext
         (isAfterEqual, isSequenceNext) = (false, false)
         switch lexeme.kind {
@@ -71,9 +72,9 @@ struct StatementNames: Sendable, Hashable {
             current = nil
             if !Self.isPlace(name, role) {
                 call(name.last)
-                if isMySQL, name.qualifier != nil { use(name) }
+                if namesDatabases, name.qualifier != nil { use(name) }
             }
-            isSequenceNext = isMySQL && name.qualifier == nil && Self.sequenceFunctions.contains(name.last.uppercased())
+            isSequenceNext = namesDatabases && name.qualifier == nil && Self.sequenceFunctions.contains(name.last.uppercased())
             return name.last
         default:
             finish(role)
@@ -93,11 +94,11 @@ struct StatementNames: Sendable, Hashable {
     private mutating func finish(_ role: Role) {
         guard let name = current, !name.isAfterDot else { return }
         // `NEXT VALUE FOR other.s`. MariaDB writes the database in the default of a column, and that does not run when the table is created.
-        if isMySQL, name.qualifier != nil, !role.isDefinition || role.hasQuery, name.isSequence || name.lead?.uppercased() == "FOR" { use(name) }
+        if namesDatabases, name.qualifier != nil, !role.isDefinition || role.hasQuery, name.isSequence || name.lead?.uppercased() == "FOR" { use(name) }
         guard role.isDefinition else { return }
         // `CREATE OPERATOR + (FUNCTION = f, …)`
         if name.lead == "=" { call(name.last) }
-        guard !isMySQL, let qualifier = name.qualifier else { return }
+        guard !namesDatabases, let qualifier = name.qualifier else { return }
         guard mentioned.count < Self.maximum else { return isCut = true }
         mentioned.insert([qualifier, name.last])
     }
@@ -175,10 +176,10 @@ struct RoutineCode: Sendable, Hashable {
         guard !changesData else { return }
         switch lexeme.kind {
         case .word:
-            isAfterReplace = scanner.dialect == .mysql && lexeme.range.count == 7 && units.keyword(in: lexeme.range) == "REPLACE"
+            isAfterReplace = scanner.dialect.has(.replaceStatement) && lexeme.range.count == 7 && units.keyword(in: lexeme.range) == "REPLACE"
             add(lexeme.range, of: units)
         case .quotedIdentifier: add((lexeme.range.lowerBound + 1)..<max(lexeme.range.lowerBound + 1, lexeme.range.upperBound - 1), of: units)
-        case .string where scanner.dialect == .postgres: read(lexeme.range, of: units, hasEscapes: scanner.quoting.backslashEscapes)
+        case .string where scanner.dialect.has(.bodiesInStrings): read(lexeme.range, of: units, hasEscapes: scanner.quoting.backslashEscapes)
         default: break
         }
     }

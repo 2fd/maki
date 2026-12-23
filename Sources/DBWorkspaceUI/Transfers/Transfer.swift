@@ -59,8 +59,6 @@ final class Transfer: Identifiable {
 
     var isRunning: Bool { phase == .running || phase == .stopping }
     var isRestore: Bool { if case .restore = kind { true } else { false } }
-    /// A restore that does not end can leave a part of it in the database (DMP-9).
-    var mayLeaveChanges: Bool { if case .restore(let inspection, _) = kind { !inspection.isAllOrNothing(in: connection.engine) } else { false } }
 
     func run(_ body: @escaping Work, onEnd: @escaping @MainActor (Transfer) -> Void) {
         let meter = Meter(), clock = ContinuousClock.now

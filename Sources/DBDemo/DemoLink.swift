@@ -27,6 +27,9 @@ actor DemoLink {
         throw failure
     }
 
+    /// What the demo was told to say of every statement.
+    var estimate: QueryEstimate? { behavior().estimate }
+
     func cancel() {
         for wait in waits.values { wait.cancel() }
     }

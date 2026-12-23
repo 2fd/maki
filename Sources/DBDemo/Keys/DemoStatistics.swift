@@ -81,7 +81,7 @@ struct DemoStatistics: Sendable {
     }
 
     private static let settings: [Row] = [
-        ("maxbytes", 67_108_864), ("maxconns", 1_024), ("tcpport", Engine.memcached.defaultPort), ("udpport", 0), ("inter", "NULL"), ("verbosity", 0),
+        ("maxbytes", 67_108_864), ("maxconns", 1_024), ("tcpport", 11_211), ("udpport", 0), ("inter", "NULL"), ("verbosity", 0),
         ("evictions", "on"), ("growth_factor", "1.25"), ("chunk_size", 48), ("num_threads", 4), ("cas_enabled", "yes"), ("auth_enabled_sasl", "no"),
         ("item_size_max", 1_048_576), ("flush_enabled", "yes"), ("lru_crawler", "yes"), ("lru_maintainer_thread", "yes"), ("ssl_enabled", "no"),
     ]

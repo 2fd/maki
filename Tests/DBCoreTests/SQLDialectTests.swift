@@ -89,7 +89,7 @@ struct SQLDialectTests {
     }
 
     @Test func plainValues() throws {
-        for dialect in SQLDialect.allCases {
+        for dialect in [SQLDialect.postgres, .mysql] {
             #expect(try dialect.literal(.null, typeName: "jsonb", kind: .json) == "NULL")
             #expect(try dialect.literal(.int(-5), kind: .integer) == "-5")
             #expect(try dialect.literal(.uint(.max), kind: .integer) == "18446744073709551615")

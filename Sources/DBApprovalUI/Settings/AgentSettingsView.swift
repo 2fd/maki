@@ -44,6 +44,7 @@ public struct AgentSettingsView: View {
                 Text("Refuses every request, including the ones that wait.")
             }
             .disabled(model.store.loadProblem != nil)
+            if let alarm = model.store.alarm { ProblemLabel(alarm.explanation) }
             problem(of: .pause)
             LabeledContent {
                 Button("Show activity", action: showActivity)

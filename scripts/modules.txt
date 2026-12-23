@@ -1,4 +1,4 @@
-# name | kind (lib/exe) | direct dependencies (listed in topological order)
+# name | kind (lib/exe/c) | direct dependencies (listed in topological order)
 DBCore|lib|
 DBLanguage|lib|DBCore
 DBPolicy|lib|DBCore DBLanguage
@@ -8,8 +8,12 @@ DBMySQL|lib|DBCore DBLanguage DBNet
 DBRedis|lib|DBCore DBLanguage DBNet
 DBMemcached|lib|DBCore DBLanguage DBNet
 DBMongo|lib|DBCore DBLanguage DBNet
-DBDrivers|lib|DBCore DBNet DBPostgres DBMySQL DBRedis DBMemcached DBMongo
-DBDump|lib|DBCore DBLanguage DBNet DBPostgres DBMySQL DBRedis DBMongo DBDrivers
+CSQLiteShim|c|
+DBSQLite|lib|DBCore DBLanguage CSQLiteShim
+DBRemoteSQLite|lib|DBCore DBLanguage DBNet DBSQLite
+DBBigQuery|lib|DBCore DBLanguage DBNet
+DBDrivers|lib|DBCore DBNet DBPostgres DBMySQL DBRedis DBMemcached DBMongo DBSQLite DBRemoteSQLite DBBigQuery
+DBDump|lib|DBCore DBLanguage DBNet DBPostgres DBMySQL DBRedis DBMongo DBSQLite DBRemoteSQLite DBDrivers
 DBStore|lib|DBCore
 DBAgent|lib|DBCore DBLanguage DBPolicy
 DBDemo|lib|DBCore DBLanguage

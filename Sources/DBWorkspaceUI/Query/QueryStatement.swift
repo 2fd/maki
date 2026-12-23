@@ -69,13 +69,21 @@ enum TransactionStep: Equatable {
         guard let dialect = language.sqlDialect else { return nil }
         let words = QueryStatement.keywords(of: statement, dialect: dialect)
         switch words.first {
-        case "BEGIN": self = .begins
+        case "BEGIN" where Self.startsTransaction(words, in: dialect): self = .begins
         case "START" where words.dropFirst().first == "TRANSACTION": self = .begins
         case "COMMIT", "END", "ABORT", "ROLLBACK":
             // `ROLLBACK TO` goes back to a savepoint, `AND CHAIN` starts another transaction and `PREPARED` is about a different one.
             guard !words.contains("TO"), !words.contains("CHAIN") || words.contains("NO"), !words.contains("PREPARED") else { return nil }
             self = .ends
         default: return nil
+        }
+    }
+
+    private static func startsTransaction(_ begin: [String], in dialect: SQLDialect) -> Bool {
+        switch dialect {
+        case .postgres, .mysql, .sqlite: true
+        // Followed by anything else, it is the start of a block of a script.
+        case .bigquery: begin.count == 1 || begin[1] == "TRANSACTION"
         }
     }
 }

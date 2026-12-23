@@ -29,13 +29,13 @@ struct ObjectNavigator: View {
             } else if objects.isEmpty, workspace.hasNoDatabase {
                 EmptyState("No database selected", message: "Choose one to see its \(plural).", symbol: "cylinder", actionTitle: "Choose a database…") { workspace.perform(.switchDatabase) }
             } else if objects.isEmpty {
-                EmptyState("No \(plural)", message: catalog.schema.map { "The schema “\($0)” is empty." }, symbol: "tray")
+                EmptyState("No \(plural)", message: catalog.schema.map { "The \(workspace.connection.schemaNoun.singular.lowercased()) “\($0)” is empty." }, symbol: "tray")
             } else {
                 EmptyState("No matches", message: "No name matches “\(filter)”.", symbol: "magnifyingglass", actionTitle: "Clear filter") { filter = "" }
             }
         } else if case .failed = workspace.link.status {
             // The middle of the window says why.
-            EmptyState("Not connected", symbol: "bolt.horizontal")
+            EmptyState(workspace.connection.isFile ? "The file is not open" : "Not connected", symbol: "bolt.horizontal")
         } else if let failure = catalog.objects.failure {
             ErrorState("Could not load the \(plural)", message: failure.message, detail: failure.detail) { catalog.reload() }
         } else {

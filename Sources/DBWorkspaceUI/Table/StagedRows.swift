@@ -222,11 +222,12 @@ struct StagedRows: Sendable {
         identity.isEmpty ? [:] : Dictionary(loaded.indices.map { (identity(of: $0), $0) }) { first, _ in first }
     }
 
-    /// False for a row that was just saved, until the server says its key. A change to it could not be saved.
+    /// False for a row that was just saved, until the server says its key, and for one whose key is only known by its first digits. A change to it could
+    /// not be saved.
     func isIdentified(_ row: Int) -> Bool {
         if insertionIndex(row) != nil { return true }
         let identity = identity(of: row)
-        return !identity.isEmpty && !identity.values.contains(.null)
+        return !identity.isEmpty && !identity.values.contains { $0.isNull || $0.isApproximate }
     }
 
     // MARK: What the server gets

@@ -23,6 +23,10 @@ final class SessionLink {
     private(set) var status = Status.disconnected
     /// The last server seen; it stays while the session is down.
     private(set) var server: ServerInfo?
+    /// Who stops the changes, when the session is read-only (D14). `nil` until it is open.
+    private(set) var guarantee: ReadOnlyGuarantee?
+    /// The last session said that reading has a price, which the connection does not tell by itself (ATL-3).
+    private(set) var chargesForReading = false
     /// Database (or Redis database number) in use. A new session goes back to it.
     private(set) var database: String?
     /// Counts the sessions, to notice that there is another one.
@@ -108,10 +112,10 @@ final class SessionLink {
     func use(_ new: ConnectionConfig) {
         let old = config
         config = new
-        if (new.engine, new.hosts, new.database) != (old.engine, old.hosts, old.database) { (database, server) = (nil, nil) }
+        if (new.engine, new.endpoint, new.database) != (old.engine, old.endpoint, old.database) { (database, server, chargesForReading) = (nil, nil, false) }
         guard !new.canUseSession(of: old) else { return }
         // What is being saved in the same server may end well or badly, but not without an answer.
-        if isWriting, new.isSameServer(as: old) { isOutdated = true } else { disconnect() }
+        if isWriting, new.isSameTarget(as: old) { isOutdated = true } else { disconnect() }
     }
 
     /// The session that is open is no good for the edited connection.
@@ -122,7 +126,7 @@ final class SessionLink {
         opening?.cancel()
         (opening, isOutdated) = (nil, false)
         if let session { Task { await session.close() } }
-        session = nil
+        (session, guarantee) = (nil, nil)
         status = .disconnected
     }
 
@@ -135,7 +139,7 @@ final class SessionLink {
     // MARK: Opening
 
     private struct Opened: Sendable {
-        let session: any DatabaseSession, server: ServerInfo, database: String?
+        let session: any DatabaseSession, server: ServerInfo, guarantee: ReadOnlyGuarantee?, chargesForReading: Bool, database: String?
         /// The one that was asked for, if it is gone.
         let lostDatabase: String?
     }
@@ -168,7 +172,7 @@ final class SessionLink {
             self.opening = nil
             session = opened.session
             sessionNumber += 1
-            (server, database) = (opened.server, opened.database)
+            (server, guarantee, chargesForReading, database) = (opened.server, opened.guarantee, opened.chargesForReading, opened.database)
             status = .connected(opened.server)
             if let name = opened.lostDatabase { onLostDatabase?(name) }
             return opened.session
@@ -201,14 +205,15 @@ final class SessionLink {
             await session.close()
             throw error
         }
-        return Opened(session: session, server: await session.serverInfo, database: await session.currentDatabase, lostDatabase: lostDatabase)
+        return Opened(session: session, server: await session.serverInfo, guarantee: purpose.isReadOnly ? await session.readOnlyGuarantee : nil,
+                      chargesForReading: await session.chargesForReading, database: await session.currentDatabase, lostDatabase: lostDatabase)
     }
 
     /// True when the session is of no use any more.
     private func releaseIfDead(_ dead: any DatabaseSession, _ message: String) async -> Bool {
         guard await !dead.isAlive else { return false }
         if session === dead {
-            session = nil
+            (session, guarantee) = (nil, nil)
             status = .failed(Failure(message))
         }
         Task { await dead.close() }
@@ -217,13 +222,9 @@ final class SessionLink {
 }
 
 extension ConnectionConfig {
-    func isSameServer(as old: ConnectionConfig) -> Bool {
-        (engine, hosts, usesSRV, database, ssh, options) == (old.engine, old.hosts, old.usesSRV, old.database, old.ssh, old.options)
-    }
-
     /// The server enforces the read-only mode, so that needs another session too.
     fileprivate func canUseSession(of old: ConnectionConfig) -> Bool {
-        isSameServer(as: old) && (username, password, tls, safeMode == .readOnly) == (old.username, old.password, old.tls, old.safeMode == .readOnly)
+        isSameTarget(as: old) && hasSameLogin(as: old) && limits == old.limits && (safeMode == .readOnly) == (old.safeMode == .readOnly)
     }
 }
 

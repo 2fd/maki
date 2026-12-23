@@ -102,7 +102,7 @@ final class Transfers {
 
     func dump(_ request: DumpRequest, database: String, to url: URL) {
         guard let dumps = services?.dumps else { return }
-        let file = DumpFile(url: url), connection = context.connection, config = connection.using(database: database)
+        let file = DumpFile(url: url), connection = context.connection, config = connection.forDump(of: database)
         let transfer = Transfer(.dump(request), connection: connection, database: database, url: url, onAbandon: file.abandon)
         start(transfer) { progress in
             try await Self.write(request, of: config, to: file, with: dumps, progress)
@@ -123,7 +123,7 @@ final class Transfers {
     /// - Parameter copy: what the user saw, and nothing else.
     func restore(_ inspection: DumpInspection, from copy: any RestoreCopy, options: RestoreOptions, database: String, url: URL) {
         guard let dumps = services?.dumps else { return }
-        let connection = context.connection, config = connection.using(database: database)
+        let connection = context.connection, config = connection.forDump(of: database)
         let transfer = Transfer(.restore(inspection, options), connection: connection, database: database, url: url, size: copy.size)
         // Until its end, this may be the only trace of it if the app ends too.
         record(transfer, .running)
@@ -215,9 +215,11 @@ private final class DumpFile: Sendable {
 }
 
 extension ConnectionConfig {
-    /// `DumpProviding` always works with the database of the connection.
-    func using(database name: String) -> ConnectionConfig {
-        var config = self
+    /// `DumpProviding` always works with the database of the connection, and with the login that it has.
+    func forDump(of name: String) -> ConnectionConfig {
+        // The user asks for it, and not an agent.
+        var config = forSession(.interactive(readOnly: false))
+        guard hasDatabases else { return config }
         config.database = name
         // MongoDB looks for the user in the database of the connection, unless another option says where. With SRV, that option can also
         // come from DNS.
