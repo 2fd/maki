@@ -19,6 +19,7 @@ struct MakiApp: App {
         }
         .defaultSize(width: 1280, height: 800)
         .windowResizability(.contentMinSize)
+        .hasOnlyIcons()
         .opensOnRequest()
         .commands { AppCommands(services: services) }
 
@@ -40,6 +41,7 @@ struct MakiApp: App {
         }
         .defaultSize(width: 980, height: 560)
         .windowResizability(.contentMinSize)
+        .hasOnlyIcons()
         .opensOnRequest()
         .commandsRemoved()
 
@@ -59,6 +61,9 @@ struct MakiApp: App {
 private extension Scene {
     /// Neither at launch nor after a restart: the saved state would have names of connections (D7).
     func opensOnRequest() -> some Scene { defaultLaunchBehavior(.suppressed).restorationBehavior(.disabled) }
+
+    /// Without the choice of macOS to put a text under each button: the toolbars already have text of their own, and it would be there twice.
+    func hasOnlyIcons() -> some Scene { windowToolbarLabelStyle(fixed: .iconOnly) }
 }
 
 /// The window of one connection (WIN-1).
