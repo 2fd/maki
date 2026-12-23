@@ -1,0 +1,49 @@
+// swift-tools-version: 6.2
+import PackageDescription
+
+// Keep in sync with scripts/modules.txt (`scripts/dev.sh check-package`).
+let modules: [(name: String, dependencies: [String])] = [
+    ("DBCore", []),
+    ("DBLanguage", ["DBCore"]),
+    ("DBPolicy", ["DBCore", "DBLanguage"]),
+    ("DBNet", ["DBCore"]),
+    ("DBPostgres", ["DBCore", "DBLanguage", "DBNet"]),
+    ("DBMySQL", ["DBCore", "DBLanguage", "DBNet"]),
+    ("DBRedis", ["DBCore", "DBLanguage", "DBNet"]),
+    ("DBMemcached", ["DBCore", "DBLanguage", "DBNet"]),
+    ("DBMongo", ["DBCore", "DBLanguage", "DBNet"]),
+    ("DBDrivers", ["DBCore", "DBNet", "DBPostgres", "DBMySQL", "DBRedis", "DBMemcached", "DBMongo"]),
+    ("DBDump", ["DBCore", "DBLanguage", "DBNet", "DBPostgres", "DBMySQL", "DBRedis", "DBMongo", "DBDrivers"]),
+    ("DBStore", ["DBCore"]),
+    ("DBAgent", ["DBCore", "DBLanguage", "DBPolicy"]),
+    ("DBDemo", ["DBCore", "DBLanguage"]),
+    ("DBDesign", ["DBCore", "DBLanguage"]),
+    ("DBConnectionsUI", ["DBCore", "DBStore", "DBDesign"]),
+    ("DBWorkspaceUI", ["DBCore", "DBLanguage", "DBPolicy", "DBStore", "DBDesign"]),
+    ("DBApprovalUI", ["DBCore", "DBLanguage", "DBPolicy", "DBStore", "DBAgent", "DBDesign"]),
+    ("DBApp", ["DBCore", "DBDrivers", "DBDump", "DBStore", "DBAgent", "DBDesign", "DBConnectionsUI", "DBWorkspaceUI", "DBApprovalUI"]),
+]
+
+let executables: [(name: String, dependencies: [String])] = [
+    ("Maki", ["DBApp"]),
+    ("dbq", ["DBCore", "DBAgent"]),
+    ("uisnap", ["DBCore", "DBLanguage", "DBPolicy", "DBStore", "DBAgent", "DBDemo", "DBDesign",
+                "DBConnectionsUI", "DBWorkspaceUI", "DBApprovalUI"]),
+]
+
+// DBQ_CHANNEL=nightly builds the nightly app (see AppIdentity). Only DBCore depends on the channel.
+let channel = Context.environment["DBQ_CHANNEL"] ?? "prod"
+precondition(["prod", "nightly"].contains(channel), "DBQ_CHANNEL must be prod or nightly")
+let channelSettings: [SwiftSetting] = channel == "nightly" ? [.define("NIGHTLY")] : []
+
+func dependencies(_ names: [String]) -> [Target.Dependency] { names.map { .byName(name: $0) } }
+
+let package = Package(
+    name: "Maki",
+    platforms: [.macOS(.v26)],
+    products: executables.map { .executable(name: $0.name, targets: [$0.name]) },
+    targets: modules.map { .target(name: $0.name, dependencies: dependencies($0.dependencies),
+                                swiftSettings: $0.name == "DBCore" ? channelSettings : []) }
+        + executables.map { .executableTarget(name: $0.name, dependencies: dependencies($0.dependencies)) }
+        + modules.map { .testTarget(name: "\($0.name)Tests", dependencies: dependencies([$0.name])) }
+)

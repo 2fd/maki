@@ -1,0 +1,76 @@
+import DBCore
+import DBPolicy
+
+/// A request that passed every check that does not need the user.
+struct RequestPlan: Sendable {
+    /// The one that the session will use.
+    var database: String?
+    var assessment: StatementAssessment
+    /// `nil` for a statement.
+    var transfer: TransferDesk.Work?
+}
+
+/// What can be told from a request and its connection alone, before asking the user.
+enum RequestChecks {
+    private static let maximumName = 512
+    /// Whoever approves has to read them.
+    private static let maximumObjects = 1_000
+
+    /// What the log says when the request ends before the app knows more about it.
+    static func operation(of job: AgentJob, with file: RequestFile?) -> AgentOperation {
+        switch job.operation {
+        case .query(let statement): .query(statement: statement)
+        case .schema(let object): .schema(object: object)
+        case .dump: .dump(nil, path: file?.path ?? "")
+        case .restore(let options): .restore(RestoreSource(path: file?.path ?? "", size: file?.size ?? 0), options: options)
+        }
+    }
+
+    static func problem(with job: AgentJob) -> String? {
+        if case .query(let statement) = job.operation, statement.allSatisfy(\.isWhitespace) { return "The statement is empty." }
+        if job.rowLimit < 1 { return "The row limit must be at least 1." }
+        if let timeout = job.timeout, timeout <= .zero { return "The timeout must be more than zero." }
+        if let database = job.database, let problem = problem(withName: database) { return "The database name \(problem)" }
+        if case .schema(let object?) = job.operation, let problem = problem(withName: object) { return "The object name \(problem)" }
+        if case .dump(_, let objects?, _) = job.operation {
+            if objects.isEmpty { return "The list of objects is empty." }
+            if objects.count > maximumObjects { return "A dump can have at most \(maximumObjects) objects, or the whole database." }
+            for object in objects { if let problem = problem(withName: object) { return "The name of an object \(problem)" } }
+        }
+        return nil
+    }
+
+    private static func problem(withName name: String) -> String? {
+        if name.isEmpty { return "is empty." }
+        if name.utf8.count > maximumName { return "is too long." }
+        return UntrustedText.hasHiddenCharacters(name) ? "has invisible characters." : nil
+    }
+
+    /// For the requests without a file.
+    static func assess(_ job: AgentJob, on connection: ConnectionConfig) throws(Refusal) -> StatementAssessment {
+        if job.database != nil, connection.engine == .memcached { throw .blocked(.unsupported, "Memcached has a single database.") }
+        switch job.operation {
+        case .dump, .restore: throw .blocked(.malformedRequest, "The request has no open file.")
+        case .schema(let object):
+            guard !connection.engine.isKeyValue else {
+                throw .blocked(.unsupported, "\(connection.engine.displayName) has keys, not tables. Use “\(AppIdentity.cliName) query”.")
+            }
+            if let object { _ = try reference(to: object, engine: connection.engine) }
+            return StatementAssessment(kind: .read, statementCount: 1)
+        case .query(let statement):
+            let assessment = StatementPolicy.assess(statement, engine: connection.engine)
+            // Before the access, which has nothing to do with it: the agent learns what to correct, and the user is not asked in vain.
+            if case .syntax(let message, let position)? = assessment.syntaxError { throw .unreadable(message, at: position) }
+            guard assessment.statementCount > 0 else { throw .blocked(.malformedRequest, "There is no statement to run.") }
+            guard connection.agentAccess == .readWrite || assessment.isAllowedReadOnly else {
+                let reasons = assessment.readOnlyViolations.isEmpty ? ["It is not a read."] : assessment.readOnlyViolations
+                throw .blocked(.blockedByPolicy, "Agents can only read from this connection, and this statement was not run.", reasons: reasons)
+            }
+            return assessment
+        }
+    }
+
+    static func reference(to object: String, engine: Engine) throws(Refusal) -> ObjectRef {
+        do { return try SchemaReader.reference(to: object, engine: engine) } catch { throw .blocked(.malformedRequest, error.localizedDescription) }
+    }
+}

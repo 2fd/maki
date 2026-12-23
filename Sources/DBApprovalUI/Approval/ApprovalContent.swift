@@ -1,0 +1,161 @@
+import DBAgent
+import DBCore
+import DBDesign
+import DBLanguage
+import Foundation
+
+/// Everything the panel says about a request, derived from it once (APR-2, APR-4).
+struct ApprovalContent: Sendable {
+    enum Subject: Sendable, Hashable {
+        case statement(String)
+        case objectList
+        /// The name, with hidden characters spelled out.
+        case object(String)
+        case transfer(TransferContent)
+    }
+
+    struct Effect: Sendable, Hashable {
+        let title: String
+        let tone: Tone
+    }
+
+    let requester: Requester
+    let subject: Subject
+    let connectionName: String
+    /// What the requester typed to choose the connection. Two connections can have the same name, but not the same alias.
+    let connectionAlias: String
+    let engine: Engine
+    let environment: ConnectionEnvironment
+    let access: AgentAccess
+    /// With hidden characters spelled out.
+    let database: String?
+    /// The requester asked for another database than the one of the connection.
+    let isOtherDatabase: Bool
+    let rowLimit: Int
+    /// What it does besides reading.
+    let effect: Effect?
+    /// The worst first.
+    let warnings: [StatementWarning]
+    let reason: String?
+
+    init(_ request: ApprovalRequest) {
+        requester = Requester(request.peer)
+        switch request.operation {
+        case .query(let statement): subject = .statement(statement)
+        case .schema(let object): subject = object.map { .object(HiddenCharacters.reveal($0).text) } ?? .objectList
+        case .dump(let dump, let path): subject = .transfer(TransferContent(dump: dump, path: path, engine: request.connection.engine))
+        case .restore(let source, let options): subject = .transfer(TransferContent(restore: source, options: options, engine: request.connection.engine))
+        }
+        connectionName = request.connection.name
+        connectionAlias = request.connection.alias
+        engine = request.connection.engine
+        environment = request.connection.environment
+        access = request.access
+        database = request.database.map { HiddenCharacters.reveal($0).text }
+        isOtherDatabase = request.database != request.connection.database
+        rowLimit = request.rowLimit
+        effect = Self.effect(of: request)
+        let transfer: TransferContent? = if case .transfer(let transfer) = subject { transfer } else { nil }
+        warnings = Self.warnings(of: request, transfer: transfer)
+        reason = request.reason
+    }
+
+    /// Completes “claude wants to …”. For a dump or a restore, the name of the connection follows it.
+    var action: String {
+        switch subject {
+        case .statement: "run a query"
+        case .objectList, .object: "read the schema"
+        case .transfer(let transfer): transfer.direction == .dump ? "dump" : "restore into"
+        }
+    }
+
+    private func action(on connection: String) -> String {
+        switch subject {
+        case .statement: "\(action) on \(connection)"
+        case .objectList, .object: "\(action) of \(connection)"
+        case .transfer: "\(action) \(connection)"
+        }
+    }
+
+    /// Completes “Touch ID to …”.
+    var approvalAction: String {
+        switch subject {
+        case .statement: "run"
+        case .objectList, .object: "allow"
+        case .transfer(let transfer): transfer.direction == .dump ? "dump" : "restore"
+        }
+    }
+
+    /// Completes “Maki is trying to …” in the dialogs of macOS. The words of the requester go last, where they cannot hide the rest.
+    var authenticationReason: String { "\(action(on: "“\(connectionName)” (\(connectionAlias))")) for \(requester.shortName)" }
+
+    /// The engine and the database.
+    var place: String {
+        [engine.displayName, database.map(engine.databaseTitle)].compactMap(\.self).joined(separator: " · ")
+    }
+
+    var placeDetail: String? {
+        var parts: [String] = []
+        if isOtherDatabase { parts.append("Not its default database") }
+        // It says nothing about how many rows a statement changes.
+        if case .statement = subject { parts.append("Returns up to \(rowLimit.formatted()) rows") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// What VoiceOver says when the panel opens.
+    var announcement: String {
+        var parts = ["\(requester.shortName) wants to \(action(on: connectionName)), alias \(connectionAlias).", "\(environment.displayName), \(access.displayName)."]
+        if case .transfer(let transfer) = subject { parts.append("The file is \(transfer.shortPath).") }
+        if let effect { parts.append("\(effect.title).") }
+        parts += warnings.prefix(3).map(\.message)
+        return parts.joined(separator: " ")
+    }
+
+    private static func effect(of request: ApprovalRequest) -> Effect? {
+        let assessment = request.assessment
+        // It only reads, but the data does not stay here.
+        if case .dump = request.operation, assessment.kind == .read, !assessment.isDestructive { return Effect(title: "The requester will be able to read everything in this file", tone: .warning) }
+        if assessment.isDestructive { return Effect(title: "Can destroy data", tone: .danger) }
+        return switch assessment.kind {
+        case .read: nil
+        case .write: Effect(title: "Writes data", tone: .warning)
+        case .schemaChange: Effect(title: "Changes the schema", tone: .warning)
+        case .administration: Effect(title: "Changes the server", tone: .warning)
+        case .unknown: Effect(title: "Unknown effect", tone: .danger)
+        }
+    }
+
+    /// What `DBAgent` says about every dump or restore, and the panel says with other words. Any other text of it is shown.
+    static let restatedWarnings = Set(["the structure, without the data", "all the data of the database", "all the data of these objects"].map {
+        "The file will have \($0). Whoever asked for it can read it."
+    } + ["Runs everything in the file, not only what \(AppIdentity.appName) can list."])
+
+    /// Some of them quote the file of a restore.
+    private static func readable(_ warnings: [StatementWarning]) -> [StatementWarning] {
+        warnings.filter { !restatedWarnings.contains($0.message) }.map { StatementWarning(severity: $0.severity, message: $0.message.revealedName) }
+    }
+
+    private static func warnings(of request: ApprovalRequest, transfer: TransferContent?) -> [StatementWarning] {
+        let assessment = request.assessment
+        var warnings = assessment.warnings
+        switch request.operation {
+        case .query, .schema: break
+        case .dump: warnings = readable(warnings)
+        case .restore:
+            // What it deletes or replaces is only a part of this, so on a small screen this is what has to be in view.
+            let limit = transfer?.objects.isEmpty == false ? ", not only what is listed here" : ""
+            warnings = [.init(severity: assessment.isDestructive ? .danger : .caution, message: "Runs everything in this file\(limit).")] + readable(warnings)
+        }
+        if transfer?.hasHiddenCharacters == true { warnings.insert(.init(severity: .caution, message: "Hidden characters in names are shown as codes, such as ⟨U+202E⟩."), at: 0) }
+        // Before the others of its severity, because on a small screen the last ones have to be scrolled into view.
+        if request.connection.environment == .production {
+            let isRead = assessment.kind == .read && !assessment.isDestructive
+            warnings.insert(.init(severity: isRead ? .caution : .danger, message: "Runs on a production database."), at: 0)
+        }
+        if assessment.kind == .unknown, assessment.warnings.allSatisfy({ $0.severity == .info }) {
+            warnings.append(.init(severity: .danger, message: "\(AppIdentity.appName) can’t tell what this statement does."))
+        }
+        let order: [StatementWarning.Severity] = [.danger, .caution, .info]
+        return order.flatMap { severity in warnings.filter { $0.severity == severity } }
+    }
+}

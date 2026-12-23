@@ -1,0 +1,188 @@
+import DBCore
+import Foundation
+import Observation
+
+public enum ConnectionRepositoryError: Error, Sendable, Hashable {
+    case notFound
+    case alreadyExists
+    /// The text says what to change, in words for the user.
+    case invalidAlias(String)
+    case missingHost
+    /// The user did not confirm giving agents more access (SEC-2).
+    case accessNotAuthorized
+}
+
+extension ConnectionRepositoryError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .notFound: "This connection no longer exists."
+        case .alreadyExists: "This connection was already added."
+        case .invalidAlias(let problem): problem
+        case .missingHost: "Type a host."
+        case .accessNotAuthorized: "Agent access was not raised, because it was not confirmed."
+        }
+    }
+}
+
+/// A change that lets agents do more than before.
+public struct AgentAccessIncrease: Sendable, Hashable {
+    /// The connection with its new access.
+    public var connection: ConnectionConfig
+    /// What agents could do until now. New connections count as read-only, which is what they get by default (D3).
+    public var current: AgentAccess
+}
+
+/// Asks the user to confirm with biometrics. Anything but `true` refuses the change.
+public typealias AgentAccessAuthorizer = @MainActor @Sendable (AgentAccessIncrease) async -> Bool
+
+/// The user's connections, for the UI. Every change is saved to the vault before it shows in `all`.
+@MainActor @Observable
+public final class ConnectionRepository {
+    public enum LoadState: Sendable, Hashable {
+        case idle, loading, loaded
+        /// Nothing can be added or changed until a `load()` succeeds.
+        case failed(VaultError)
+    }
+
+    public private(set) var all: [ConnectionConfig] = []
+    public private(set) var state = LoadState.idle
+
+    @ObservationIgnored private let vault: ConnectionVault
+    @ObservationIgnored private let authorize: AgentAccessAuthorizer
+    @ObservationIgnored private var revision = 0
+
+    public init(vault: ConnectionVault, authorizer: @escaping AgentAccessAuthorizer) {
+        self.vault = vault
+        authorize = authorizer
+    }
+
+    /// Group names in use, sorted.
+    public var groups: [String] { Set(all.compactMap(\.group)).sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
+
+    public func connection(_ id: ConnectionConfig.ID) -> ConnectionConfig? { all.first { $0.id == id } }
+
+    /// Reads the vault again. The outcome is in `state`; a failure keeps the connections already shown.
+    public func load() async {
+        state = .loading
+        do { apply(try await vault.snapshot()) } catch { state = .failed(Self.vaultError(error)) }
+    }
+
+    /// An empty alias is replaced by one made from the name.
+    @discardableResult
+    public func add(_ config: ConnectionConfig) async throws -> ConnectionConfig {
+        try await loadIfNeeded()
+        guard connection(config.id) == nil else { throw ConnectionRepositoryError.alreadyExists }
+        _ = try Self.prepared(config, among: all)
+        try await confirmIncrease(to: config, from: .readOnly)
+        return try await save(config) { stored, contents in
+            guard !contents.connections.contains(where: { $0.id == stored.id }) else { throw ConnectionRepositoryError.alreadyExists }
+            contents.connections.append(stored)
+        }
+    }
+
+    /// Replaces the connection with the same id. Raising `agentAccess` asks the user first; if refused, nothing is saved.
+    /// Changing the server keeps the access: it is the user who points the connection elsewhere.
+    @discardableResult
+    public func update(_ config: ConnectionConfig) async throws -> ConnectionConfig {
+        try await loadIfNeeded()
+        guard let current = connection(config.id) else { throw ConnectionRepositoryError.notFound }
+        _ = try Self.prepared(config, among: all)
+        let isConfirmed = try await confirmIncrease(to: config, from: current.agentAccess)
+        return try await save(config) { stored, contents in
+            guard let index = contents.connections.firstIndex(where: { $0.id == stored.id }) else { throw ConnectionRepositoryError.notFound }
+            // The access may have been lowered after `current` was read. Only what the user confirmed can raise it.
+            guard isConfirmed || stored.agentAccess.privilege <= contents.connections[index].agentAccess.privilege else {
+                throw ConnectionRepositoryError.accessNotAuthorized
+            }
+            contents.connections[index] = stored
+        }
+    }
+
+    public func delete(_ id: ConnectionConfig.ID) async throws {
+        try await loadIfNeeded()
+        try await commit { contents in
+            guard contents.connections.contains(where: { $0.id == id }) else { throw ConnectionRepositoryError.notFound }
+            contents.connections.removeAll { $0.id == id }
+        }
+    }
+
+    /// The copy is a new connection, so agents get read-only access at most (D3).
+    @discardableResult
+    public func duplicate(_ id: ConnectionConfig.ID) async throws -> ConnectionConfig {
+        try await loadIfNeeded()
+        guard var copy = connection(id) else { throw ConnectionRepositoryError.notFound }
+        copy.id = UUID()
+        copy.name += " copy"
+        copy.alias = ConnectionAlias.unique(copy.alias, among: all.map(\.alias))
+        if copy.agentAccess.privilege > AgentAccess.readOnly.privilege { copy.agentAccess = .readOnly }
+        return try await add(copy)
+    }
+
+    /// `nil` or a blank name takes the connections out of their group.
+    public func move(_ ids: Set<ConnectionConfig.ID>, toGroup group: String?) async throws {
+        try await loadIfNeeded()
+        let group = Self.normalized(group)
+        try await commit { contents in
+            for index in contents.connections.indices where ids.contains(contents.connections[index].id) {
+                contents.connections[index].group = group
+            }
+        }
+    }
+
+    // MARK: -
+
+    /// Returns whether there was an increase to confirm. Throws when the user refuses it.
+    @discardableResult
+    private func confirmIncrease(to config: ConnectionConfig, from current: AgentAccess) async throws -> Bool {
+        guard config.agentAccess.privilege > current.privilege else { return false }
+        guard await authorize(AgentAccessIncrease(connection: config, current: current)) else {
+            throw ConnectionRepositoryError.accessNotAuthorized
+        }
+        return true
+    }
+
+    private func save(_ config: ConnectionConfig,
+                      _ body: @escaping @Sendable (ConnectionConfig, inout ConnectionVault.Contents) throws -> Void) async throws -> ConnectionConfig {
+        // Checked against what is stored, which may not be what is on screen.
+        try await commit { contents in try body(try Self.prepared(config, among: contents.connections), &contents) }
+        // Gone only if another change deleted it right after it was saved.
+        guard let saved = connection(config.id) else { throw ConnectionRepositoryError.notFound }
+        return saved
+    }
+
+    /// The connection as it will be stored, or the reason why it cannot be.
+    private nonisolated static func prepared(_ config: ConnectionConfig, among connections: [ConnectionConfig]) throws -> ConnectionConfig {
+        guard !config.hosts.isEmpty else { throw ConnectionRepositoryError.missingHost }
+        var config = config
+        config.group = normalized(config.group)
+        let aliases = connections.filter { $0.id != config.id }.map(\.alias)
+        if config.alias.isEmpty { config.alias = ConnectionAlias.unique(ConnectionAlias.slugify(config.name), among: aliases) }
+        if let problem = ConnectionAlias.problem(with: config.alias, among: aliases) { throw ConnectionRepositoryError.invalidAlias(problem) }
+        return config
+    }
+
+    private func commit(_ body: @escaping @Sendable (inout ConnectionVault.Contents) throws -> Void) async throws {
+        apply(try await vault.change(body))
+    }
+
+    private func loadIfNeeded() async throws {
+        if state != .loaded { await load() }
+        if case .failed(let error) = state { throw error }
+    }
+
+    private func apply(_ snapshot: ConnectionVault.Snapshot) {
+        // Results can arrive out of order when several changes overlap.
+        if snapshot.revision > revision {
+            revision = snapshot.revision
+            all = snapshot.connections
+        }
+        state = .loaded
+    }
+
+    private nonisolated static func normalized(_ group: String?) -> String? {
+        let name = group?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? nil : name
+    }
+
+    private static func vaultError(_ error: any Error) -> VaultError { error as? VaultError ?? .unavailable(error.localizedDescription) }
+}

@@ -1,0 +1,195 @@
+import DBCore
+import Foundation
+import Testing
+
+@Suite struct MySQLCorpusTests {
+    @Test(arguments: [
+        "SELECT 1",
+        "SELECT * FROM `users` WHERE name = \"DELETE FROM t\";",
+        "SELECT * FROM t # DROP TABLE t",
+        "SELECT * FROM t -- DROP TABLE t",
+        "SELECT * FROM t -- a\n-- b\n;",
+        "/* SLEEP(1) */ SELECT 1",
+        "SELECT 'a\\'b; DROP TABLE t', 'it''s', _utf8mb4'x', N'x', x'41', 0x41, b'01'",
+        "SELECT @a, @@global.sql_mode, @@session.`time_zone`, @'x y'",
+        "SELECT `into`, `for`, t.into, t.update, `sleep`, sleep, benchmark FROM `delete` t",
+        "SELECT REPLACE(a, 'x', 'y'), (REPLACE(a, 'x', 'y')), INSERT('abc', 1, 1, 'z'), (INSERT('abc', 1, 1, 'z')), TRUNCATE(1.5, 1) FROM t",
+        "SELECT IF(a, 1, 2), LEFT(b, 1), CONVERT(c USING utf8mb4), CAST(d AS CHAR(10)), CAST(e AS DECIMAL(10, 2)), CHAR(65 USING utf8mb4) FROM t",
+        "SELECT GROUP_CONCAT(DISTINCT a ORDER BY b SEPARATOR ','), COUNT(*) FROM t GROUP BY c WITH ROLLUP",
+        "SELECT MATCH (a, b) AGAINST ('x' IN NATURAL LANGUAGE MODE WITH QUERY EXPANSION) FROM t",
+        "SELECT DATE_ADD(NOW(), INTERVAL 1 DAY), a DIV (2), a MOD (3), NOT (a XOR (b)), a REGEXP ('x'), BINARY ('a') FROM t",
+        "SELECT * FROM t USE INDEX (a) IGNORE INDEX FOR JOIN (b) WHERE a BETWEEN (1) AND (2)",
+        "SELECT * FROM t PARTITION (p0, p1) x STRAIGHT_JOIN (u) USING (id)",
+        "SELECT ROW_NUMBER() OVER (PARTITION BY a ORDER BY b) FROM t",
+        "SELECT * FROM JSON_TABLE('[]', '$[*]' COLUMNS (a INT PATH '$.a', b VARCHAR(10) PATH '$.b')) AS jt",
+        "SELECT 'a' MEMBER OF ('[\"a\"]')",
+        "SELECT /*+ MAX_EXECUTION_TIME(1000) */ * FROM t",
+        "SELECT /*+ BKA(t) max_execution_time ( 3600000 ) */ * FROM t",
+        "SELECT @rownum := @rownum + 1 AS n, u.* FROM users u, (SELECT @rownum := 0) r",
+        "SELECT @`a b` := 1, @'c' := 2",
+        "SELECT * FROM (SELECT 1, 2) AS wait_stats (a, b)",
+        "SELECT * FROM t AS größe (a)",
+        "SELECT next, value FROM t",
+        "SELECT SQL_CALC_FOUND_ROWS DATE_FORMAT(a, '%Y-%m'), COUNT(DISTINCT b), IFNULL(c, 0), d->>'$.x', a <=> b FROM t AS x GROUP BY 1 LIMIT 5, 10",
+        "SELECT table_name, table_rows FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'",
+        "SELECT * FROM t ORDER BY a OFFSET 5 ROWS FETCH NEXT 5 ROWS ONLY",
+        "SELECT * FROM (SELECT 1) a UNION (SELECT 2) LIMIT 1",
+        "SELECT ExtractValue('<a/>', '/a'), UpdateXML('<a/>', '/a', 'b'), LAST_INSERT_ID(), UUID()",
+        "SELECT {d '2026-01-01'}",
+        "WITH RECURSIVE a (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM a WHERE n < 5) SELECT * FROM a",
+        "WITH a AS (SELECT 1), b AS (SELECT 2) (SELECT * FROM a) UNION (SELECT * FROM b)",
+        "VALUES ROW(1, 2), ROW(3, 4)",
+        "TABLE t LIMIT 5",
+        "SHOW TABLES",
+        "SHOW FULL COLUMNS FROM t LIKE 'a%'",
+        "SHOW CREATE PROCEDURE p",
+        "SHOW PROCEDURE STATUS WHERE Db = 'x'",
+        "SHOW GLOBAL VARIABLES LIKE '%mode%'",
+        "SHOW ENGINE INNODB STATUS",
+        "SHOW COUNT(*) WARNINGS",
+        "SHOW GRANTS FOR 'a'@'b'",
+        "SHOW INDEX FROM t FROM db",
+        "SHOW TABLE STATUS WHERE Name = 'delete'",
+        "DESCRIBE t",
+        "DESC db.t",
+        "DESC `t` `a`",
+        "DESCRIBE t 'a%'",
+        "EXPLAIN t",
+        "EXPLAIN SELECT 1",
+        "EXPLAIN FORMAT=JSON SELECT 1",
+        "EXPLAIN FORMAT = 'brief' SELECT 1",
+        "EXPLAIN ANALYZE FORMAT=TREE SELECT 1",
+        "EXPLAIN EXTENDED SELECT 1",
+        "EXPLAIN FOR CONNECTION 5",
+        "EXPLAIN FORMAT=JSON FOR CONNECTION 5",
+        "EXPLAIN FOR SCHEMA db SELECT 1",
+        "DESC (SELECT 1)",
+    ])
+    func allows(_ text: String) { expectAllowed(text, .mysql) }
+
+    @Test(arguments: [
+        Refusal("INSERT t VALUES (1)", "Inserts"),
+        Refusal("REPLACE INTO t VALUES (1)", "replaces"),
+        Refusal("UPDATE t, u SET t.a = 1", "every row"),
+        Refusal("DELETE t FROM t JOIN u ON t.a = u.a", "every row"),
+        Refusal("DROP DATABASE d", "Drops"),
+        Refusal("RENAME TABLE a TO b", "Renames"),
+        Refusal("SET GLOBAL general_log = 1", "SET changes"),
+        Refusal("SET @a = 1", "SET changes"),
+        Refusal("SET STATEMENT max_statement_time=1 FOR SELECT 1", "SET changes"),
+        Refusal("USE d", "USE changes"),
+        Refusal("CALL p()", "cannot be checked"),
+        Refusal("DO SLEEP(5)", "cannot be checked"),
+        Refusal("EXECUTE IMMEDIATE 'DROP TABLE t'", "cannot be checked"),
+        Refusal("PREPARE s FROM 'DROP TABLE t'", "cannot be checked"),
+        Refusal("LOAD DATA INFILE '/etc/passwd' INTO TABLE t", "files"),
+        Refusal("HANDLER t OPEN", "HANDLER"),
+        Refusal("KILL 5", "KILL"),
+        Refusal("FLUSH TABLES", "FLUSH"),
+        Refusal("ANALYZE TABLE t", "ANALYZE"),
+        Refusal("OPTIMIZE TABLE t", "OPTIMIZE"),
+        Refusal("SHUTDOWN", "Stops"),
+        Refusal("RESET MASTER", "binary logs"),
+        Refusal("PURGE BINARY LOGS TO 'x'", "logs"),
+        Refusal("START TRANSACTION", "transaction"),
+        Refusal("LOCK TABLES t WRITE", "LOCK"),
+        Refusal("XA START 'x'", "transaction"),
+        Refusal("SELECT 1; SELECT 2", "one statement"),
+        Refusal("SELECT 1;DELETE FROM t", "every row"),
+        Refusal("WITH a AS (SELECT 1) DELETE FROM t", "every row"),
+        Refusal("WITH a AS (SELECT 1) UPDATE t SET a = 1 WHERE id = 1", "Updates rows"),
+        // INTO, locks and variables.
+        Refusal("SELECT * FROM t INTO OUTFILE '/tmp/x'", "OUTFILE writes a file"),
+        Refusal("SELECT 1 INTO/**/DUMPFILE '/tmp/x'", "DUMPFILE writes a file"),
+        Refusal("SELECT 1 iNtO @a", "stores the result"),
+        Refusal("SELECT 1.INTO OUTFILE '/tmp/x'", "OUTFILE writes a file"),
+        Refusal("SELECT * FROM (SELECT 1 INTO @a) x", "stores the result"),
+        Refusal("TABLE t INTO OUTFILE '/tmp/x'", "OUTFILE writes a file"),
+        Refusal("VALUES ROW(1) INTO OUTFILE '/tmp/x'", "OUTFILE writes a file"),
+        Refusal("(SELECT 1) INTO OUTFILE '/tmp/x'", "OUTFILE writes a file"),
+        Refusal("SELECT 1 INTO OUTFILE S3 's3://b/x'", "OUTFILE writes a file"),
+        Refusal("EXPLAIN FORMAT=JSON INTO @a SELECT 1", "only allowed for a query"),
+        Refusal("SELECT * FROM t FOR UPDATE", "locks the rows"),
+        Refusal("SELECT * FROM t FOR SHARE OF t SKIP LOCKED", "locks the rows"),
+        Refusal("SELECT * FROM t LOCK IN SHARE MODE", "locks the rows"),
+        Refusal("SELECT * FROM t LOCK/**/IN\nSHARE MODE", "locks the rows"),
+        Refusal("SELECT a := 1", ":="),
+        Refusal("SELECT @@max_execution_time := 0", ":="),
+        Refusal("SELECT @a := SLEEP(5)", "sleep"),
+        Refusal("SELECT @a := 1 INTO OUTFILE '/tmp/x'", "OUTFILE writes a file"),
+        Refusal("SELECT * FROM t PROCEDURE ANALYSE()", "PROCEDURE"),
+        Refusal("SELECT NEXT VALUE FOR s", "sequence"),
+        Refusal("SELECT NEXT 5 VALUES FROM s", "sequence"),
+        // Comments that run.
+        Refusal("SELECT 1 /*! INTO OUTFILE '/tmp/x' */", "/*! … */"),
+        Refusal("SELECT 1 /*!50000 , SLEEP(5) */", "/*! … */"),
+        Refusal("/*!50000 DROP TABLE t */", "/*! … */"),
+        Refusal("SELECT 1 /*M! , SLEEP(5) */", "/*! … */"),
+        Refusal("SELECT 1 /*T! , SLEEP(5) */", "/*! … */"),
+        Refusal("SELECT 1; /*! DROP TABLE t */", "/*! … */"),
+        Refusal("SELECT /*+ SET_VAR(sql_mode='') */ 1", "hints"),
+        Refusal("SELECT /*+ BKA(t) resource_group(x) */ 1", "hints"),
+        Refusal("SELECT /*+ MAX_EXECUTION_TIME(4294967295) */ 1", "MAX_EXECUTION_TIME"),
+        Refusal("SELECT /*+ MAX_EXECUTION_TIME(1000) max_execution_time(3600001) */ 1", "MAX_EXECUTION_TIME"),
+        Refusal("SELECT /*+ MAX_EXECUTION_TIME(99999999999999999999) */ 1", "MAX_EXECUTION_TIME"),
+        Refusal("SELECT /*+ MAX_EXECUTION_TIME */ 1", "MAX_EXECUTION_TIME"),
+        Refusal("SELECT * FROM (SELECT 1, 2) wait_stats (a, b)", "write AS before it"),
+        Refusal("WITH a AS (SELECT 1) VALUES DELETE FROM t", "other than a query"),
+        Refusal("WITH a AS (SELECT 1) SEARCH DEPTH FIRST BY a SET values DELETE FROM t", "other than a query"),
+        Refusal("WITH RECURSIVE a(b) AS (SELECT 1) CYCLE b RESTRICT DELETE FROM t", "every row"),
+        Refusal("SELECT 1 /* a", "not closed"),
+        Refusal("SELECT 'a", "not closed"),
+        Refusal("SELECT 'a\\", "not closed"),
+        Refusal("SELECT `a", "not closed"),
+        Refusal("SELECT 1 --\u{1}", "control characters"),
+        Refusal("SELECT 1 $$ a $$", "different ways"),
+        // DELIMITER and routines.
+        Refusal("DELIMITER //\nSELECT 1//", "DELIMITER"),
+        Refusal("DELIMITER //\nSELECT 1; DROP TABLE t//", "semicolon inside"),
+        Refusal("SELECT 1;\nDELIMITER //", "one plain statement"),
+        Refusal("DELIMITER x\nSELECT 1x", "DELIMITER"),
+        Refusal("CREATE PROCEDURE p() BEGIN DELETE FROM t; END", "Creates"),
+        // SHOW, DESCRIBE and EXPLAIN.
+        Refusal("SHOW TABLES WHERE SLEEP(5)", "sleep"),
+        Refusal("SHOW DATABASES WHERE (SELECT LOAD_FILE('/etc/passwd'))", "load_file"),
+        Refusal("SHOW FOO", "SHOW"),
+        Refusal("DESCRIBE t a b", "only allowed for a query"),
+        Refusal("DESC SLEEP(5)", "only allowed for a query"),
+        Refusal("DESC DELETE FROM t", "read-only query"),
+        Refusal("DESCRIBE FORMAT=JSON UPDATE t SET a = 1", "read-only query"),
+        Refusal("EXPLAIN ANALYZE SELECT SLEEP(5)", "sleep"),
+        Refusal("EXPLAIN SELECT * FROM (SELECT SLEEP(5)) x", "sleep"),
+        Refusal("EXPLAIN CALL p()", "only allowed for a query"),
+        Refusal("EXPLAIN FOR SCHEMA d DELETE FROM t", "read-only query"),
+    ])
+    func refuses(_ refusal: Refusal) { expectRefused(refusal.text, .mysql, because: refusal.reason) }
+
+    @Test(arguments: [
+        "SLEEP(5)", "BENCHMARK(1000000, SHA1('a'))", "LOAD_FILE('/etc/passwd')", "GET_LOCK('a', 1)", "RELEASE_LOCK('a')", "RELEASE_ALL_LOCKS()",
+        "MASTER_POS_WAIT('a', 1)", "SOURCE_POS_WAIT('a', 1)", "WAIT_FOR_EXECUTED_GTID_SET('a')", "NEXTVAL(s)", "SETVAL(s, 1)", "sys_exec('id')",
+        "sys_eval('id')", "sys_set('a', 'b')", "do_system('id')", "cmdshell('id')", "http_get('http://evil')", "memc_set('a', 'b')", "lambda_sync('a', 'b')",
+        "lambda_async('a', 'b')", "keyring_key_store('a', 'b', 'c')", "audit_log_rotate()", "audit_log_filter_flush()",
+        "group_replication_set_as_primary('x')", "asynchronous_connection_failover_reset()", "version_tokens_set('a=b')",
+        "service_get_write_locks('a', 'b', 1)", "gen_dictionary_drop('a')", "set_firewall_mode('a', 'OFF')", "mysql_firewall_flush_status()",
+        "load_rewrite_rules()", "spider_direct_sql('drop table t')", "mroonga_command('shutdown')", "masking_dictionary_remove('a')",
+    ])
+    func refusesFunctionsWithEffects(_ call: String) {
+        let name = String(call.prefix { $0 != "(" }).lowercased()
+        for text in ["SELECT \(call)", "SELECT (\(call))", "SELECT 1 FROM t WHERE a = 1 OR \(call)", "SELECT /**/\(call.replacingOccurrences(of: "(", with: " /**/ ("))",
+                     "SELECT `\(call.prefix { $0 != "(" })`\(call.drop { $0 != "(" })", "SHOW TABLES WHERE \(call.uppercasedOutsideQuotes)"] {
+            expectRefused(text, .mysql, because: name)
+        }
+    }
+
+    @Test func refusesNamesThatOldServersReadWithoutAccents() {
+        expectRefused("SELECT SLÉEP(5)", .mysql, because: "outside ASCII")
+        expectRefused("SELECT `ŞLEEP`(5)", .mysql, because: "outside ASCII")
+        expectAllowed("SELECT año, `größe` FROM táblas", .mysql)
+    }
+
+    @Test func refusesDigitsGluedToNames() {
+        // Several versions drop the `1.e` and call the function.
+        expectRefused("SELECT LOAD_FILE 1.e('/etc/passwd')", .mysql, because: "different ways")
+        expectRefused("SELECT 1.e(LOAD_FILE('/etc/passwd'))", .mysql, because: "load_file")
+    }
+}

@@ -1,0 +1,220 @@
+import AppKit
+import DBCore
+import DBDesign
+import SwiftUI
+import Testing
+@testable import DBConnectionsUI
+
+/// A window that is never shown, driven with real events.
+@MainActor
+final class Harness {
+    let window: NSWindow
+    var content: NSView { window.contentView ?? NSView() }
+
+    init(_ view: some View, size: CGSize) {
+        window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
+        window.layoutIfNeeded()
+    }
+
+    func settle() async {
+        try? await Task.sleep(for: .milliseconds(80))
+        window.layoutIfNeeded()
+    }
+
+    func press(_ characters: String, _ modifiers: NSEvent.ModifierFlags = [], keyCode: UInt16) -> Bool {
+        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                                           isARepeat: false, keyCode: keyCode) else { return false }
+        if modifiers.contains(.command) || characters == "\r" || characters == "\u{1B}", window.performKeyEquivalent(with: event) { return true }
+        if modifiers.contains(.command) { return false }
+        window.firstResponder?.keyDown(with: event)
+        return true
+    }
+
+    func paste() -> Bool { press("v", .command, keyCode: 9) }
+    func pressReturn() { _ = press("\r", keyCode: 36) }
+
+    /// SwiftUI gives its labels to the views of AppKit when something like VoiceOver asks for them.
+    func turnAccessibilityOn() async {
+        let selector = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+        for name in ["AXEnhancedUserInterface", "AXManualAccessibility"] { NSApplication.shared.perform(selector, with: true as NSNumber, with: name as NSString) }
+        await settle()
+        _ = content.accessibilityChildren()
+        await settle()
+    }
+
+    func field(_ label: String) -> NSTextField? {
+        content.descendants(NSTextField.self).first { $0.cell?.accessibilityLabel() == label }
+    }
+
+    func contextMenu(row: Int, in table: NSTableView) -> NSMenu? {
+        mouseEvent(.rightMouseDown, Self.point(row: row, in: table), 1).flatMap(table.menu(for:))
+    }
+
+    private static func point(row: Int, in table: NSTableView) -> NSPoint {
+        let frame = table.rect(ofRow: row)
+        return table.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
+    }
+
+    private func mouseEvent(_ type: NSEvent.EventType, _ point: NSPoint, _ count: Int) -> NSEvent? {
+        NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: count, pressure: 1)
+    }
+
+    /// Everything that a view of AppKit shows as text.
+    var visibleText: [String] {
+        content.descendants(NSTextField.self).filter { !($0 is NSSecureTextField) }.map(\.stringValue)
+            + content.descendants(NSTextView.self).filter { !($0.delegate is NSSecureTextField) }.map(\.string)
+    }
+}
+
+extension WindowTests {
+    @MainActor @Suite
+    struct InteractionTests {
+        private let window = CGSize(width: 860, height: 520)
+        private let sheet = CGSize(width: 600, height: 1200)
+        private let connections = [makeConnection("Alpha"), makeConnection("Beta"), makeConnection("Gamma", group: "Work")]
+
+        @Test func theShortcutWorksWhereverTheFocusIs() async throws {
+            let fixture = try await Fixture(connections)
+            let harness = Harness(ConnectionList(model: fixture.model).background(PasteShortcut(action: fixture.model.handlePasteShortcut)), size: window)
+            await harness.settle()
+            fixture.clipboard = "postgres://ada:pw@db/shop"
+            let table = try #require(harness.content.descendants(NSTableView.self).first)
+            #expect(harness.window.firstResponder is NSTextView, "the search field starts with the focus")
+            for responder in [harness.window.firstResponder, table, nil] {
+                harness.window.makeFirstResponder(responder)
+                #expect(harness.paste())
+                #expect(fixture.model.form?.fields.server.host == "db")
+                fixture.model.form?.cancel()
+            }
+            // Normal text belongs to the search field.
+            harness.window.makeFirstResponder(harness.content.descendants(NSSearchField.self).first)
+            fixture.clipboard = "alpha"
+            #expect(!harness.paste())
+            #expect(fixture.model.form == nil)
+        }
+
+        @Test func returnAndArrowsInTheSearchField() async throws {
+            let fixture = try await Fixture(connections)
+            let harness = Harness(ConnectionList(model: fixture.model), size: window)
+            await harness.settle()
+            let editor = try #require(harness.window.firstResponder as? NSTextView)
+            editor.doCommand(by: #selector(NSResponder.moveDown))
+            editor.doCommand(by: #selector(NSResponder.insertNewline))
+            #expect(fixture.opened == ["Beta"])
+            editor.insertText("gam", replacementRange: NSRange(location: NSNotFound, length: 0))
+            editor.doCommand(by: #selector(NSResponder.insertNewline))
+            #expect(fixture.opened == ["Beta", "Gamma"])
+        }
+
+        @Test func returnInTheListOpensOnce() async throws {
+            let fixture = try await Fixture(connections)
+            let harness = Harness(ConnectionList(model: fixture.model), size: window)
+            await harness.settle()
+            fixture.model.selection = try fixture.id("Beta")
+            await harness.settle()
+            let table = try #require(harness.content.descendants(NSTableView.self).first)
+            harness.window.makeFirstResponder(table)
+            harness.pressReturn()
+            await harness.settle()
+            #expect(fixture.opened == ["Beta"])
+        }
+
+        @Test func theContextMenuHasEveryAction() async throws {
+            let fixture = try await Fixture(connections)
+            let harness = Harness(ConnectionList(model: fixture.model), size: window)
+            await harness.settle()
+            let table = try #require(harness.content.descendants(NSTableView.self).first)
+            // The first row is the title of the section.
+            let menu = harness.contextMenu(row: 1, in: table)
+            #expect(menu?.items.filter { !$0.isSeparatorItem }.map(\.title)
+                == ["Open", "Edit", "Duplicate", "Copy connection string", "Copy with password…", "Delete…"])
+        }
+
+        @Test func pastedPasswordsAreNeverOnScreen() async throws {
+            let fixture = try await Fixture()
+            let form = try fixture.form()
+            let harness = Harness(ConnectionForm(form), size: sheet)
+            await harness.turnAccessibilityOn()
+            fixture.clipboard = "postgres://ada:hunter2@db.example.com/shop?sslpassword=hunter2"
+            harness.window.makeFirstResponder(harness.field("Connection string"))
+            #expect(harness.paste())
+            await harness.settle()
+            #expect(harness.visibleText.contains("db.example.com"))
+            #expect(!harness.visibleText.contains { $0.contains("hunter2") })
+            form.isPasswordVisible = true
+            await harness.settle()
+            #expect(harness.visibleText.contains("hunter2"))
+            form.focusRequest = .password
+            await harness.settle()
+            let editor = try #require(harness.field("Password")?.currentEditor() as? NSTextView)
+            #expect(!editor.isAutomaticSpellingCorrectionEnabled && !editor.isContinuousSpellCheckingEnabled && !editor.isAutomaticQuoteSubstitutionEnabled)
+
+            fixture.clipboard = "postgres://ada:swordfish@db.example.com:99999/shop"
+            form.pasteAnother()
+            await harness.settle()
+            #expect(harness.paste())
+            await harness.settle()
+            #expect(!harness.visibleText.contains { $0.contains("swordfish") })
+            form.isPasteTextVisible = true
+            await harness.settle()
+            #expect(harness.visibleText.contains { $0.contains("swordfish") })
+        }
+
+        @Test func returnInThePasteFieldDoesNotSaveBeforeTheUserLooks() async throws {
+            let fixture = try await Fixture()
+            let form = try fixture.form()
+            let harness = Harness(ConnectionForm(form), size: sheet)
+            await harness.turnAccessibilityOn()
+            harness.window.makeFirstResponder(harness.field("Connection string"))
+            for character in "redis://cache:6380" { (harness.window.firstResponder as? NSTextView)?.insertText(String(character), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+            #expect(form.pasteText == "redis://cache:6380" && form.fields.server.host == "cache")
+            harness.pressReturn()
+            await harness.settle()
+            #expect(form.paste != .none && form.fields.server.host == "cache")
+            #expect(fixture.repository.all.isEmpty && fixture.model.form != nil)
+            harness.pressReturn()
+            await wait(for: "the save") { fixture.model.form == nil }
+            #expect(fixture.repository.all.count == 1)
+        }
+
+        @Test func everyFieldHasALabel() async throws {
+            let form = try await Fixture().form()
+            form.fields.server.usesSSH = true
+            form.fields.server.tlsMode = .verifyFull
+            form.fields.server.parameters = [.init(key: "sslpassword", value: "x"), .init(key: "application_name", value: "y")]
+            let harness = Harness(ConnectionForm(form), size: CGSize(width: 600, height: 1500))
+            await harness.turnAccessibilityOn()
+            let labels = harness.content.descendants(NSTextField.self).filter(\.isEditable).map { $0.cell?.accessibilityLabel() ?? "" }
+            #expect(labels == ["Connection string", "Name", "Host", "Port", "User", "Password", "Database", "Group", "CA certificate", "SSH host", "SSH port",
+                               "SSH user", "SSH key", "Parameter name", "Value of sslpassword", "Parameter name", "Value of application_name", "Alias"])
+        }
+
+        @Test func escapeCancelsTheForm() async throws {
+            let fixture = try await Fixture()
+            let harness = Harness(ConnectionForm(try fixture.form()), size: sheet)
+            await harness.turnAccessibilityOn()
+            _ = harness.press("\u{1B}", keyCode: 53)
+            await harness.settle()
+            #expect(fixture.model.form == nil)
+        }
+
+        @Test func theModelMovesTheFocus() async throws {
+            let fixture = try await Fixture()
+            let form = try fixture.form()
+            let harness = Harness(ConnectionForm(form), size: sheet)
+            await harness.turnAccessibilityOn()
+            form.save()
+            await harness.settle()
+            #expect(harness.field("Host")?.currentEditor() != nil)
+            for (field, label) in [(FormField.password, "Password"), (.name, "Name"), (.alias, "Alias"), (.connectionString, "Connection string")] {
+                form.focusRequest = field
+                await harness.settle()
+                #expect(harness.field(label)?.currentEditor() != nil, "\(label)")
+            }
+        }
+    }
+}

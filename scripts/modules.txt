@@ -1,0 +1,23 @@
+# name | kind (lib/exe) | direct dependencies (listed in topological order)
+DBCore|lib|
+DBLanguage|lib|DBCore
+DBPolicy|lib|DBCore DBLanguage
+DBNet|lib|DBCore
+DBPostgres|lib|DBCore DBLanguage DBNet
+DBMySQL|lib|DBCore DBLanguage DBNet
+DBRedis|lib|DBCore DBLanguage DBNet
+DBMemcached|lib|DBCore DBLanguage DBNet
+DBMongo|lib|DBCore DBLanguage DBNet
+DBDrivers|lib|DBCore DBNet DBPostgres DBMySQL DBRedis DBMemcached DBMongo
+DBDump|lib|DBCore DBLanguage DBNet DBPostgres DBMySQL DBRedis DBMongo DBDrivers
+DBStore|lib|DBCore
+DBAgent|lib|DBCore DBLanguage DBPolicy
+DBDemo|lib|DBCore DBLanguage
+DBDesign|lib|DBCore DBLanguage
+DBConnectionsUI|lib|DBCore DBStore DBDesign
+DBWorkspaceUI|lib|DBCore DBLanguage DBPolicy DBStore DBDesign
+DBApprovalUI|lib|DBCore DBLanguage DBPolicy DBStore DBAgent DBDesign
+DBApp|lib|DBCore DBDrivers DBDump DBStore DBAgent DBDesign DBConnectionsUI DBWorkspaceUI DBApprovalUI
+Maki|exe|DBApp
+dbq|exe|DBCore DBAgent
+uisnap|exe|DBCore DBLanguage DBPolicy DBStore DBAgent DBDemo DBDesign DBConnectionsUI DBWorkspaceUI DBApprovalUI

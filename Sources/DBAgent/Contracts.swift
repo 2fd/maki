@@ -1,0 +1,237 @@
+import CryptoKit
+import DBCore
+import Foundation
+
+/// Process that sent a request, read from the kernel, never from the message (APR-2).
+public struct PeerProcess: Sendable, Hashable, Codable {
+    public var pid: Int32
+    public var name: String
+    public var path: String?
+    public init(pid: Int32, name: String, path: String? = nil) { self.pid = pid; self.name = name; self.path = path }
+}
+
+public struct PeerIdentity: Sendable, Hashable, Codable {
+    /// From the CLI itself up to the outermost app, e.g. `dbq`, `zsh`, `claude`, `Terminal`.
+    public var chain: [PeerProcess]
+    public var workingDirectory: String?
+    public init(chain: [PeerProcess], workingDirectory: String? = nil) { self.chain = chain; self.workingDirectory = workingDirectory }
+}
+
+public enum AgentOperation: Sendable, Hashable, Codable {
+    case query(statement: String)
+    /// `object == nil` lists objects; otherwise describes one.
+    case schema(object: String?)
+    /// The requester opened the file at `path`, and will read what is written there (D11, DMP-13). The kernel gives the path, and with
+    /// `dbq` it ends in `.partial`, which is taken away when the dump is complete. `request` is `nil` only in the log, when the request
+    /// ended before the app knew the engine.
+    case dump(DumpRequest?, path: String)
+    case restore(RestoreSource, options: RestoreOptions)
+}
+
+/// The file of a restore. What runs is a private copy of it (DMP-6): `path` only tells the user where it came from.
+public struct RestoreSource: Sendable, Hashable, Codable {
+    public struct Contents: Sendable, Hashable, Codable {
+        /// In hexadecimal. The approval is for these bytes.
+        public var sha256: String
+        /// What the file says about itself. Long lists are cut, and then the last warning says so.
+        public var inspection: DumpInspection
+        public init(sha256: String, inspection: DumpInspection) { self.sha256 = sha256; self.inspection = inspection }
+    }
+
+    /// As the kernel gives it.
+    public var path: String
+    public var size: Int64
+    /// `nil` only in the log, when the request ended before the app read the file.
+    public var contents: Contents?
+    public init(path: String, size: Int64, contents: Contents? = nil) { self.path = path; self.size = size; self.contents = contents }
+}
+
+/// How a dump or a restore that reached its end went (DMP-12).
+public struct AgentTransfer: Sendable, Hashable, Codable {
+    /// Where the file is. The dump of an agent gets its last name after the app wrote it.
+    public var path: String
+    public var format: DumpFormat
+    public var bytes: Int64
+    public var objects: Int
+    /// Rows, documents or keys; `nil` when the tool does not say.
+    public var items: Int?
+    /// What was left out, or could not be done (DMP-4).
+    public var warnings: [String]
+    public init(path: String, format: DumpFormat, bytes: Int64, objects: Int, items: Int? = nil, warnings: [String] = []) {
+        self.path = path
+        self.format = format
+        self.bytes = bytes
+        self.objects = objects
+        self.items = items
+        self.warnings = warnings
+    }
+}
+
+/// Everything the user approves. Immutable: what is shown is what runs (APR-3, APR-8).
+public struct ApprovalRequest: Sendable, Identifiable {
+    public let id: UUID
+    public let receivedAt: Date
+    public let expiresAt: Date
+    public let peer: PeerIdentity
+    /// Snapshot of the connection when the request arrived.
+    public let connection: ConnectionConfig
+    /// Database the session will use, after applying `--database`.
+    public let database: String?
+    public let operation: AgentOperation
+    public let access: AgentAccess
+    public let assessment: StatementAssessment
+    /// Text written by the requester. Untrusted.
+    public let reason: String?
+    public let rowLimit: Int
+
+    public init(id: UUID = UUID(), receivedAt: Date, expiresAt: Date, peer: PeerIdentity, connection: ConnectionConfig, database: String?,
+                operation: AgentOperation, access: AgentAccess, assessment: StatementAssessment, reason: String?, rowLimit: Int) {
+        self.id = id
+        self.receivedAt = receivedAt
+        self.expiresAt = expiresAt
+        self.peer = peer
+        self.connection = connection
+        self.database = database
+        self.operation = operation
+        self.access = access
+        self.assessment = assessment
+        self.reason = reason
+        self.rowLimit = rowLimit
+    }
+
+    /// Hash of everything that decides what runs and where. Recomputed right before execution (APR-8).
+    public var digest: Data {
+        struct Bound: Encodable {
+            let request: UUID, connection: ConnectionConfig, database: String?, operation: AgentOperation, access: AgentAccess, rowLimit: Int
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        // Encoding plain Codable structs cannot fail.
+        let data = try! encoder.encode(Bound(request: id, connection: connection, database: database, operation: operation,
+                                             access: access, rowLimit: rowLimit))
+        return Data(SHA256.hash(data: data))
+    }
+}
+
+public enum DenialReason: String, Sendable, Hashable, Codable {
+    case deniedByUser, expired, requesterDisconnected, queueFull, connectionChanged, authenticationUnavailable, agentAccessPaused, appLocked
+    /// The approval belongs to another request.
+    case approvalMismatch
+}
+
+public enum ApprovalDecision: Sendable, Hashable {
+    /// `digest` must equal the digest of the request that is about to run.
+    case approved(digest: Data)
+    case denied(DenialReason)
+}
+
+/// Shows the request and authenticates the user. The app implements it with the approval panel; tests with a stub.
+/// Must return `.denied(.requesterDisconnected)` promptly when the calling task is cancelled, and close its UI.
+public protocol ApprovalAuthority: Sendable {
+    func requestApproval(for request: ApprovalRequest) async -> ApprovalDecision
+}
+
+/// The whole-app lock as the broker sees it (LOCK-5). The app implements it; tests use a stub.
+public protocol AppLockGate: Sendable {
+    /// Current state, without showing anything. Checked again right before a statement runs.
+    func isLocked() async -> Bool
+    /// Returns `nil` at once when unlocked. Otherwise asks the user to unlock, naming only the requesting process, and
+    /// returns `nil` after a successful unlock or the reason why not. Same cancellation rules as `ApprovalAuthority`.
+    func requestUnlock(for peer: PeerIdentity, expiresAt: Date) async -> DenialReason?
+}
+
+/// Live view of the user's connections. Always asks the store: configs may change while a request waits.
+public protocol ConnectionDirectory: Sendable {
+    func allConnections() async throws -> [ConnectionConfig]
+}
+
+public struct AgentPolicy: Sendable, Hashable, Codable {
+    public var isPaused: Bool
+    public var approvalTimeout: TimeInterval
+    /// Allows the macOS password when biometrics are unavailable (APR-5).
+    public var allowsPasswordFallback: Bool
+    public var maximumRows: Int
+    public var maximumResponseBytes: Int
+    public var maximumQueueLength: Int
+    public init(isPaused: Bool = false, approvalTimeout: TimeInterval = 120, allowsPasswordFallback: Bool = true, maximumRows: Int = 10_000,
+                maximumResponseBytes: Int = 3_500_000, maximumQueueLength: Int = 20) {
+        self.isPaused = isPaused
+        self.approvalTimeout = approvalTimeout
+        self.allowsPasswordFallback = allowsPasswordFallback
+        self.maximumRows = maximumRows
+        self.maximumResponseBytes = maximumResponseBytes
+        self.maximumQueueLength = maximumQueueLength
+    }
+}
+
+public protocol AgentPolicyProviding: Sendable {
+    func currentPolicy() async -> AgentPolicy
+}
+
+public enum AuditOutcome: Sendable, Hashable, Codable {
+    /// `rows` is `nil` when nobody counted them, as in some dumps.
+    case succeeded(rows: Int?)
+    case failed(message: String)
+    case denied(DenialReason)
+    /// Rejected before asking the user (D4).
+    case blocked(reasons: [String])
+    /// Approved, and not finished yet. If the app ends before the next record of the request, it may have run.
+    case running
+    /// It was sent, and nobody knows whether it ran.
+    case outcomeUnknown(message: String)
+}
+
+/// One line of the activity log. Never contains returned data (SEC-3).
+public struct AuditRecord: Sendable, Hashable, Codable, Identifiable {
+    /// The user stopped what had been approved, with `AgentBroker.cancel`.
+    public struct Stop: Sendable, Hashable, Codable {
+        /// What it had done until then, if the server said it.
+        public var notes: [String]
+        public init(notes: [String] = []) { self.notes = notes }
+    }
+
+    public var id: UUID
+    public var date: Date
+    public var peer: PeerIdentity
+    public var connectionID: UUID?
+    public var connectionName: String
+    /// The one of `ApprovalRequest`. `nil` when the engine has none, or when the request was refused before the app knew it.
+    public var database: String?
+    public var operation: AgentOperation
+    public var reason: String?
+    public var outcome: AuditOutcome
+    public var duration: TimeInterval?
+    /// Whether the user approved or denied the request. Nothing limits how many requests a process can send that end in another way,
+    /// so the log must not let them push out the ones that were answered.
+    public var wasAnswered: Bool
+    /// Only for a dump or a restore that succeeded.
+    public var transfer: AgentTransfer?
+    /// Only when it is what ended the request. `outcome` says if it may have had an effect until then.
+    public var stop: Stop?
+    /// - Parameter wasAnswered: `nil` decides it from the outcome.
+    public init(id: UUID, date: Date, peer: PeerIdentity, connectionID: UUID?, connectionName: String, database: String? = nil, operation: AgentOperation, reason: String?,
+                outcome: AuditOutcome, duration: TimeInterval?, wasAnswered: Bool? = nil, transfer: AgentTransfer? = nil, stop: Stop? = nil) {
+        self.id = id
+        self.date = date
+        self.peer = peer
+        self.connectionID = connectionID
+        self.connectionName = connectionName
+        self.database = database
+        self.operation = operation
+        self.reason = reason
+        self.outcome = outcome
+        self.duration = duration
+        let isUsuallyAnswered = switch outcome {
+        case .succeeded, .failed, .denied(.deniedByUser), .running, .outcomeUnknown: true
+        case .denied, .blocked: false
+        }
+        self.wasAnswered = wasAnswered ?? isUsuallyAnswered
+        self.transfer = transfer
+        self.stop = stop
+    }
+}
+
+/// A request that the user approves has two records: one before it runs, and the one of its end, which takes the place of the first.
+public protocol AuditSink: Sendable {
+    func record(_ record: AuditRecord) async
+}

@@ -1,0 +1,138 @@
+import DBCore
+import DBDesign
+import SwiftUI
+
+/// The toolbar of the window (WIN-2). Its pieces are views, so that they can be drawn without a window.
+struct WorkspaceToolbar: ToolbarContent {
+    let workspace: WorkspaceModel
+
+    var body: some ToolbarContent {
+        // The environment is a label and not a button, so it does not get the glass of one.
+        ToolbarItem(placement: .navigation) { EnvironmentBadge(workspace.connection.environment).fixedSize() }.sharedBackgroundVisibility(.hidden)
+        // Not in the middle: the address is what tells one server from another, and there it would only get half of the free space.
+        // Without a connection there is nothing to choose, and the item would be an empty piece of glass.
+        if workspace.canChooseDatabase || workspace.catalog.schema != nil { ToolbarItem(placement: .primaryAction) { LocationMenus() } }
+        ToolbarItem(placement: .primaryAction) { ConnectionStatusMenu() }.sharedBackgroundVisibility(.hidden)
+        ToolbarItemGroup(placement: .primaryAction) {
+            CommandButton(.newQuery)
+            ReloadButton()
+            if workspace.selectedTab?.query != nil { RunButton() } else if !workspace.connection.engine.isKeyValue { FilterButton() }
+            SaveButton()
+        }
+        ToolbarItem(placement: .primaryAction) { CommandButton(.toggleInspector) }
+    }
+}
+
+/// Database and schema (WIN-2). Menus and not pickers: a picker is as wide as its longest option.
+struct LocationMenus: View {
+    @Environment(WorkspaceModel.self) private var workspace
+
+    var body: some View {
+        let catalog = workspace.catalog, database = workspace.link.database
+        HStack(spacing: Spacing.xSmall) {
+            if workspace.canChooseDatabase {
+                // Without the list, there is still the current one.
+                let options = database.map(catalog.databases.contains) == false ? [database].compactMap(\.self) + catalog.databases : catalog.databases
+                menu("Database", symbol: "cylinder", current: database, options: options, name: workspace.connection.engine.databaseTitle, choose: workspace.useDatabase)
+                    .disabled(workspace.isChangingDatabase || workspace.link.isWriting)
+            }
+            if let schema = catalog.schema { menu("Schema", symbol: "square.stack.3d.up", current: schema, options: catalog.schemas, choose: catalog.selectSchema) }
+        }
+    }
+
+    private func menu(_ title: String, symbol: String, current: String?, options: [String], name: @escaping (String) -> String = { $0 }, choose: @escaping (String) -> Void) -> some View {
+        let label = current.map(name) ?? "Choose a \(title.lowercased())"
+        return Menu {
+            Picker(title, selection: Binding { current } set: { if let new = $0 { choose(new) } }) { ForEach(options, id: \.self) { Text(name($0)).tag(String?.some($0)) } }.pickerStyle(.inline)
+        } label: {
+            Label(label.count > 24 ? "\(label.prefix(12))…\(label.suffix(11))" : label, systemImage: symbol).labelStyle(.titleAndIcon)
+        }
+        .fixedSize()
+        .help(current == nil ? label : "\(title): \(label)")
+        .accessibilityLabel(title)
+        .accessibilityValue(label)
+    }
+}
+
+extension ConnectionConfig {
+    /// The server, without the port that every server of its kind has: the start of the name is what tells one from another.
+    var serverName: String { usesSRV || primaryHost.port == engine.defaultPort ? primaryHost.host : primaryHost.description }
+}
+
+/// The state of the connection, and a way to open it again.
+struct ConnectionStatusMenu: View {
+    @Environment(WorkspaceModel.self) private var workspace
+
+    var body: some View {
+        Menu {
+            Section(host) {
+                CommandMenuButton(.reconnect, workspace: workspace)
+                if let edit = workspace.editConnection { Button("Edit connection…", systemImage: "slider.horizontal.3", action: edit) }
+            }
+        } label: {
+            StatusPill(state.text, tone: state.tone, symbol: state.symbol)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(state.detail)
+        .accessibilityLabel("Connection: \(state.text)")
+    }
+
+    private var host: String { workspace.connection.primaryHost.description }
+
+    private var state: (text: String, tone: Tone, symbol: String?, detail: String) {
+        switch workspace.link.status {
+        case .connected(let server): ("Connected", .success, nil, "\(server.product) \(server.version) at \(host)")
+        case .connecting: ("Connecting…", .neutral, "ellipsis", "Connecting to \(host)")
+        case .disconnected: ("Not connected", .neutral, "bolt.horizontal", "It connects again when it is needed")
+        case .failed(let failure): ("Disconnected", .danger, nil, failure.message)
+        }
+    }
+}
+
+/// Refresh, or stop while the rows load.
+struct ReloadButton: View {
+    @Environment(WorkspaceModel.self) private var workspace
+    var body: some View { CommandButton(workspace.selectedTab?.query == nil && workspace.canPerform(.stop) ? .stop : .refresh) }
+}
+
+/// Run, or stop what runs.
+struct RunButton: View {
+    @Environment(WorkspaceModel.self) private var workspace
+    var body: some View { CommandButton(workspace.canPerform(.stop) ? .stop : .run) }
+}
+
+struct FilterButton: View {
+    @Environment(WorkspaceModel.self) private var workspace
+
+    var body: some View {
+        let count = if case .table(let table)? = workspace.selectedTab?.content { table.request.filter.partCount } else { 0 }
+        Button { workspace.perform(.toggleFilters) } label: {
+            Label(count == 0 ? "Filters" : "Filters (\(count))", systemImage: count == 0 ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+        }
+        .disabled(!workspace.canPerform(.toggleFilters))
+        .help(WorkspaceCommand.toggleFilters.tooltip())
+        .accessibilityValue(count == 0 ? "" : count == 1 ? "1 filter applied" : "\(count) filters applied")
+    }
+}
+
+/// Save, with the number of changes that wait.
+struct SaveButton: View {
+    @Environment(WorkspaceModel.self) private var workspace
+
+    var body: some View {
+        let count = workspace.selectedTab?.model.unsavedChangeCount ?? 0
+        Button { workspace.perform(.saveChanges) } label: {
+            if count == 0 {
+                Label(workspace.title(of: .saveChanges), systemImage: WorkspaceCommand.saveChanges.symbol)
+            } else {
+                Label("Save \(count.formatted())", systemImage: WorkspaceCommand.saveChanges.symbol).labelStyle(.titleAndIcon)
+            }
+        }
+        .disabled(!workspace.canPerform(.saveChanges))
+        .help(WorkspaceCommand.saveChanges.tooltip(title: workspace.title(of: .saveChanges)))
+        .accessibilityLabel(count == 1 ? "Save 1 change" : count == 0 ? workspace.title(of: .saveChanges) : "Save \(count.formatted()) changes")
+    }
+}

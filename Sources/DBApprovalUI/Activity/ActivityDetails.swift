@@ -1,0 +1,62 @@
+import DBAgent
+import DBCore
+import DBStore
+import Foundation
+
+/// What `HistoryEntry` has no field for. The store cannot redact it, so it never has the statement, nor text that quotes it.
+struct ActivityDetails: Codable, Hashable, Sendable {
+    enum Kind: String, Codable, Sendable { case query, schema, dump, restore }
+
+    /// A dump or a restore: what was approved, and what was left out of it (DMP-4, DMP-12).
+    struct Transfer: Codable, Hashable, Sendable {
+        /// `nil` when the request ended before it was known, as everything that follows.
+        var format: DumpFormat?
+        /// Only for dumps.
+        var content: DumpContent?
+        /// Only for restores.
+        var options: RestoreOptions?
+        /// The file of a restore drops or changes things by itself.
+        var isDestructive: Bool?
+        /// It has rows for tables that it does not create.
+        var addsRows: Bool?
+        /// The version of the server that wrote the file of a restore.
+        var source: String?
+        /// Of the bytes that were restored.
+        var sha256: String?
+        /// How many were copied or restored, once it ended.
+        var objects: Int?
+        /// Already redacted.
+        var warnings: [String] = []
+    }
+
+    var kind: Kind
+    var peer: PeerIdentity
+    /// Written by the requester, already redacted.
+    var reason: String?
+    var denial: DenialReason?
+    /// The user approved it, however it ended. `nil` in entries of versions that did not keep it.
+    var wasApproved: Bool?
+    /// The user approved it, and stopped it before its end.
+    var wasStopped: Bool?
+    var transfer: Transfer?
+
+    init(kind: Kind, peer: PeerIdentity, reason: String? = nil, denial: DenialReason? = nil, wasApproved: Bool? = nil) {
+        self.kind = kind
+        self.peer = peer
+        self.reason = reason
+        self.denial = denial
+        self.wasApproved = wasApproved
+    }
+
+    /// Fields that another version wrote in another way are left out instead of losing the rest.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = (try? container.decode(Kind.self, forKey: .kind)) ?? .query
+        peer = try container.decode(PeerIdentity.self, forKey: .peer)
+        reason = try? container.decodeIfPresent(String.self, forKey: .reason)
+        denial = try? container.decodeIfPresent(DenialReason.self, forKey: .denial)
+        wasApproved = try? container.decodeIfPresent(Bool.self, forKey: .wasApproved)
+        wasStopped = try? container.decodeIfPresent(Bool.self, forKey: .wasStopped)
+        transfer = try? container.decodeIfPresent(Transfer.self, forKey: .transfer)
+    }
+}

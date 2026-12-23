@@ -1,0 +1,93 @@
+import DBCore
+import Foundation
+import Testing
+
+@Suite("Connection strings: TLS")
+struct ConnectionStringTLSTests {
+    @Test(arguments: [
+        // libpq and pgjdbc
+        ("postgres://db.acme.io/x?sslmode=disable", .disable), ("postgres://db.acme.io/x?sslmode=allow", .prefer),
+        ("postgres://db.acme.io/x?sslmode=prefer", .prefer), ("postgres://db.acme.io/x?sslmode=require", .require),
+        ("postgres://db.acme.io/x?sslmode=verify-ca", .verifyCA), ("postgres://db.acme.io/x?sslmode=verify-full", .verifyFull),
+        ("postgres://db.acme.io/x?sslmode=no-verify", .require), ("postgres://db.acme.io/x?requiressl=1", .require),
+        ("postgres://db.acme.io/x?requiressl=0", .prefer), ("postgres://db.acme.io/x?ssl=true", .verifyFull),
+        ("postgres://db.acme.io/x?ssl", .verifyFull), ("postgres://db.acme.io/x?ssl=false", .disable),
+        ("postgres://db.acme.io/x?ssl=true&sslmode=require", .require), ("postgres://localhost/x?sslmode=require", .require),
+        // MySQL family
+        ("mysql://db.acme.io/x?ssl-mode=DISABLED", .disable), ("mysql://db.acme.io/x?ssl-mode=PREFERRED", .prefer),
+        ("mysql://db.acme.io/x?ssl-mode=REQUIRED", .require), ("mysql://db.acme.io/x?ssl-mode=VERIFY_CA", .verifyCA),
+        ("mysql://db.acme.io/x?ssl-mode=VERIFY_IDENTITY", .verifyFull), ("jdbc:mysql://db.acme.io/x?sslMode=VERIFY_IDENTITY", .verifyFull),
+        ("jdbc:mariadb://db.acme.io/x?sslMode=trust", .require), ("mysql://db.acme.io/x?ssl_mode=required", .require),
+        ("jdbc:mysql://db.acme.io/x?useSSL=false", .disable), ("jdbc:mysql://db.acme.io/x?useSSL=true", .require),
+        ("jdbc:mysql://db.acme.io/x?useSSL=true&requireSSL=true&verifyServerCertificate=true", .verifyCA),
+        ("jdbc:mysql://db.acme.io/x?useSSL=true&verifyServerCertificate=false", .require),
+        ("jdbc:mariadb://db.acme.io/x?useSSL=true&trustServerCertificate=true", .require),
+        ("mysql://db.acme.io/x?sslaccept=strict", .verifyFull), ("mysql://db.acme.io/x?sslaccept=accept_invalid_certs", .require),
+        ("mysql://db.acme.io/x?tls=true", .verifyFull), ("mysql://db.acme.io/x?tls=skip-verify", .require),
+        ("mysql://db.acme.io/x?ssl={\"rejectUnauthorized\":true}", .verifyFull),
+        ("mysql://db.acme.io/x?ssl=%7B%22rejectUnauthorized%22%3A%20false%7D", .require),
+        ("mysql://db.acme.io/x?ssl-ca=/etc/ca.pem", .verifyCA),
+        // Redis
+        ("redis://cache.acme.io?ssl=true", .verifyFull), ("rediss://cache.acme.io?ssl_cert_reqs=none", .require),
+        ("rediss://cache.acme.io?ssl_cert_reqs=CERT_NONE", .require), ("rediss://cache.acme.io?ssl_cert_reqs=required", .verifyFull),
+        ("rediss://cache.acme.io?ssl_check_hostname=false", .verifyCA), ("rediss://cache.acme.io?tls=false", .verifyFull),
+        ("rediss://localhost", .verifyFull),
+        // MongoDB
+        ("mongodb://mongo.acme.io/?tls=true", .verifyFull), ("mongodb://mongo.acme.io/?ssl=true", .verifyFull),
+        ("mongodb://mongo.acme.io/?tls=true&tlsAllowInvalidCertificates=true", .require),
+        ("mongodb://mongo.acme.io/?tls=true&tlsInsecure=true", .require),
+        ("mongodb://mongo.acme.io/?tls=true&tlsAllowInvalidHostnames=true", .verifyCA),
+        ("mongodb+srv://c0.mongodb.net/?tls=false", .disable), ("mongodb+srv://c0.mongodb.net/?tlsInsecure=true", .require),
+    ] as [(String, TLSMode)])
+    func modes(_ text: String, _ mode: TLSMode) throws {
+        let config = try ConnectionStringParser.parse(text).config
+        #expect(config.tls.mode == mode)
+        #expect(config.options.isEmpty, "TLS parameters are translated, not kept")
+    }
+
+    @Test(arguments: ["localhost", "LOCALHOST", "db.localhost", "127.0.0.1", "127.1.2.3", "[::1]", "[0:0:0:0:0:0:0:1]", "[::ffff:127.0.0.1]", "host.docker.internal"])
+    func loopbackDefaultsToNoTLS(_ host: String) throws {
+        #expect(try ConnectionStringParser.parse("postgres://\(host)/x").config.tls.mode == .disable)
+        #expect(try ConnectionStringParser.parse("mysql://\(host)/x").config.tls.mode == .disable)
+    }
+
+    @Test(arguments: ["10.0.0.1", "128.0.0.1", "localhost.acme.io", "[::2]", "127.acme.io"])
+    func remoteSQLDefaultsToPrefer(_ host: String) throws {
+        #expect(try ConnectionStringParser.parse("postgres://\(host)/x").config.tls.mode == .prefer)
+    }
+
+    @Test func certificateAuthority() throws {
+        for text in ["postgres://db.acme.io/x?sslmode=verify-full&sslrootcert=/etc/ca.pem", "mysql://db.acme.io/x?ssl-mode=VERIFY_IDENTITY&ssl-ca=%2Fetc%2Fca.pem",
+                     "rediss://cache.acme.io?ssl_ca_certs=/etc/ca.pem", "mongodb://mongo.acme.io/?tls=true&tlsCAFile=/etc/ca.pem"] {
+            #expect(try ConnectionStringParser.parse(text).config.tls == TLSConfig(mode: .verifyFull, caCertificatePath: "/etc/ca.pem"))
+        }
+        let unused = try ConnectionStringParser.parse("mysql://db.acme.io/x?ssl-mode=REQUIRED&ssl-ca=/etc/ca.pem")
+        #expect(unused.config.tls == TLSConfig(mode: .require, caCertificatePath: "/etc/ca.pem"))
+        #expect(note(unused, contains: "CA certificate is only checked"))
+        let system = try ConnectionStringParser.parse("postgres://db.acme.io/x?sslrootcert=system")
+        #expect(system.config.tls == TLSConfig(mode: .verifyFull))
+    }
+
+    /// libpq: with a root certificate, `require` is `verify-ca`. The app must not accept what psql refuses.
+    @Test(arguments: ["sslmode=require", "sslmode=REQUIRE", "requiressl=1"])
+    func requireWithACertificateAuthorityChecksIt(_ mode: String) throws {
+        let parsed = try ConnectionStringParser.parse("postgres://db.acme.io/x?\(mode)&sslrootcert=/etc/ca.pem")
+        #expect(parsed.config.tls == TLSConfig(mode: .verifyCA, caCertificatePath: "/etc/ca.pem"))
+        #expect(note(parsed, contains: "verify-ca instead of require"))
+        #expect(!note(parsed, contains: "only checked"))
+    }
+
+    @Test(arguments: ["sslmode=no-verify", "sslmode=require&trustServerCertificate=true", "ssl={\"rejectUnauthorized\":false}"])
+    func refusingChecksWinsOverTheCertificateAuthority(_ mode: String) throws {
+        let parsed = try ConnectionStringParser.parse("postgres://db.acme.io/x?\(mode)&sslrootcert=/etc/ca.pem")
+        #expect(parsed.config.tls == TLSConfig(mode: .require, caCertificatePath: "/etc/ca.pem"))
+        #expect(note(parsed, contains: "only checked"))
+        #expect(!note(parsed, contains: "instead of require"))
+    }
+
+    @Test func unknownModeIsStrictAndReported() throws {
+        let parsed = try ConnectionStringParser.parse("postgres://db.acme.io/x?sslmode=verify-ful")
+        #expect(parsed.config.tls.mode == .verifyFull)
+        #expect(note(parsed, contains: "sslmode"))
+    }
+}

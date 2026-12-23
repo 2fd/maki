@@ -1,0 +1,98 @@
+import DBCore
+import SwiftUI
+
+extension ConnectionColor {
+    /// Contrast of at least 3:1 against surfaces, so that a dot of this colour is visible.
+    public var themeColor: ThemeColor {
+        switch self {
+        case .gray: ThemeColor(0x757B85, 0x9AA1AC)
+        case .red: ThemeColor(0xCF3A32, 0xFF7A70)
+        case .orange: ThemeColor(0xC25E0A, 0xFFA04D)
+        case .yellow: ThemeColor(0x9A7600, 0xEBCB4B)
+        case .green: ThemeColor(0x2B8743, 0x5BC878)
+        case .teal: ThemeColor(0x0F7F8B, 0x4CC3CF)
+        case .blue: ThemeColor(0x2A6CD8, 0x69A5FF)
+        case .purple: ThemeColor(0x8045C4, 0xBC92F6)
+        case .pink: ThemeColor(0xC73A80, 0xF587B1)
+        }
+    }
+
+    public var displayName: String { rawValue.capitalized }
+}
+
+/// How an environment looks everywhere: always the three parts together, because colour alone is not enough (WIN-1).
+public struct EnvironmentStyle: Sendable, Hashable {
+    public let label: String
+    public let symbol: String
+    public let color: ThemeColor
+
+    public init(_ environment: ConnectionEnvironment) {
+        label = environment.displayName
+        switch environment {
+        case .local: (symbol, color) = ("laptopcomputer", Palette.textSecondary)
+        case .development: (symbol, color) = ("hammer", Palette.info)
+        case .staging: (symbol, color) = ("testtube.2", Palette.warning)
+        case .production: (symbol, color) = ("exclamationmark.shield", Palette.danger)
+        }
+    }
+}
+
+/// The environment of a connection as a small label with its symbol.
+public struct EnvironmentBadge: View {
+    private let style: EnvironmentStyle
+
+    public init(_ environment: ConnectionEnvironment) { style = EnvironmentStyle(environment) }
+
+    public var body: some View {
+        PillLabel(text: style.label, symbol: style.symbol, color: style.color)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Environment: \(style.label)")
+    }
+}
+
+/// A tile with two letters, like a chemical element. Easier to tell apart than generic database symbols.
+public struct EngineIcon: View {
+    private let engine: Engine
+    private let size: CGFloat
+
+    public init(_ engine: Engine, size: CGFloat = 20) {
+        self.engine = engine
+        self.size = size
+    }
+
+    public var body: some View {
+        let color = Self.color(of: engine)
+        RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+            .fill(color.tint)
+            .strokeBorder(color.withAlpha(light: 0.45, dark: 0.5), lineWidth: max(size / 24, 0.75))
+            .frame(width: size, height: size)
+            .overlay {
+                Text(Self.monogram(of: engine))
+                    .font(.system(size: size * 0.48, weight: .bold, design: .rounded))
+                    .foregroundStyle(color)
+                    .fixedSize()
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(engine.displayName)
+    }
+
+    nonisolated static func monogram(of engine: Engine) -> String {
+        switch engine {
+        case .postgres: "Pg"
+        case .mysql: "My"
+        case .redis: "Rd"
+        case .memcached: "Mc"
+        case .mongodb: "Mg"
+        }
+    }
+
+    nonisolated static func color(of engine: Engine) -> ThemeColor {
+        switch engine {
+        case .postgres: ThemeColor(0x2A5FA8, 0x8DBBF5)
+        case .mysql: ThemeColor(0x9A4B00, 0xF5B36B)
+        case .redis: ThemeColor(0xB02E2E, 0xFF958D)
+        case .memcached: ThemeColor(0x0D6871, 0x6FCBD6)
+        case .mongodb: ThemeColor(0x1C6E37, 0x73D08E)
+        }
+    }
+}

@@ -1,0 +1,223 @@
+import AppKit
+import DBCore
+import DBStore
+import Foundation
+import Observation
+
+/// The connections window (CON-1, CON-7): search, selection, and everything that can be done with a connection.
+///
+/// Menus and other windows can call the same methods. Those that need the form show it in the window.
+@MainActor @Observable
+public final class ConnectionsModel {
+    struct Section: Identifiable {
+        /// `nil` for the connections without a group.
+        let group: String?
+        let connections: [ConnectionConfig]
+        var id: String { group.map { "group:\($0)" } ?? "" }
+    }
+
+    /// Questions that wait for an answer.
+    enum Question: Hashable {
+        case delete(ConnectionConfig)
+        case copyWithPassword(ConnectionConfig)
+    }
+
+    public var searchText = "" {
+        didSet { selectVisible() }
+    }
+    public var selection: ConnectionConfig.ID?
+    public private(set) var form: ConnectionFormModel?
+    var question: Question?
+    /// Why the last action did not work.
+    var failure: String?
+    /// A short confirmation that disappears by itself.
+    private(set) var notice: String?
+
+    @ObservationIgnored let repository: ConnectionRepository
+    @ObservationIgnored private let sessions: any SessionProviding
+    @ObservationIgnored private let clipboard: Clipboard
+    @ObservationIgnored private let onOpen: @MainActor (ConnectionConfig) -> Void
+    @ObservationIgnored private let onDelete: @MainActor (ConnectionConfig.ID) async -> Void
+    @ObservationIgnored private var noticeTask: Task<Void, Never>?
+
+    /// - Parameters:
+    ///   - repository: its authorizer confirms with biometrics when the user gives agents more access (SEC-2).
+    ///   - sessions: opens the session of the Test button.
+    ///   - onOpen: shows the window of a connection.
+    ///   - onDelete: called after a connection was deleted. It must close the window of the connection and delete its saved
+    ///     queries, as the question to the user says.
+    public convenience init(repository: ConnectionRepository, sessions: any SessionProviding,
+                            onOpen: @escaping @MainActor (ConnectionConfig) -> Void,
+                            onDelete: @escaping @MainActor (ConnectionConfig.ID) async -> Void) {
+        self.init(repository: repository, sessions: sessions, clipboard: .system, onOpen: onOpen, onDelete: onDelete)
+    }
+
+    init(repository: ConnectionRepository, sessions: any SessionProviding, clipboard: Clipboard,
+         onOpen: @escaping @MainActor (ConnectionConfig) -> Void, onDelete: @escaping @MainActor (ConnectionConfig.ID) async -> Void) {
+        self.repository = repository
+        self.sessions = sessions
+        self.clipboard = clipboard
+        self.onOpen = onOpen
+        self.onDelete = onDelete
+    }
+
+    // MARK: List
+
+    /// Connections that match the search, by group and name. Those without a group go first.
+    var sections: [Section] {
+        let words = searchText.split(whereSeparator: \.isWhitespace)
+        let matches = repository.all.filter { connection in words.allSatisfy { connection.matches($0) } }
+        return Dictionary(grouping: matches, by: \.group)
+            .map { Section(group: $0, connections: $1.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) }
+            .sorted { first, second in
+                guard let firstGroup = first.group, let secondGroup = second.group else { return first.group == nil && second.group != nil }
+                return firstGroup.localizedStandardCompare(secondGroup) == .orderedAscending
+            }
+    }
+
+    /// The window appeared. Reads the connections unless something else already did.
+    func start() async {
+        if repository.state == .idle { await load() } else { selectVisible() }
+    }
+
+    func load() async {
+        await repository.load()
+        selectVisible()
+    }
+
+    /// Moves the selection while the focus stays in the search field.
+    func moveSelection(by step: Int) {
+        let visible = sections.flatMap(\.connections).map(\.id)
+        guard !visible.isEmpty else { return }
+        let index = selection.flatMap(visible.firstIndex(of:)).map { $0 + step } ?? 0
+        selection = visible[min(max(index, 0), visible.count - 1)]
+    }
+
+    private func selectVisible() {
+        let visible = sections.flatMap(\.connections).map(\.id)
+        if selection.map({ !visible.contains($0) }) ?? true { selection = visible.first }
+    }
+
+    // MARK: Actions
+
+    public func open(_ id: ConnectionConfig.ID?) {
+        if let connection = id.flatMap(repository.connection) { onOpen(connection) }
+    }
+
+    public func newConnection() { showForm() }
+
+    public func edit(_ id: ConnectionConfig.ID) {
+        if let connection = repository.connection(id) { showForm(editing: connection) }
+    }
+
+    public func duplicate(_ id: ConnectionConfig.ID) async {
+        await perform { selection = try await repository.duplicate(id).id }
+    }
+
+    /// Asks the user first.
+    public func delete(_ id: ConnectionConfig.ID) { question = repository.connection(id).map(Question.delete) }
+
+    /// Leaves the password out, and says so.
+    public func copyConnectionString(_ id: ConnectionConfig.ID) {
+        guard let connection = repository.connection(id) else { return }
+        clipboard.write(ConnectionStringFormatter.string(from: connection, includePassword: false), false)
+        let missing = [connection.hasSecrets ? "the password" : nil, connection.ssh != nil ? "the SSH tunnel" : nil].compactMap(\.self)
+        show(notice: missing.isEmpty ? "Connection string copied" : "Connection string copied without \(missing.joined(separator: " and "))")
+    }
+
+    /// Asks the user first.
+    public func copyConnectionStringWithPassword(_ id: ConnectionConfig.ID) {
+        question = repository.connection(id).map(Question.copyWithPassword)
+    }
+
+    /// The user said yes.
+    func confirm(_ question: Question) async {
+        self.question = nil
+        switch question {
+        case .delete(let connection):
+            await perform {
+                try await repository.delete(connection.id)
+                selectVisible()
+                await onDelete(connection.id)
+            }
+        case .copyWithPassword(let connection):
+            clipboard.write(ConnectionStringFormatter.string(from: connection, includePassword: true), true)
+            show(notice: "Connection string copied with its password")
+        }
+    }
+
+    // MARK: Paste
+
+    /// Opens the form with the connection string of the clipboard, or with the reason why there is none (CON-1).
+    public func pasteConnectionString() { newConnection(from: clipboard.read() ?? "") }
+
+    /// Opens the form filled in from dropped or pasted text, or with the reason why it cannot be read.
+    public func newConnection(from text: String) {
+        showForm().read(text)
+    }
+
+    /// ⌘V anywhere in the window. False leaves the event to the focused text field.
+    func handlePasteShortcut(isEditingText: Bool) -> Bool {
+        let text = clipboard.read() ?? ""
+        if ConnectionStringParser.canParse(text) || (!isEditingText && text.contains("://")) {
+            newConnection(from: text)
+        } else if isEditingText {
+            return false
+        } else {
+            show(notice: "The clipboard has no connection string")
+        }
+        return true
+    }
+
+    // MARK: -
+
+    @discardableResult
+    private func showForm(editing connection: ConnectionConfig? = nil) -> ConnectionFormModel {
+        // What the user typed in an open form is not thrown away.
+        if let form { return form }
+        let form = ConnectionFormModel(editing: connection, repository: repository, sessions: sessions, clipboard: clipboard) { [weak self] saved, opens in
+            guard let self else { return }
+            form = nil
+            guard let saved else { return }
+            // The new connection must be in sight.
+            if !sections.contains(where: { $0.connections.contains { $0.id == saved.id } }) { searchText = "" }
+            selection = saved.id
+            if opens { onOpen(saved) }
+        }
+        self.form = form
+        return form
+    }
+
+    private func perform(_ action: () async throws -> Void) async {
+        do { try await action() } catch { failure = displayable(error.localizedDescription, limit: 1000) }
+    }
+
+    private func show(notice text: String) {
+        notice = text
+        noticeTask?.cancel()
+        noticeTask = Task {
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { notice = nil }
+        }
+    }
+}
+
+extension ConnectionConfig {
+    /// Host and database in one line, to tell connections apart.
+    var address: String {
+        var text = usesSRV ? primaryHost.host : primaryHost.port == engine.defaultPort ? primaryHost.host : primaryHost.description
+        if hosts.count > 1 { text += " and \(hosts.count - 1) more" }
+        guard let database, !database.isEmpty else { return text }
+        return engine == .redis ? "\(text), database \(database)" : "\(text) / \(database)"
+    }
+
+    /// True when a full connection string says more than the one without the password.
+    var hasSecrets: Bool {
+        ConnectionStringFormatter.string(from: self, includePassword: true) != ConnectionStringFormatter.string(from: self, includePassword: false)
+    }
+
+    fileprivate func matches(_ word: some StringProtocol) -> Bool {
+        let texts = [name, group ?? "", alias, database ?? "", engine.displayName, environment.displayName] + hosts.map(\.host)
+        return texts.contains { $0.localizedStandardContains(word) }
+    }
+}

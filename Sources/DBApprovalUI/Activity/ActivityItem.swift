@@ -1,0 +1,138 @@
+import DBAgent
+import DBCore
+import DBDesign
+import DBStore
+import Foundation
+
+/// One request in the activity log, in words for the user.
+struct ActivityItem: Identifiable, Hashable, Sendable {
+    let entry: HistoryEntry
+    private let details: ActivityDetails?
+
+    init(_ entry: HistoryEntry) {
+        self.entry = entry
+        details = entry.details.flatMap { try? JSONDecoder().decode(ActivityDetails.self, from: $0) }
+    }
+
+    var id: HistoryEntry.ID { entry.id }
+    var requester: Requester? { details.map { Requester($0.peer) } }
+    var reason: String? { details?.reason }
+    var isSchemaRequest: Bool { kind == .schema }
+    var transfer: ActivityDetails.Transfer? { details?.transfer }
+    /// What a dump or a restore left out.
+    var warnings: [String] { transfer?.warnings ?? [] }
+    /// The others say what was asked in words of the app.
+    var isStatement: Bool { kind == .query }
+
+    /// Entries of versions without other kinds in the store only say it in the details.
+    var kind: ActivityDetails.Kind {
+        switch entry.kind {
+        case .dump: .dump
+        case .restore: .restore
+        case .schemaRequest: .schema
+        case .statement: details?.kind == .schema ? .schema : .query
+        }
+    }
+
+    /// The start of the statement in one line, for the table.
+    var summary: String {
+        let start = entry.statement.prefix(400)
+        return HiddenCharacters.reveal(start.split(whereSeparator: \.isWhitespace).prefix(60).joined(separator: " ")).text
+    }
+
+    struct Outcome: Hashable, Sendable {
+        let title: String
+        let tone: Tone
+        let symbol: String
+
+        init(_ title: String, _ tone: Tone, symbol: String? = nil) {
+            self.title = title
+            self.tone = tone
+            self.symbol = symbol ?? tone.symbol
+        }
+    }
+
+    var outcome: Outcome {
+        switch entry.status {
+        // Never as good as one that has everything (DMP-4).
+        case .succeeded where !warnings.isEmpty: Outcome(successTitle, .warning)
+        case .succeeded: Outcome(successTitle, .success)
+        case .failed: Outcome("Failed", .danger)
+        case .cancelled where wasStopped: Outcome("Stopped", .warning, symbol: "stop.circle")
+        case .cancelled: Outcome("Withdrawn", .neutral)
+        case .denied where wasApproved: Outcome("Not run", .warning, symbol: "stop.circle")
+        case .denied where details?.denial == .expired: Outcome("Expired", .warning, symbol: "clock")
+        case .denied: Outcome("Denied", .warning, symbol: "hand.raised")
+        case .blocked: Outcome("Blocked", .warning, symbol: "lock")
+        case .outcomeUnknown: Outcome("Unknown", .danger, symbol: "questionmark.circle")
+        case .running: Outcome("Running", .info, symbol: "play.circle")
+        }
+    }
+
+    private var successTitle: String {
+        switch kind {
+        case .query, .schema: "Ran"
+        case .dump: "Dumped"
+        case .restore: "Restored"
+        }
+    }
+
+    /// The user approved it, however it ended. Older entries only say how they ended.
+    private var wasApproved: Bool { details?.wasApproved ?? [.succeeded, .failed, .outcomeUnknown, .running].contains(entry.status) }
+
+    private var wasStopped: Bool { details?.wasStopped == true }
+
+    /// One sentence about how it ended.
+    var explanation: String {
+        switch entry.status {
+        case .succeeded where !warnings.isEmpty: "You approved it and it ran, with \(warnings.count == 1 ? "1 warning" : "\(warnings.count.formatted()) warnings")."
+        case .succeeded: "You approved it and it ran."
+        case .failed where !wasApproved: "It failed before you were asked. It didn’t run."
+        case .failed where kind == .restore && entry.engine.map { $0 != .postgres } == true: "You approved it, but it failed. \(entry.engine?.displayName ?? "") can’t undo a restore, so part of it may be in the database."
+        case .failed: "You approved it, but it failed."
+        case .cancelled where wasStopped && kind == .restore:
+            "You approved it, and then you stopped it. " + (entry.engine.map { $0 == .postgres } != false ? "PostgreSQL undid it, unless the file has statements that don’t work inside a transaction."
+                : "\(entry.engine?.displayName ?? "") can’t undo a restore, so part of it may be in the database.")
+        case .cancelled where wasStopped: "You approved it, and then you stopped it. Nothing was saved."
+        case .cancelled where wasApproved: "You approved it, but the requester left before it ran."
+        case .cancelled: "The requester left before you answered."
+        case .blocked where kind == .dump || kind == .restore: "\(AppIdentity.appName) refused it without asking you. It didn’t run."
+        case .blocked: "The rules of the connection don’t allow it. It didn’t run, and you weren’t asked."
+        case .outcomeUnknown where kind == .restore: "You approved it, and nobody knows how it ended. All of it or a part may be in the database."
+        case .outcomeUnknown where kind == .dump: "You approved it, and nobody knows how it ended. The file may not be complete."
+        case .outcomeUnknown: "You approved it, and nobody knows how it ended. It may have run."
+        case .running: "You approved it, and it hasn’t finished."
+        case .denied where wasApproved: "You approved it, but \(Self.obstacle(details?.denial)) before it ran."
+        case .denied: "\(details?.denial.map(Self.explanation) ?? "It was denied.") It didn’t run."
+        }
+    }
+
+    /// What stopped a request that was already approved.
+    private static func obstacle(_ reason: DenialReason?) -> String {
+        switch reason {
+        case .connectionChanged: "the connection changed"
+        case .agentAccessPaused: "agent access was paused"
+        case .appLocked: "\(AppIdentity.appName) was locked"
+        default: "it was stopped"
+        }
+    }
+
+    private static func explanation(_ reason: DenialReason) -> String {
+        switch reason {
+        case .deniedByUser: "You denied it."
+        case .expired: "Nobody answered in time."
+        case .requesterDisconnected: "The requester left before you answered."
+        case .queueFull: "Too many requests were waiting."
+        case .connectionChanged: "The connection changed while it waited."
+        case .authenticationUnavailable: "Touch ID wasn’t available, and the macOS password isn’t allowed."
+        case .agentAccessPaused: "Agent access was paused."
+        case .appLocked: "\(AppIdentity.appName) was locked."
+        case .approvalMismatch: "The approval was for another request."
+        }
+    }
+
+    var duration: String? {
+        entry.duration.flatMap { $0.isFinite && $0 >= 0 ? Duration.seconds(min($0, 86_400)) : nil }
+            .map { $0 < .seconds(1) ? $0.formatted(.units(allowed: [.milliseconds], width: .narrow)) : $0.formatted(.units(allowed: [.minutes, .seconds], width: .narrow, fractionalPart: .show(length: 1))) }
+    }
+}

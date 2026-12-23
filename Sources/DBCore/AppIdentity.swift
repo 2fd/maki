@@ -1,0 +1,27 @@
+import Foundation
+
+/// The only place that knows how the product is called. Each channel is a separate app: its own name, Keychain item,
+/// data folder, socket and CLI, so nightly and prod can be installed and run side by side (BLD-1).
+public enum AppIdentity {
+    public enum Channel: String, Sendable { case prod, nightly }
+
+    // Decided at compile time so that nothing on disk can point one channel at the data of the other.
+    #if NIGHTLY
+    public static let channel = Channel.nightly
+    public static let appName = "Maki Nightly"
+    public static let bundleIdentifier = "dev.frami.maki.nightly"
+    public static let cliName = "dbq-nightly"
+    #else
+    public static let channel = Channel.prod
+    public static let appName = "Maki"
+    public static let bundleIdentifier = "dev.frami.maki"
+    public static let cliName = "dbq"
+    #endif
+    public static let version = "0.1.0"
+
+    /// `~/Library/Application Support/<bundle identifier>`
+    public static var supportDirectory: URL {
+        URL.applicationSupportDirectory.appending(path: bundleIdentifier, directoryHint: .isDirectory)
+    }
+    public static var agentSocketPath: String { supportDirectory.appending(path: "agent.sock").path(percentEncoded: false) }
+}
