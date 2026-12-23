@@ -123,6 +123,21 @@ extension WindowTests {
             #expect(fixture.opened == ["Beta"])
         }
 
+        /// The drag itself is the one of SwiftUI. This is what makes it possible, and what stops it during a search.
+        @Test func rowsCanBeDraggedUnlessThereIsASearch() async throws {
+            let fixture = try await Fixture(connections)
+            let harness = Harness(ConnectionList(model: fixture.model), size: window)
+            await harness.settle()
+            func canDrag() throws -> Bool {
+                let table = try #require(harness.content.descendants(NSTableView.self).first)
+                return (0..<table.numberOfRows).contains { table.canDragRows(with: [$0], at: NSPoint(x: 20, y: table.rect(ofRow: $0).midY)) }
+            }
+            #expect(try canDrag())
+            fixture.model.searchText = "a"
+            await harness.settle()
+            #expect(try !canDrag())
+        }
+
         @Test func theContextMenuHasEveryAction() async throws {
             let fixture = try await Fixture(connections)
             let harness = Harness(ConnectionList(model: fixture.model), size: window)

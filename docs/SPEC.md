@@ -125,7 +125,7 @@ Este documento es la guía de construcción. Cada feature tiene un ID; el códig
 - **CON-4** Traduce parámetros conocidos (`sslmode`, `ssl-mode`, `useSSL`, `tls`, `authSource`, `replicaSet`, número de DB de Redis). Los desconocidos se conservan y se muestran.
 - **CON-5** Formulario editable: nombre, motor, host, puerto, usuario, password, base, TLS, SSH, entorno (`Local`, `Development`, `Staging`, `Production`), color, grupo, alias para el CLI, acceso de agentes y modo seguro.
 - **CON-6** Botón Test con el error real del servidor y la versión detectada.
-- **CON-7** Lista con buscador, grupos, duplicar, borrar y copiar como connection string (el password se copia solo si se pide de forma explícita). El menú contextual cambia también el acceso de agentes y el modo seguro.
+- **CON-7** Lista con buscador, grupos, duplicar, borrar y copiar como connection string (el password se copia solo si se pide de forma explícita). El menú contextual cambia también el acceso de agentes y el modo seguro. El orden dentro de cada grupo es el que el usuario le da arrastrando.
 - **CON-8** `mongodb+srv` resuelve SRV y TXT con el resolver del sistema. Con varios hosts, encuentra el primario.
 - **CON-9** Un password nunca aparece en logs, errores, historial, descripciones ni respuestas del CLI.
 

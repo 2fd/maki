@@ -67,6 +67,7 @@ struct ConnectionList: View {
 
     private func rows(_ section: ConnectionsModel.Section) -> some View {
         ForEach(section.connections) { ConnectionRow(connection: $0, isSelected: $0.id == model.selection) }
+            .onMove(perform: model.canReorder ? { model.move($0, to: $1, in: section) } : nil)
     }
 }
 

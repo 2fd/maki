@@ -124,6 +124,17 @@ public final class ConnectionRepository {
         }
     }
 
+    /// Puts these connections in this order, in the places that they have now among the others.
+    public func reorder(_ ids: [ConnectionConfig.ID]) async throws {
+        try await loadIfNeeded()
+        try await commit { contents in
+            let positions = Dictionary(ids.enumerated().map { ($1, $0) }) { first, _ in first }
+            let places = contents.connections.indices.filter { positions[contents.connections[$0].id] != nil }
+            let ordered = places.map { contents.connections[$0] }.sorted { positions[$0.id, default: 0] < positions[$1.id, default: 0] }
+            for (place, connection) in zip(places, ordered) { contents.connections[place] = connection }
+        }
+    }
+
     // MARK: -
 
     /// Returns what the user confirmed. Throws when the user refuses it.

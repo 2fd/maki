@@ -15,15 +15,38 @@ struct ConnectionsModelTests {
         ])
     }
 
-    @Test func connectionsAreSortedByGroupAndName() async throws {
+    @Test func connectionsKeepTheOrderOfTheUserInEachGroup() async throws {
         let fixture = try await fixture()
         #expect(fixture.model.sections.map(\.group) == [nil, "Home", "Work"])
-        #expect(fixture.model.sections.map { $0.connections.map(\.name) } == [["Loose"], ["Alpha 2"], ["alpha 10", "Zeta"]])
+        #expect(fixture.model.sections.map { $0.connections.map(\.name) } == [["Loose"], ["Alpha 2"], ["Zeta", "alpha 10"]])
         #expect(fixture.model.selection == (try fixture.id("Loose")))
     }
 
-    @Test(arguments: [("zeta", ["Zeta"]), ("WORK", ["alpha 10", "Zeta"]), ("alpha work", ["alpha 10"]), ("mongo", ["Loose"]), ("production", ["Alpha 2"]),
-                      ("two.example", ["Alpha 2"]), ("events", ["Loose"]), ("  ", ["Loose", "Alpha 2", "alpha 10", "Zeta"]), ("nothing", []), ("hunter2", [])])
+    @Test func draggingARowSavesTheOrder() async throws {
+        let fixture = try await Fixture(["A", "B", "C"].map { makeConnection($0, group: "Work") } + [makeConnection("Other", group: "Home")])
+        func names() -> [String] { fixture.model.sections.last?.connections.map(\.name) ?? [] }
+        let others = fixture.repository.all.filter { $0.group != "Work" }
+        let saving = fixture.model.move([0], to: 3, in: try #require(fixture.model.sections.last))
+        #expect(names() == ["B", "C", "A"], "at once, and not when it is saved")
+        await saving.value
+        #expect(names() == ["B", "C", "A"] && fixture.repository.all.filter { $0.group == "Work" }.map(\.name) == ["B", "C", "A"])
+        #expect(fixture.repository.all.filter { $0.group != "Work" } == others && fixture.authorizations.isEmpty)
+        // It is there in the next launch.
+        let reopened = ConnectionRepository(vault: ConnectionVault(backend: fixture.vault)) { _ in false }
+        await reopened.load()
+        #expect(reopened.all == fixture.repository.all)
+        // What could not be saved goes back.
+        fixture.vault.error.withLock { $0 = .accessDenied }
+        await fixture.model.move([2], to: 0, in: try #require(fixture.model.sections.last)).value
+        #expect(names() == ["B", "C", "A"] && fixture.model.failure == VaultError.accessDenied.localizedDescription)
+        // Only with all the rows in sight.
+        #expect(fixture.model.canReorder)
+        fixture.model.searchText = "b"
+        #expect(!fixture.model.canReorder)
+    }
+
+    @Test(arguments: [("zeta", ["Zeta"]), ("WORK", ["Zeta", "alpha 10"]), ("alpha work", ["alpha 10"]), ("mongo", ["Loose"]), ("production", ["Alpha 2"]),
+                      ("two.example", ["Alpha 2"]), ("events", ["Loose"]), ("  ", ["Loose", "Alpha 2", "Zeta", "alpha 10"]), ("nothing", []), ("hunter2", [])])
     func search(_ text: String, _ names: [String]) async throws {
         let model = try await fixture().model!
         model.searchText = text
@@ -36,7 +59,7 @@ struct ConnectionsModelTests {
         let model = fixture.model!
         model.moveSelection(by: -1)
         #expect(model.selection == (try fixture.id("Loose")))
-        for name in ["Alpha 2", "alpha 10", "Zeta", "Zeta"] {
+        for name in ["Alpha 2", "Zeta", "alpha 10", "alpha 10"] {
             model.moveSelection(by: 1)
             #expect(model.selection == (try fixture.id(name)))
         }

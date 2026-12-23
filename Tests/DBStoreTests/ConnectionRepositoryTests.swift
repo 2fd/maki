@@ -128,6 +128,17 @@ import Testing
         #expect(authorizer.requests.count == 1)
     }
 
+    @Test func reorderingMovesOnlyTheOnesItNames() async throws {
+        let repository = repository()
+        var ids: [String: UUID] = [:]
+        for name in ["A", "x", "B", "y", "C"] { ids[name] = try await repository.add(makeConnection(name)).id }
+        let order = try ["C", "A", "B"].map { try #require(ids[$0]) }
+        // One that was deleted meanwhile, and one twice, change nothing.
+        try await repository.reorder(order + [UUID(), order[0]])
+        #expect(repository.all.map(\.name) == ["C", "x", "A", "y", "B"])
+        #expect(try await stored() == repository.all)
+    }
+
     @Test func aNewConnectionWithWriteAccessNeedsTheUser() async throws {
         let repository = repository()
         await #expect(throws: ConnectionRepositoryError.accessNotAuthorized) { try await repository.add(makeConnection(access: .readWrite)) }

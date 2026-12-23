@@ -3,6 +3,7 @@ import DBCore
 import DBStore
 import Foundation
 import Observation
+import SwiftUI
 
 /// The connections window (CON-1, CON-7): search, selection, and everything that can be done with a connection.
 ///
@@ -32,6 +33,9 @@ public final class ConnectionsModel {
     var failure: String?
     /// A short confirmation that disappears by itself.
     private(set) var notice: String?
+
+    /// A new order that is not saved yet.
+    private var moved: (group: String?, ids: [ConnectionConfig.ID])?
 
     @ObservationIgnored let repository: ConnectionRepository
     @ObservationIgnored private let sessions: any SessionProviding
@@ -63,12 +67,12 @@ public final class ConnectionsModel {
 
     // MARK: List
 
-    /// Connections that match the search, by group and name. Those without a group go first.
+    /// Connections that match the search, by group, in the order that the user gave them. Those without a group go first.
     var sections: [Section] {
         let words = searchText.split(whereSeparator: \.isWhitespace)
         let matches = repository.all.filter { connection in words.allSatisfy { connection.matches($0) } }
         return Dictionary(grouping: matches, by: \.group)
-            .map { Section(group: $0, connections: $1.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) }
+            .map { group, connections in Section(group: group, connections: moved?.group == group ? connections.sorted(like: moved?.ids ?? []) : connections) }
             .sorted { first, second in
                 guard let firstGroup = first.group, let secondGroup = second.group else { return first.group == nil && second.group != nil }
                 return firstGroup.localizedStandardCompare(secondGroup) == .orderedAscending
@@ -96,6 +100,22 @@ public final class ConnectionsModel {
     private func selectVisible() {
         let visible = sections.flatMap(\.connections).map(\.id)
         if selection.map({ !visible.contains($0) }) ?? true { selection = visible.first }
+    }
+
+    /// Part of a group does not say where the rest goes.
+    var canReorder: Bool { searchText.allSatisfy(\.isWhitespace) }
+
+    /// The user dropped rows of a group in another place of it.
+    @discardableResult
+    func move(_ rows: IndexSet, to destination: Int, in section: Section) -> Task<Void, Never> {
+        var ids = section.connections.map(\.id)
+        ids.move(fromOffsets: rows, toOffset: destination)
+        // The list has to change now: without this, the row would go back to its place until the order is saved.
+        moved = (section.group, ids)
+        return Task {
+            await perform { try await repository.reorder(ids) }
+            if moved?.ids == ids { moved = nil }
+        }
     }
 
     // MARK: Actions
@@ -225,6 +245,13 @@ public final class ConnectionsModel {
             try? await Task.sleep(for: .seconds(4))
             if !Task.isCancelled { notice = nil }
         }
+    }
+}
+
+private extension [ConnectionConfig] {
+    func sorted(like ids: [ConnectionConfig.ID]) -> [ConnectionConfig] {
+        let positions = Dictionary(ids.enumerated().map { ($1, $0) }) { first, _ in first }
+        return sorted { positions[$0.id, default: .max] < positions[$1.id, default: .max] }
     }
 }
 
