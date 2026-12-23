@@ -12,10 +12,11 @@
 #   --adhoc             sign without a certificate
 #   CODESIGN_IDENTITY   certificate name or hash. Without it, one of the team that signed the app in /Applications or dist, or of the
 #                       only team there is; with several teams the build stops and lists them. Developer ID Application goes first.
+#   CODESIGN_TEAM       team to sign with, for whoever has certificates of several. It wins over the team of the app that is there.
 #   BUILDER             swiftpm (default) or swiftc (scripts/dev.sh, for sandboxes where SwiftPM cannot run)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-usage() { sed -n '2,15p' "$0"; exit 2; }
+usage() { sed -n '2,16p' "$0"; exit 2; }
 fail()  { echo "error: $*" >&2; exit 1; }
 . scripts/signing.sh
 
@@ -39,7 +40,7 @@ if [[ $ADHOC -eq 0 ]]; then
     [[ -n "$PREVIOUS_TEAM" ]] || PREVIOUS_TEAM="$(team_of_app "$app" "$BUNDLE_ID")"
   done
   IDENTITY="${CODESIGN_IDENTITY:-}"
-  if [[ -z "$IDENTITY" ]]; then IDENTITY="$(choose_certificate "$PREVIOUS_TEAM")"; fi
+  if [[ -z "$IDENTITY" ]]; then IDENTITY="$(choose_certificate "${CODESIGN_TEAM:-$PREVIOUS_TEAM}")"; fi
 fi
 
 echo "Building $NAME $VERSION ($COMMIT)"

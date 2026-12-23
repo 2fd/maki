@@ -31,12 +31,12 @@ choose_certificate() { # team of the app that is already there, or nothing
 Manage Certificates > + > Apple Development, or pass --adhoc (macOS will ask for your password after every rebuild)."
   if [[ -n "$previous" ]]; then
     chosen="$(awk -F'\t' -v team="$previous" '$2 == team' <<<"$found")"
-    [[ -n "$chosen" ]] || fail "the app that you have was signed by team $previous, and there is no valid certificate of that team.
-macOS would ask for your password again. To change the team, set CODESIGN_IDENTITY to one of these:
+    [[ -n "$chosen" ]] || fail "there is no valid certificate of team $previous, which signs this app. With another one, macOS would ask for your
+password again. To change the team, set CODESIGN_TEAM to one of these:
 $(sed 's/^/  /' <<<"$found")"
     found="$chosen"
   elif [[ "$(cut -f2 <<<"$found" | sort -u | wc -l)" -gt 1 ]]; then
-    fail "there are certificates of more than one team. Set CODESIGN_IDENTITY to the one of the app:
+    fail "there are certificates of more than one team. Set CODESIGN_TEAM to the one of the app:
 $(sed 's/^/  /' <<<"$found")"
   fi
   for type in "Developer ID Application" "Apple Development"; do

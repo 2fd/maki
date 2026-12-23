@@ -16,7 +16,7 @@ make restart    # compila, cierra la que esté abierta y abre la nueva (también
 
 Con `CHANNEL=prod` hacen lo mismo con Maki, que es una app separada. `restart` la cierra como ⌘Q: si hay cambios sin guardar te pregunta, y si no la dejás cerrar no reemplaza nada. Si la compilación falla, la app abierta queda como estaba. También están `make quit`, `make test` y `make clean`.
 
-Con un certificado, macOS reconoce cada versión nueva y no vuelve a pedir el password del Keychain. Sin certificado, el script se detiene. Con `ADHOC=1` compila igual, pero macOS vuelve a pedir el password después de cada build. Si tenés certificados de varios equipos y ninguna app instalada, elegí uno con `CODESIGN_IDENTITY`.
+Con un certificado, macOS reconoce cada versión nueva y no vuelve a pedir el password del Keychain. Sin certificado, el script se detiene. Con `ADHOC=1` compila igual, pero macOS vuelve a pedir el password después de cada build. El equipo de Apple que firma está en el `Makefile`; para usar otro, `make build CODESIGN_TEAM=<equipo>`.
 
 ## Conexiones
 

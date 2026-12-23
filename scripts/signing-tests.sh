@@ -39,7 +39,7 @@ certificate employer "Developer ID Application" "Employer Inc (EMPLOYER01)" EMPL
 check "two teams and no app stop the build" "error: there are certificates of more than one team.*$personal*PERSONAL01*$employer*EMPLOYER01*" "$(choice "")"
 check "with an app its team wins, whatever the order" "$release" "$(choice PERSONAL01)"
 check "also when it only has Apple Development" "$employer" "$(choice EMPLOYER01)"
-check "another team never takes the place of the first" "error: the app that you have was signed by team GONE000001*CODESIGN_IDENTITY*" "$(choice GONE000001)"
+check "another team never takes the place of the first" "error: there is no valid certificate of team GONE000001*CODESIGN_TEAM*" "$(choice GONE000001)"
 
 reset
 certificate first "Apple Development" "Ada (PERSON0001)" PERSONAL01
@@ -59,4 +59,6 @@ export -f security codesign; export WORK
 status() { local code=0; env "$@" BUILDER=none scripts/build-app.sh prod >"$WORK/output" 2>&1 || code=$?; echo "$code"; }
 check "build-app.sh stops before building" "1" "$(status CODESIGN_IDENTITY=)"
 check "build-app.sh takes the one it is told" "2" "$(status CODESIGN_IDENTITY="$second")"
+check "build-app.sh takes the team it is told" "2" "$(status CODESIGN_IDENTITY= CODESIGN_TEAM=COMPANY001)"
+check "build-app.sh does not sign with another team" "1" "$(status CODESIGN_IDENTITY= CODESIGN_TEAM=GONE000001)"
 exit $failures

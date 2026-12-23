@@ -2,13 +2,15 @@
 CHANNEL ?= nightly
 # swiftc builds through scripts/dev.sh, and swiftpm through `swift build`.
 BUILDER ?= swiftc
+# The Apple team that signs. Always the same one: for the Keychain, the build of another team is another app.
+CODESIGN_TEAM ?= 489WB5L6KD
 # ADHOC=1 signs without a certificate: macOS asks for the password of the Keychain after each build.
 ADHOC ?=
 
 .PHONY: build open restart reset quit test clean
 
 build:
-	BUILDER=$(BUILDER) scripts/build-app.sh $(CHANNEL) $(if $(ADHOC),--adhoc)
+	BUILDER=$(BUILDER) CODESIGN_TEAM=$(CODESIGN_TEAM) scripts/build-app.sh $(CHANNEL) $(if $(ADHOC),--adhoc)
 
 # Opens the last build, or brings the app to the front if it is already open.
 open:
