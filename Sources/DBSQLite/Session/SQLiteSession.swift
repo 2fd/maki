@@ -93,6 +93,11 @@ actor SQLiteSession: DatabaseSession {
         return .server(reason: "SQLite has the file open only to read, and refuses every statement that does more than that.")
     }
 
+    /// The file has no users: what counts is whether this one can write in it.
+    nonisolated func userAccess() async throws -> UserAccess? {
+        file.isReadOnly || file.isImmutable || Darwin.access(file.path, W_OK) != 0 ? .readOnly : .readWrite
+    }
+
     nonisolated func ping() async throws { try await leavingWhenStuck { try await self.perform { try $0.checkFile() } } }
     nonisolated func cancel() async { interruption.cancel() }
 

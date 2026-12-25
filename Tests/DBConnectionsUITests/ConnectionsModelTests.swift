@@ -107,6 +107,21 @@ struct ConnectionsModelTests {
         #expect(fixture.repository.all.filter { $0.id != id } == others)
     }
 
+    /// WIN-10
+    @Test func agentsThatLogInAsAReadOnlyUserLoseTheirWriteAccess() async throws {
+        let fixture = try await Fixture([makeConnection("Shop", access: .readWrite), makeConnection("Blog", access: .readWrite)])
+        let id = try fixture.id("Shop"), seen = try #require(fixture.repository.connection(id))
+        await fixture.model.limitAgents(of: seen)
+        #expect(fixture.repository.connection(id)?.agentAccess == .readOnly)
+        #expect(fixture.repository.connection(try fixture.id("Blog"))?.agentAccess == .readWrite)
+        // The window saw another user than the one that the connection has now.
+        await fixture.model.setAgentAccess(.readWrite, of: id)
+        var old = seen
+        old.username = "somebody_else"
+        await fixture.model.limitAgents(of: old)
+        #expect(fixture.repository.connection(id)?.agentAccess == .readWrite)
+    }
+
     @Test func theMenuChangesTheSafeMode() async throws {
         let fixture = try await Fixture([makeConnection("Shop")])
         let id = try fixture.id("Shop"), before = try #require(fixture.repository.connection(id))

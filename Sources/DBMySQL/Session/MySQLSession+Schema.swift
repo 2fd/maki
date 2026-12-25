@@ -14,7 +14,7 @@ extension MySQLSession {
     private func schemaExpression(_ schema: String?) throws -> String { try schema.map(SQLDialect.mysql.textLiteral) ?? "DATABASE()" }
 
     /// `body` for calls that only read the catalog.
-    private func reading<Value: Sendable>(_ body: () async throws -> Value) async throws -> Value {
+    func reading<Value: Sendable>(_ body: () async throws -> Value) async throws -> Value {
         try await exclusively {
             try await ensureConnected()
             return try await body()
@@ -67,8 +67,13 @@ extension MySQLSession {
             let primaryKey = Set(indexes.first(where: \.isPrimary)?.columns ?? [])
             for index in columns.indices { columns[index].isPrimaryKey = primaryKey.contains(columns[index].name) }
             return ObjectStructure(ref: object, columns: columns, indexes: indexes, foreignKeys: try await foreignKeys(of: object),
-                                   ddl: try await ddl(of: object))
+                                   ddl: try await ddl(of: object), privileges: object.kind.isEditable ? try await privileges(on: object) : nil)
         }
+    }
+
+    /// Name and list. Empty when the server does not say.
+    func columnPrivileges(on object: ObjectRef) async throws -> [ResultRow] {
+        do { return try await rows("SELECT COLUMN_NAME, PRIVILEGES FROM information_schema.COLUMNS WHERE \(try isTable(object))") } catch DBError.server { return [] }
     }
 
     /// `isPrimaryKey` says whether the server marks the column `PRI`, which also covers a unique key that stands in for the primary one.

@@ -121,6 +121,7 @@ class RemoteSession: DatabaseSession, @unchecked Sendable {
     var isAlive: Bool { get async { !server.journal.contains("closed") } }
     var readOnlyGuarantee: ReadOnlyGuarantee { get async { .server(reason: "The stub refuses changes.") } }
     var chargesForReading: Bool { get async { engine == .mongodb } }
+    func userAccess() async throws -> UserAccess? { engine == .mongodb ? .readOnly : nil }
 
     func execute(_ text: String, options: ExecuteOptions) async throws -> [ResultSet] { try await server.execute(text) }
     func cancel() async {}

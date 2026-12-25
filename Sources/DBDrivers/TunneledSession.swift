@@ -128,6 +128,7 @@ actor TunneledSession<Session: DatabaseSession>: DatabaseSession {
     var serverInfo: ServerInfo { get async { await link.session.serverInfo } }
     var readOnlyGuarantee: ReadOnlyGuarantee { get async { await link.session.readOnlyGuarantee } }
     var chargesForReading: Bool { get async { await link.session.chargesForReading } }
+    func userAccess() async throws -> UserAccess? { try await run { try await $0.userAccess() } }
     var currentDatabase: String? { get async { await link.session.currentDatabase } }
     var isAlive: Bool {
         get async {

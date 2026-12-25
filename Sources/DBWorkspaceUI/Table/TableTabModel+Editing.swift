@@ -13,6 +13,7 @@ extension TableTabModel {
                 : "The key of this row is not known yet. Refresh the table to edit it.")
         }
         let column = staged.columns[cell.column]
+        guard canEdit(column.name, in: cell.row) else { throw DBError.unsupported("The server does not let this user change “\(column.name)”.") }
         let value: DBValue
         switch input {
         case .text(let text):
@@ -50,7 +51,7 @@ extension TableTabModel {
     }
 
     func deleteRows(_ rows: IndexSet) {
-        let rows = rows.filteredIndexSet(includeInteger: staged.isIdentified)
+        let rows = rows.filteredIndexSet { staged.isIdentified($0) && canDelete($0) }
         guard isEditable, rows.contains(where: { staged.status(of: $0) != .deleted }) else { return }
         drafts.reset()
         stage(rows.count == 1 ? "Delete \(rowNoun.singular)" : "Delete \(rows.count) \(rowNoun.plural)") { $0.delete(rows) }
@@ -132,7 +133,7 @@ extension TableTabModel {
         let fields = staged.columns.enumerated().map { index, column in
             let cell = GridCell(row: row, column: index)
             let isEdited = staged.isEdited(cell)
-            return InspectedField(index: index, column: column, value: index < values.count ? values[index] : .null, isEditable: isWritable && known.contains(column.name),
+            return InspectedField(index: index, column: column, value: index < values.count ? values[index] : .null, isEditable: isWritable && known.contains(column.name) && canEdit(column.name, in: row),
                                   isEdited: isEdited, isServerDefault: !holdsDocuments && status == .inserted && !isEdited, isAbsent: document.map { $0[column.name] == nil } ?? false)
         }
         return InspectedRow(number: content.firstRowNumber + row, status: status, fields: fields)

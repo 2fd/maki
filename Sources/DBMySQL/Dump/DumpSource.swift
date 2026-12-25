@@ -154,11 +154,12 @@ struct DumpSource {
         if isMariaDB {
             // Without a role, the second one is an error.
             guard let own = try await lines("SHOW GRANTS") else { return nil }
-            return Grants(own + (try await lines("SHOW GRANTS FOR CURRENT_ROLE") ?? []))
+            let role = try await lines("SHOW GRANTS FOR CURRENT_ROLE")
+            return Grants(own + (role ?? []), activeRoles: role == nil ? 0 : 1)
         }
         // MySQL 5.7 has no roles.
         if let roles = try await attempt("SELECT CURRENT_ROLE()")?.rows.first?.first?.text, Self.isListOfRoles(roles),
-           let all = try await lines("SHOW GRANTS FOR CURRENT_USER() USING \(roles)") { return Grants(all) }
+           let all = try await lines("SHOW GRANTS FOR CURRENT_USER() USING \(roles)") { return Grants(all, activeRoles: roles.count { $0 == "," } + 1) }
         return try await lines("SHOW GRANTS").flatMap { Grants($0) }
     }
 

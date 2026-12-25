@@ -17,6 +17,7 @@ actor DemoMongoSession: DemoSession {
 
     var serverInfo: ServerInfo { .demo(engine) }
     var currentDatabase: String? { database }
+    func userAccess() -> UserAccess? { .readWrite }
 
     func execute(_ text: String, options: ExecuteOptions) async throws -> [ResultSet] {
         try await link.send(.execute, timeout: options.timeout)

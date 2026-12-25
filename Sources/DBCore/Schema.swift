@@ -112,12 +112,16 @@ public struct ObjectStructure: Sendable, Hashable {
     public var indexes: [IndexInfo]
     public var foreignKeys: [ForeignKeyInfo]
     public var ddl: String?
-    public init(ref: ObjectRef, columns: [ColumnInfo], indexes: [IndexInfo] = [], foreignKeys: [ForeignKeyInfo] = [], ddl: String? = nil) {
+    /// `nil` when nobody knows. Only interactive sessions ask.
+    public var privileges: TablePrivileges?
+    public init(ref: ObjectRef, columns: [ColumnInfo], indexes: [IndexInfo] = [], foreignKeys: [ForeignKeyInfo] = [], ddl: String? = nil,
+                privileges: TablePrivileges? = nil) {
         self.ref = ref
         self.columns = columns
         self.indexes = indexes
         self.foreignKeys = foreignKeys
         self.ddl = ddl
+        self.privileges = privileges
     }
 
     /// Columns that identify one row: the primary key, else a full unique index over non-null columns.

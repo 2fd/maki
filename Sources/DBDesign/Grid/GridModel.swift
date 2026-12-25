@@ -10,6 +10,8 @@ public struct GridColumn: Sendable, Hashable {
     public var isPrimaryKey: Bool
     public var isNullable: Bool
     public var isEditable: Bool
+    /// Its value can only be written in a row that is not saved yet.
+    public var isFixedInOldRows = false
 
     public init(name: String, typeName: String = "", kind: ValueKind = .other, isPrimaryKey: Bool = false, isNullable: Bool = true, isEditable: Bool = false) {
         self.name = name
@@ -23,9 +25,10 @@ public struct GridColumn: Sendable, Hashable {
     /// A read-only column of a query result.
     public init(_ column: ResultColumn) { self.init(name: column.name, typeName: column.typeName, kind: column.kind) }
 
-    public init(_ column: ColumnInfo, isEditable: Bool) {
+    public init(_ column: ColumnInfo, isEditable: Bool, isFixedInOldRows: Bool = false) {
         self.init(name: column.name, typeName: column.typeName, kind: column.kind, isPrimaryKey: column.isPrimaryKey,
                   isNullable: column.isNullable, isEditable: isEditable)
+        self.isFixedInOldRows = isFixedInOldRows
     }
 }
 

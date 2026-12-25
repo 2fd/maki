@@ -24,7 +24,7 @@ final class SchemaCatalog {
     private var everything = Loadable<[ObjectInfo]>()
     /// The one that the connection names, to start in it.
     @ObservationIgnored var usualSchema: @MainActor () -> String? = { nil }
-    /// What the last window of this connection knew, to show it until the server answers (WIN-8). It is asked once.
+    /// What the last window of this connection knew, to show it until the server answers (WIN-9). It is asked once.
     @ObservationIgnored var stored: (@MainActor () async -> SchemaSnapshot?)?
     @ObservationIgnored var store: @MainActor (SchemaSnapshot) async -> Void = { _ in }
     /// The objects are the stored ones: the server has not confirmed them.

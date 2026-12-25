@@ -36,6 +36,7 @@ actor D1Session: RemoteSession {
     // MARK: State
 
     var isAlive: Bool { !isClosed }
+    func userAccess() async throws -> UserAccess? { try await perform { [service] in try await D1Access.ask(service, timeout: .seconds(30)) } }
     func ping() async throws { _ = try await perform { [service, purpose] in try await service.run([D1Statement(own: "SELECT 1")], mayWrite: false, readsOnly: purpose.isReadOnly) } }
     /// Only this side stops waiting: D1 goes on.
     func cancel() { for stop in calls.values { stop() } }

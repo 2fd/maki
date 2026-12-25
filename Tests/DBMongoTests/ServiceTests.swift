@@ -174,6 +174,29 @@ struct ServiceTests {
         #expect(await session.readOnlyGuarantee == .unchecked)
     }
 
+    // MARK: What the user can do (WIN-10)
+
+    @Test func theWindowKnowsWhatTheUserCanDo() async throws {
+        let shop: MongoDocument = ["resource": ["db": "shop", "collection": "users"], "actions": ["find", "insert"]]
+        let everywhere: MongoDocument = ["resource": ["db": "", "collection": ""], "actions": ["find", "insert", "update", "remove", "createUser"]]
+        let none = TablePrivileges(canInsert: false, canUpdate: false, canDelete: false)
+        let cases: [(MongoDocument?, UserAccess?, TablePrivileges?)] = [
+            (Self.status([.document(Self.reads)]), .readOnly, none),
+            (Self.status([.document(Self.reads), .document(shop)]), .readWrite, TablePrivileges(canInsert: true, canUpdate: false, canDelete: false)),
+            (Self.status([.document(Self.reads), ["resource": ["db": "blog", "collection": ""], "actions": ["insert"]]]), .readWrite, none),
+            (Self.status([.document(everywhere)]), .administrator, TablePrivileges(canInsert: true, canUpdate: true, canDelete: true)),
+            (Self.status([["resource": ["anyResource": true], "actions": ["anyAction"]]]), .administrator, TablePrivileges(canInsert: true, canUpdate: true, canDelete: true)),
+            (Self.status([]), nil, nil), (nil, nil, nil),
+        ]
+        for (index, (status, access, table)) in cases.enumerated() {
+            let database = FakeDatabase(user: .init())
+            await database.configure { $0.authentication = status }
+            let session = try await connect(try await database.start(), host: "db.example.com", user: .init())
+            #expect(try await session.userAccess() == access, "\(index)")
+            #expect(try await session.privileges(on: "users", in: "shop") == table, "\(index)")
+        }
+    }
+
     /// A server without access control has no user, and an empty list of privileges.
     @Test func withoutAUserNothingIsProven() async throws {
         let database = FakeDatabase()

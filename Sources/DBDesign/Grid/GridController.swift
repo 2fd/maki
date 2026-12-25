@@ -345,6 +345,7 @@ final class GridController: NSObject {
 
     func canEdit(_ cell: GridCell) -> Bool {
         input.actions.commit != nil && content.rows.indices.contains(cell.row) && content.columns[cell.column].isEditable && content.rowStatus[cell.row] != .deleted
+            && (!content.columns[cell.column].isFixedInOldRows || content.rowStatus[cell.row] == .inserted)
     }
 
     func canSetNull(_ cell: GridCell) -> Bool { canEdit(cell) && content.columns[cell.column].isNullable }

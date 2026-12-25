@@ -301,6 +301,7 @@ final class TableTabModel {
         case .servers, .file, .d1, .libSQL: break
         }
         guard object.kind.isEditable else { return .kind(object.kind) }
+        if context.link.access == .readOnly || structure.value?.privileges?.isReadOnly == true { return .permissions }
         guard structure.value != nil else { return structure.failure.map { .structureUnavailable($0.message) } }
         return staged.identity.isEmpty && page != nil ? .noIdentity : nil
     }
@@ -355,7 +356,10 @@ final class TableTabModel {
         let isEditable = canEditCells
         let known = Set((structure.value?.columns ?? []).map(\.name))
         content = GridContent(
-            loadID: loadID, columns: staged.columns.map { GridColumn($0, isEditable: isEditable && known.contains($0.name)) }, rows: staged.shownRows,
+            loadID: loadID, columns: staged.columns.map { column in
+                let canEdit = isEditable && known.contains(column.name), canUpdate = canUpdate(column.name)
+                return GridColumn(column, isEditable: canEdit && (canUpdate || canInsert), isFixedInOldRows: !canUpdate)
+            }, rows: staged.shownRows,
             rowStatus: staged.rowStatus, editedCells: staged.editedCells, firstRowNumber: (page?.request.offset ?? 0) + 1)
     }
 
@@ -365,7 +369,7 @@ final class TableTabModel {
 
     /// The only selected row, if it has a document that can change.
     var editableDocument: Int? {
-        guard selection.rows.count == 1, let row = selection.rows.first, staged.status(of: row) != .deleted, staged.isIdentified(row), staged.document(row) != nil else { return nil }
+        guard selection.rows.count == 1, let row = selection.rows.first, staged.status(of: row) != .deleted, canChange(row), staged.isIdentified(row), staged.document(row) != nil else { return nil }
         return row
     }
 

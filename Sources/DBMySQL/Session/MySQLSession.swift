@@ -29,6 +29,8 @@ public actor MySQLSession: DatabaseSession {
     private var pendingNotices: [String] = []
     /// Columns of browsed tables, to type filter values. Emptied when anything may have changed them.
     var columnCache: [ObjectRef: [ColumnInfo]] = [:]
+    /// What the user can do, as that connection said it.
+    var knownGrants: (link: ObjectIdentifier, grants: Grants?)?
     var hasTimeLimit = true
     var currentTimeLimit: Duration?
     /// Bytes of the largest message that the server takes (`max_allowed_packet`), when it says so.

@@ -41,6 +41,48 @@ enum UserPrivileges: Sendable, Hashable {
         self = isEmpty ? .unknown : .onlyReads
     }
 
+    /// What the reply of `connectionStatus` says for people.
+    static func access(_ reply: MongoDocument) -> UserAccess? {
+        switch UserPrivileges(connectionStatus: reply) {
+        case .onlyReads: .readOnly
+        case .more: privileges(reply).contains { $0.covers(nil) && !$0.actions.isDisjoint(with: ["createUser", "anyAction"]) } ? .administrator : .readWrite
+        case .unauthenticated, .unknown: nil
+        }
+    }
+
+    /// `nil` when the reply does not say what the user can do.
+    static func table(_ name: String, in database: String, _ reply: MongoDocument) -> TablePrivileges? {
+        switch UserPrivileges(connectionStatus: reply) {
+        case .unauthenticated, .unknown: return nil
+        case .onlyReads: return TablePrivileges(canInsert: false, canUpdate: false, canDelete: false)
+        case .more:
+            let actions = privileges(reply).filter { $0.covers((database, name)) }.reduce(into: Set<String>()) { $0.formUnion($1.actions) }
+            func allow(_ action: String) -> Bool { actions.contains(action) || actions.contains("anyAction") }
+            return TablePrivileges(canInsert: allow("insert"), canUpdate: allow("update"), canDelete: allow("remove"))
+        }
+    }
+
+    private struct Privilege {
+        var database: String?, collection: String?, isAnywhere: Bool
+        var actions: Set<String>
+
+        /// An empty name is any. `nil` asks for all of them: https://www.mongodb.com/docs/manual/reference/resource-document/
+        func covers(_ place: (database: String, collection: String)?) -> Bool {
+            if isAnywhere { return true }
+            guard let database, let collection else { return false }
+            guard let place else { return database.isEmpty }
+            return (database.isEmpty || database == place.database) && (collection.isEmpty || collection == place.collection)
+        }
+    }
+
+    private static func privileges(_ reply: MongoDocument) -> [Privilege] {
+        (reply["authInfo"]?.documentValue?["authenticatedUserPrivileges"]?.arrayValue ?? []).compactMap { value in
+            guard let privilege = value.documentValue, let resource = privilege["resource"]?.documentValue else { return nil }
+            return Privilege(database: resource["db"]?.stringValue, collection: resource["collection"]?.stringValue, isAnywhere: resource["anyResource"] == .bool(true),
+                             actions: Set((privilege["actions"]?.arrayValue ?? []).compactMap(\.stringValue)))
+        }
+    }
+
     var guarantee: ReadOnlyGuarantee {
         switch self {
         case .onlyReads: .server(reason: "The server lets this user read, and nothing else. The app checked it when it connected.")

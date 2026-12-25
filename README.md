@@ -57,6 +57,8 @@ La app siempre revisa cada sentencia. Además, el servidor la rechaza por su cue
 
 PlanetScale para MySQL, como cualquier Vitess, no confirma que una transacción sea de solo lectura. Por eso ahí no corren ni los agentes con `Read-only` ni el modo seguro `Read-only`. PlanetScale para PostgreSQL no tiene ese límite.
 
+Al abrir una conexión, la app pregunta qué puede hacer el usuario y lo muestra junto al entorno. Si solo puede leer, no pide confirmar escrituras, y los agentes que entran con ese usuario quedan en `Read-only`.
+
 La ventana de aprobación dice cuál es el caso, y lo da por hecho solo cuando la app lo comprobó. Para no depender de tu propio login, cargá uno aparte para agentes en el formulario de la conexión. Si en D1 una lectura llega a cambiar datos, la app pausa el acceso de todos los agentes y te avisa.
 
 ## Conectar un agente

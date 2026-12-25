@@ -17,6 +17,8 @@ protocol TabHost: AnyObject {
     func keyChanged(_ mutation: KeyMutation)
     /// A restore ended, well or badly. Returns how many tables were not read again because of changes that are not saved.
     func restored(into database: String, of connection: ConnectionConfig) -> Int
+    /// The server said what the user can do.
+    func accessChanged()
     /// Its content is the one on screen.
     func isInFront(_ tab: any TabModel) -> Bool
 }
@@ -63,11 +65,28 @@ final class WorkspaceContext {
         queries = SavedQueryList(store: services.savedQueries, connection: connection)
         history = HistoryList(store: services.history, connectionID: connection.id)
         catalog.usualSchema = { [weak self] in if case .bigQuery(let place)? = self?.connection.endpoint { place.dataset } else { nil } }
+        link.onAccess = { [weak self] in
+            self?.limitAgents()
+            self?.host?.accessChanged()
+        }
         // The keys are not in the catalog, and nobody keeps them.
         if let schemas = services.schemas, !connection.engine.isKeyValue {
             catalog.stored = { [weak self] in if let self { await schemas.snapshot(of: self.connection) } else { nil } }
             catalog.store = { [weak self] in if let self { await schemas.save($0, of: self.connection) } }
         }
+    }
+
+    // MARK: What the user can do
+
+    /// The safe mode in use (QRY-5). A user that the server only lets read has nothing to confirm. The settings stay as they are, for the day
+    /// when that user can write.
+    var safeMode: SafeMode { link.access == .readOnly && connection.safeMode == .confirmWrites ? .off : connection.safeMode }
+
+    /// Agents that log in as this user cannot write either. If the server let them later, it would be without anybody deciding it.
+    private func limitAgents() {
+        // Another database can have other permissions, and the agents start where the connection says.
+        guard link.access == .readOnly, link.database == link.startingDatabase, connection.agentAccess == .readWrite, connection.agentCredentials == nil else { return }
+        services.limitAgents?(connection)
     }
 
     /// Takes the edited settings that are safe with tables open: how the connection looks and what is allowed, and who logs in if it is
@@ -81,6 +100,7 @@ final class WorkspaceContext {
             taken.takeLogin(of: old)
         }
         move(to: taken)
+        limitAgents()
         return isSamePlace
     }
 

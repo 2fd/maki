@@ -197,6 +197,53 @@ struct RealServerTests {
         }
     }
 
+    /// It makes roles, so it only does something with a user that can.
+    @Test func saysWhatTheUserCanDo() async throws {
+        try await RealServer.withSchema { owner, schema in
+            let reader = "\(schema)_r", writer = "\(schema)_w", member = "\(schema)_m", password = UUID().uuidString
+            guard let superuser = try? await owner.execute("SELECT rolsuper FROM pg_roles WHERE rolname = current_user", options: .init()).first?.rows, superuser == [[.bool(true)]] else { return }
+            #expect(try await owner.userAccess() == .administrator)
+            let clean = "DROP OWNED BY \(reader), \(writer), \(member); DROP ROLE \(member); DROP ROLE \(reader); DROP ROLE \(writer)"
+            _ = try await owner.execute("""
+                CREATE TABLE \(schema).t (id int PRIMARY KEY, name text, note text); CREATE TABLE \(schema).log (id int PRIMARY KEY);
+                CREATE ROLE \(reader) LOGIN PASSWORD '\(password)'; CREATE ROLE \(writer) LOGIN PASSWORD '\(password)'; CREATE ROLE \(member) LOGIN NOINHERIT PASSWORD '\(password)';
+                GRANT USAGE ON SCHEMA \(schema) TO \(reader), \(writer), \(member); GRANT SELECT ON ALL TABLES IN SCHEMA \(schema) TO \(reader), \(writer), \(member);
+                GRANT UPDATE (note) ON \(schema).t TO \(writer); GRANT INSERT ON \(schema).log TO \(writer); GRANT \(writer) TO \(member);
+                """, options: .init())
+            func check(_ role: String, _ body: (PostgresSession) async throws -> Void) async throws {
+                let session = try await RealServer.connect { ($0.username, $0.password) = (role, password) }
+                try await body(session)
+                await session.close()
+            }
+            let table = ObjectRef(schema: schema, name: "t"), log = ObjectRef(schema: schema, name: "log")
+            do {
+                try await check(reader) { session in
+                    // Before PostgreSQL 15 everybody can create tables in the schema public.
+                    let isOpen = try await session.execute("SELECT has_schema_privilege('public', 'CREATE')", options: .init()).first?.rows == [[.bool(true)]]
+                    let access = try await session.userAccess(), privileges = try await session.describe(table).privileges
+                    #expect(access == (isOpen ? .readWrite : .readOnly))
+                    #expect(privileges == TablePrivileges(canInsert: false, canUpdate: false, canDelete: false))
+                }
+                try await check(writer) { session in
+                    let access = try await session.userAccess(), ofTable = try await session.describe(table).privileges, ofLog = try await session.describe(log).privileges
+                    #expect(access == .readWrite)
+                    #expect(ofTable == TablePrivileges(canInsert: false, canUpdate: true, canDelete: false, fixedColumns: ["id", "name"]))
+                    #expect(ofLog == TablePrivileges(canInsert: true, canUpdate: false, canDelete: false))
+                }
+                // It only reads until it runs SET ROLE.
+                try await check(member) { session in
+                    let access = try await session.userAccess()
+                    #expect(access != .readOnly)
+                }
+                #expect(try await owner.describe(table).privileges == TablePrivileges(canInsert: true, canUpdate: true, canDelete: true))
+            } catch {
+                _ = try? await owner.execute(clean, options: .init())
+                throw error
+            }
+            _ = try await owner.execute(clean, options: .init())
+        }
+    }
+
     @Test func reportsErrorsAndRefusesClientCopies() async throws {
         let session = try await RealServer.connect()
         let text = "SELECT 1; SELECT '👍', nope"

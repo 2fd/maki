@@ -17,6 +17,7 @@ actor LibSQLSession: RemoteSession {
     nonisolated let purpose: SessionPurpose
     nonisolated let server: HranaServer
     nonisolated let dialect: Dialect
+    private nonisolated let isStandard: Bool
     let serverInfo: ServerInfo
     let readOnlyGuarantee: ReadOnlyGuarantee
 
@@ -51,12 +52,13 @@ actor LibSQLSession: RemoteSession {
 
     private init(_ server: HranaServer, _ purpose: SessionPurpose, _ found: LibSQLAccess, _ patience: Patience) {
         (self.server, self.purpose, self.patience) = (server, purpose, patience)
-        (dialect, serverInfo, readOnlyGuarantee) = (found.dialect, found.info, found.guarantee)
+        (dialect, serverInfo, readOnlyGuarantee, isStandard) = (found.dialect, found.info, found.guarantee, found.isStandard)
     }
 
     // MARK: State
 
     var isAlive: Bool { !isClosed }
+    nonisolated func userAccess() async throws -> UserAccess? { try await LibSQLAccess.access(server, dialect, isStandard: isStandard) }
     func ping() async throws { _ = try await read(["SELECT 1"]) }
     nonisolated func cancel() async { line.cancel() }
 

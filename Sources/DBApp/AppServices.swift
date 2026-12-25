@@ -81,7 +81,7 @@ final class AppServices {
         let dumps = DumpService(sessions: sessions), copies = PrivateCopies(folder: surroundings.folder.appending(path: "restores", directoryHint: .isDirectory))
         let workspaces = Workspaces(services: WorkspaceServices(
             provider: sessions, settings: settings, history: history, savedQueries: savedQueries, drafts: drafts, schemas: schemas, saveLocation: surroundings.panels.saveLocation,
-            transfers: TransferServices(dumps: dumps, copies: copies, files: surroundings.panels.restoreFiles, close: OpenDatabases.close), editConnection: editor.edit))
+            transfers: TransferServices(dumps: dumps, copies: copies, files: surroundings.panels.restoreFiles, close: OpenDatabases.close), editConnection: editor.edit, limitAgents: editor.limitAgents))
 
         let connections = ConnectionsModel(repository: repository, sessions: sessions) { connection in
             workspaces.open(connection)
@@ -204,7 +204,7 @@ final class AppServices {
     }
 }
 
-/// Opens the form of a connection from its workspace. The workspaces exist before the model of the connections window.
+/// Edits a connection from its workspace. The workspaces exist before the model of the connections window.
 @MainActor
 private final class ConnectionEditor {
     weak var connections: ConnectionsModel?
@@ -216,6 +216,8 @@ private final class ConnectionEditor {
         windows.show(.connections)
         connections?.edit(id)
     }
+
+    func limitAgents(of connection: ConnectionConfig) { Task { await connections?.limitAgents(of: connection) } }
 }
 
 // `DBAgent` and `DBWorkspaceUI` do not know each other. The names of the modules say that this is on purpose.

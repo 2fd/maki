@@ -21,7 +21,7 @@ public struct SchemaSnapshot: Codable, Equatable, Sendable {
     }
 }
 
-/// Keeps the last schema of each connection on the disk, encrypted with a key that is in the vault (WIN-8).
+/// Keeps the last schema of each connection on the disk, encrypted with a key that is in the vault (WIN-9).
 ///
 /// It is only a copy of what the server says, so nothing here fails: without the key there is no cache, and what the key does not
 /// open is deleted.

@@ -64,10 +64,10 @@ extension TableTabModel: TabModel {
         case .discardChanges: return !staged.isEmpty || !drafts.isEmpty
         case .export: return page != nil
         case .copy(let format): return showsRows && !selection.rows.isEmpty && format.exportFormat(engine: context.connection.engine, object: object) != nil
-        case .addRow: return showsRows && isEditable
+        case .addRow: return showsRows && isEditable && canInsert
         case .edit: return showsRows && holdsDocuments && isEditable && editableDocument != nil
-        case .duplicateRows: return showsRows && isEditable && !selection.rows.isEmpty
-        case .deleteRows: return showsRows && isEditable && selection.rows.contains { staged.status(of: $0) != .deleted }
+        case .duplicateRows: return showsRows && isEditable && canInsert && !selection.rows.isEmpty
+        case .deleteRows: return showsRows && isEditable && selection.rows.contains { staged.status(of: $0) != .deleted && canDelete($0) }
         case .restoreRows: return showsRows && isEditable && selection.rows.contains { staged.status(of: $0) == .deleted }
         case .filterByValue: return showsRows && focusedCell != nil
         case .showData: return face != .data

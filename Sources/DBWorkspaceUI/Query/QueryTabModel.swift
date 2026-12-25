@@ -101,6 +101,8 @@ final class QueryTabModel {
     /// The database of its session, which `USE` can change.
     var database: String? { link.database ?? context.link.database }
     var isInAnotherDatabase: Bool { context.link.database.map { $0 != database } ?? false }
+    /// The one in use. What the user can do was asked for the database of the window.
+    var safeMode: SafeMode { isInAnotherDatabase ? context.connection.safeMode : context.safeMode }
 
     /// The window went to another database, and the queries go with it.
     func databaseChanged() {
@@ -145,11 +147,11 @@ final class QueryTabModel {
             let database = database
             var run = await check(statements)
             guard !Task.isCancelled else { return phase = .idle }
-            guard run.mode == context.connection.safeMode else { return prepare(statements) }
+            guard run.mode == safeMode else { return prepare(statements) }
             let cost = run.mistake == nil ? await cost(of: run, in: database) : nil
             if let cost { run = run.priced(cost) }
             guard !Task.isCancelled else { return phase = .idle }
-            guard run.mode == context.connection.safeMode else { return prepare(statements) }
+            guard run.mode == safeMode else { return prepare(statements) }
             if let mistake = run.mistake {
                 phase = .idle
                 return refuse(run, because: mistake)
@@ -169,7 +171,7 @@ final class QueryTabModel {
     }
 
     private func check(_ statements: [QueryStatement]) async -> CheckedRun {
-        await CheckedRun.check(statements, engine: context.connection.engine, mode: context.connection.safeMode, canEndTransaction: waitsForSettings && hasOpenTransaction)
+        await CheckedRun.check(statements, engine: context.connection.engine, mode: safeMode, canEndTransaction: waitsForSettings && hasOpenTransaction)
     }
 
     /// Before the question, so that there is only one.
@@ -200,7 +202,7 @@ final class QueryTabModel {
         guard let confirmation, phase == .idle else { return }
         self.confirmation = nil
         // The rules changed while the question was open.
-        guard confirmation.run.mode == context.connection.safeMode else { return prepare(confirmation.run.statements) }
+        guard confirmation.run.mode == safeMode else { return prepare(confirmation.run.statements) }
         if let rerun = confirmation.rerun {
             guard let result = results.first(where: { $0.id == rerun.result }) else { return }
             return runAgain(result, limit: rerun.limit)
@@ -225,7 +227,7 @@ final class QueryTabModel {
             // The rest counts on what the first part left in the session, such as a variable or a transaction. And after the user edits
             // the connection, the session may belong to another server, or the rules may be others.
             if index > 0 {
-                guard await link.isOpen(sessionNumber: session), run.mode == context.connection.safeMode else {
+                guard await link.isOpen(sessionNumber: session), run.mode == safeMode else {
                     result.fail(Failure("The connection dropped or was edited, so the run ended here. This statement was not sent."))
                     break
                 }

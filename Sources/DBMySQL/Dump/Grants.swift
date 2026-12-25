@@ -14,14 +14,18 @@ struct Grants {
     }
 
     private var lines: [Line] = []
+    /// What everything together lets the user do, in all the server. `nil` when there may be more than the lines say.
+    private(set) var access: UserAccess?
 
     /// Real accounts have much less.
     private static let maximumLines = 10_000, maximumLength = 1 << 16
 
     /// `nil` when there are too many to read them all: one of the last ones can take back what the first ones give.
-    init?(_ texts: [String]) {
+    /// - Parameter activeRoles: how many roles the lines count.
+    init?(_ texts: [String], activeRoles: Int = 0) {
         guard texts.count <= Self.maximumLines, texts.allSatisfy({ $0.utf8.count <= Self.maximumLength }) else { return nil }
         lines = texts.compactMap(Self.parse)
+        access = Self.access(texts, activeRoles: activeRoles)
     }
 
     /// Whether one of `privileges` covers the whole database or, with `table`, that table.
@@ -41,6 +45,42 @@ struct Grants {
     /// Whether it covers every database.
     func allowEverywhere(_ privilege: String) -> Bool {
         lines.contains { !$0.isRevoke && $0.database == nil && !$0.privileges.isDisjoint(with: [privilege, "ALL", "ALL PRIVILEGES"]) }
+    }
+
+    // MARK: In all the server
+
+    /// They change nothing that others can see. Any other one, also of a server that this app does not know, counts as a change.
+    private static let readPrivileges: Set = [
+        "USAGE", "SELECT", "SHOW VIEW", "SHOW DATABASES", "PROCESS", "REFERENCES", "LOCK TABLES", "CREATE TEMPORARY TABLES", "REPLICATION CLIENT", "REPLICATION SLAVE",
+        "BINLOG MONITOR", "REPLICA MONITOR", "SLAVE MONITOR", "SHOW CREATE ROUTINE",
+    ]
+    private static let administration: Set = ["ALL", "ALL PRIVILEGES", "SUPER", "CREATE USER"]
+
+    private static func access(_ texts: [String], activeRoles: Int) -> UserAccess? {
+        var access = UserAccess.readOnly, roles = 0, hasPrivileges = false
+        for text in texts {
+            let tokens = SQLLexer.tokenize(text, dialect: .mysql).filter { !$0.isTrivia }
+            guard tokens.first?.keyword == "GRANT" else { continue }
+            guard let on = tokens.firstIndex(where: { $0.keyword == "ON" }) else {
+                // `` GRANT `reader`@`%`,`writer`@`%` TO `ana`@`%` ``
+                roles += tokens.prefix { $0.keyword != "TO" }.count { $0.isSymbol(",") } + 1
+                continue
+            }
+            hasPrivileges = true
+            // Without the columns, which go between parentheses.
+            var depth = 0, names = [""]
+            for token in tokens[1..<on] {
+                if token.isSymbol("(") { depth += 1 } else if token.isSymbol(")") { depth -= 1 } else if depth == 0 {
+                    if token.isSymbol(",") { names.append("") } else { names[names.count - 1] += (names[names.count - 1].isEmpty ? "" : " ") + (token.keyword ?? "?") }
+                }
+            }
+            let isEverywhere = tokens.count > on + 3 && tokens[on + 1].isSymbol("*") && tokens[on + 3].isSymbol("*")
+            if isEverywhere, !administration.isDisjoint(with: names) { return .administrator }
+            if !readPrivileges.isSuperset(of: names) { access = .readWrite }
+        }
+        guard hasPrivileges else { return nil }
+        // Another role is one SET ROLE away.
+        return access == .readOnly && roles > activeRoles ? nil : access
     }
 
     /// `` GRANT SELECT, SHOW VIEW ON `shop`.* TO `ana`@`%` ``. `nil` for roles, routines and what is granted column by column.

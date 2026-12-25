@@ -102,12 +102,13 @@ struct SessionTests {
         #expect(server.journal.contains("mutated"))
     }
 
-    /// Both have an answer by default, so forgetting them would only show as “nobody checked it” and “cost unknown” (BQ-2, D14).
+    /// They have an answer by default, so forgetting them would only show as “nobody checked it” and “cost unknown” (BQ-2, D14).
     @Test func whatTheDriverSaysOfItselfReachesTheApp() async throws {
         let server = RemoteServer(), registry = registry(server)
         let session = try await registry.openSession(for: makeConnection(engine: .mongodb), purpose: .agent(readOnly: true))
         #expect(await session.readOnlyGuarantee == .server(reason: "The stub refuses changes."))
         #expect(await session.chargesForReading)
+        #expect(try await session.userAccess() == .readOnly)
         #expect(session as? any QueryEstimating == nil)
         let project = makeService(.bigQuery(BigQueryProject(project: "acme"))), warehouse = try await registry.openSession(for: project, purpose: .agent(readOnly: true))
         #expect(try await (warehouse as? any QueryEstimating)?.estimate("SELECT 1") == RemoteWarehouse.estimate)

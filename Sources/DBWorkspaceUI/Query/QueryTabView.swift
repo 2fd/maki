@@ -78,8 +78,8 @@ private struct QueryBar: View {
 
     private var notes: some View {
         HStack(spacing: Spacing.medium) {
-            if query.context.connection.safeMode != .off || query.isInAnotherDatabase || query.hasOpenTransaction || query.waitsForSettings { Hairline(axis: .vertical).frame(height: 14) }
-            switch query.context.connection.safeMode {
+            if query.safeMode != .off || query.isInAnotherDatabase || query.hasOpenTransaction || query.waitsForSettings { Hairline(axis: .vertical).frame(height: 14) }
+            switch query.safeMode {
             case .off: EmptyView()
             case .confirmWrites: note("Asks before writes", symbol: "hand.raised", help: "The safe mode of this connection asks before every statement that changes something.")
             case .readOnly: note("Read-only connection", symbol: "lock", help: SafeMode.readOnlyExplanation(for: query.context.connection.engine, guarantee: query.link.guarantee ?? query.context.link.guarantee))

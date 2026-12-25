@@ -25,6 +25,8 @@ final class SessionLink {
     private(set) var server: ServerInfo?
     /// Who stops the changes, when the session is read-only (D14). `nil` until it is open.
     private(set) var guarantee: ReadOnlyGuarantee?
+    /// What the server lets the user do in `database` (WIN-10). `nil` until it says it, and when it does not. Only for a link with `onAccess`.
+    private(set) var access: UserAccess?
     /// The last session said that reading has a price, which the connection does not tell by itself (ATL-3).
     private(set) var chargesForReading = false
     /// Database (or Redis database number) in use. A new session goes back to it.
@@ -45,6 +47,10 @@ final class SessionLink {
     /// Hears that the remembered database is gone, and then the session goes on where the connection starts. Without it the call fails
     /// instead: a statement must never run in another database than the one that its tab shows.
     @ObservationIgnored var onLostDatabase: (@MainActor (String) -> Void)?
+
+    /// Hears each answer about `access`.
+    @ObservationIgnored var onAccess: (@MainActor () -> Void)?
+    @ObservationIgnored private var lastAccessQuestion = 0
 
     /// While it is true, the database cannot change.
     var isWriting: Bool { writes > 0 }
@@ -82,7 +88,10 @@ final class SessionLink {
             let value = try await body(session)
             // The text of the user may have changed it, as `USE` does.
             // But not if the connection was edited meanwhile: that name belongs to the old one.
-            if let current = await session.currentDatabase, self.session === session { database = current }
+            if let current = await session.currentDatabase, self.session === session, current != database {
+                database = current
+                askForAccess()
+            }
             return value
         } catch {
             switch error {
@@ -103,6 +112,7 @@ final class SessionLink {
         guard !isWriting else { throw DBError.unsupported("Changes are being saved. Wait until it finishes.") }
         try await read { try await $0.useDatabase(name) }
         database = name
+        askForAccess()
     }
 
     /// Goes to the database of the window, if it can: a statement on its way or an open transaction keep the session where it is.
@@ -130,6 +140,19 @@ final class SessionLink {
     /// The session that is open is no good for the edited connection.
     func needsNewSession(for new: ConnectionConfig) -> Bool { (session != nil || opening != nil) && !new.canUseSession(of: config) }
 
+    /// In some servers each database has its own permissions. Nobody waits for the answer.
+    private func askForAccess() {
+        access = nil
+        lastAccessQuestion += 1
+        guard onAccess != nil, let session else { return }
+        Task { [weak self, number = lastAccessQuestion] in
+            let found = try? await session.userAccess()
+            guard let self, number == lastAccessQuestion, self.session === session else { return }
+            access = found
+            onAccess?()
+        }
+    }
+
     /// Drops the session. The next call opens another one.
     func disconnect() {
         opening?.cancel()
@@ -137,6 +160,7 @@ final class SessionLink {
         if let session { Task { await session.close() } }
         (session, guarantee) = (nil, nil)
         status = .disconnected
+        askForAccess()
     }
 
     /// For good: later calls fail.
@@ -185,6 +209,7 @@ final class SessionLink {
             (server, guarantee, chargesForReading, database) = (opened.server, opened.guarantee, opened.chargesForReading, opened.database)
             if asked == nil || opened.lostDatabase != nil { startingDatabase = opened.database }
             status = .connected(opened.server)
+            askForAccess()
             if let name = opened.lostDatabase { onLostDatabase?(name) }
             return opened.session
         } catch {

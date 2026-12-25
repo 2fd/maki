@@ -25,7 +25,7 @@ struct WorkspaceToolbar: ToolbarContent {
     }
 }
 
-/// Which connection this is, in place of the title of the window: name, environment and state, with the address below.
+/// Which connection this is, in place of the title of the window: name, environment, permissions and state, with the address below.
 struct ConnectionHeading: View {
     @Environment(WorkspaceModel.self) private var workspace
     let addressWidth: CGFloat
@@ -39,6 +39,7 @@ struct ConnectionHeading: View {
             HStack(spacing: Spacing.small) {
                 Text(connection.name).font(.headline).lineLimit(1)
                 EnvironmentBadge(connection.environment)
+                AccessBadge()
                 ConnectionStatusMenu()
             }
             .fixedSize()
@@ -49,6 +50,58 @@ struct ConnectionHeading: View {
             }
         }
         .padding(.horizontal, Spacing.xSmall)
+    }
+}
+
+/// What the server lets the user do (WIN-10). Nothing until it says it.
+struct AccessBadge: View {
+    @Environment(WorkspaceModel.self) private var workspace
+
+    var body: some View {
+        if let access = workspace.link.access {
+            StatusPill(access.title, tone: access.tone, symbol: access.symbol)
+                .help(help(access))
+                .accessibilityLabel("Permissions: \(access.title)")
+        }
+    }
+
+    private func help(_ access: UserAccess) -> String {
+        guard access == .readOnly, workspace.connection.safeMode == .confirmWrites else { return access.explanation }
+        return "\(access.explanation) So the safe mode is off."
+    }
+}
+
+extension UserAccess {
+    var title: String {
+        switch self {
+        case .readOnly: "Read-only"
+        case .readWrite: "Read & write"
+        case .administrator: "Admin"
+        }
+    }
+
+    fileprivate var symbol: String {
+        switch self {
+        case .readOnly: "eye"
+        case .readWrite: "pencil"
+        case .administrator: "key"
+        }
+    }
+
+    fileprivate var tone: Tone {
+        switch self {
+        case .readOnly: .info
+        case .readWrite: .neutral
+        case .administrator: .warning
+        }
+    }
+
+    fileprivate var explanation: String {
+        switch self {
+        case .readOnly: "The server lets this user read, and nothing else."
+        case .readWrite: "The server lets this user change data or create objects, at least in some places."
+        case .administrator: "This user can change everything in the server, also what other users can do."
+        }
     }
 }
 

@@ -34,6 +34,8 @@ public protocol DatabaseSession: AnyObject, Sendable {
     /// Reading has a price, so the app reads nothing that nobody asked for (ATL-3). Only for what the connection does not say by itself: see
     /// `ServiceKind.chargesForReading`.
     var chargesForReading: Bool { get async }
+    /// What the user can do in the current database. `nil` when the server does not say it.
+    func userAccess() async throws -> UserAccess?
     /// Database (or Redis database number) in use.
     var currentDatabase: String? { get async }
 
@@ -70,6 +72,7 @@ public protocol DatabaseSession: AnyObject, Sendable {
 extension DatabaseSession {
     public var readOnlyGuarantee: ReadOnlyGuarantee { get async { .unchecked } }
     public var chargesForReading: Bool { get async { false } }
+    public func userAccess() async throws -> UserAccess? { nil }
 }
 
 /// Implemented by Redis and Memcached sessions.

@@ -54,6 +54,15 @@ import Testing
         }
     }
 
+    @Test func theWindowKnowsWhatTheTokenCanDo() async throws {
+        let d1 = try await FakeD1()
+        #expect(try await d1.connect(.interactive(readOnly: false), token: FakeD1.reader).userAccess() == .readOnly)
+        let writer = try await d1.connect(.interactive(readOnly: false))
+        #expect(try await writer.userAccess() == .readWrite)
+        d1.change { $0.importAnswer = (500, "{}") }
+        #expect(try await writer.userAccess() == nil)
+    }
+
     // MARK: Reading
 
     @Test func showsWhatAStatementGives() async throws {

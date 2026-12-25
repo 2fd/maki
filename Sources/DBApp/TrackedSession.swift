@@ -86,9 +86,10 @@ final class TrackedSession<Base: DatabaseSession>: DatabaseSession {
     var engine: Engine { base.engine }
     var purpose: SessionPurpose { base.purpose }
     var serverInfo: ServerInfo { get async { await base.serverInfo } }
-    // The protocol has an answer of its own for these two, so nothing else would notice that they are missing here.
+    // The protocol has an answer of its own for these three, so nothing else would notice that they are missing here.
     var readOnlyGuarantee: ReadOnlyGuarantee { get async { await base.readOnlyGuarantee } }
     var chargesForReading: Bool { get async { await base.chargesForReading } }
+    func userAccess() async throws -> UserAccess? { try await run { try await $0.userAccess() } }
     var currentDatabase: String? { get async { await base.currentDatabase } }
     var isAlive: Bool { get async { await base.isAlive } }
 

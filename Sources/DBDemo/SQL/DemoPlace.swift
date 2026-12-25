@@ -41,6 +41,12 @@ struct DemoPlace: Sendable {
         }
     }
 
+    /// By the names of the users of `DemoData`.
+    static func access(of config: ConnectionConfig) -> UserAccess? {
+        guard config.serviceKind != .bigquery else { return nil }
+        return ["shop_readonly", "reporting", "analyst"].contains(config.username) ? .readOnly : config.username == "root" ? .administrator : .readWrite
+    }
+
     /// Without what this service does not say.
     func result(_ result: ResultSet) -> ResultSet {
         var result = result

@@ -140,6 +140,16 @@ public final class ConnectionsModel {
     /// An open window of the connection follows it at once.
     public func setSafeMode(_ mode: SafeMode, of id: ConnectionConfig.ID) async { await change(id) { $0.safeMode = mode } }
 
+    /// The server only lets the user of `connection` read, so the agents that log in as that user stop having write access. It changes nothing if the
+    /// connection was edited meanwhile and is not that one any more.
+    public func limitAgents(of connection: ConnectionConfig) async {
+        func isConcerned(_ current: ConnectionConfig) -> Bool {
+            current.agentAccess == .readWrite && current.agentCredentials == nil && current.isSameTarget(as: connection) && current.hasSameLogin(as: connection)
+        }
+        guard let current = repository.connection(connection.id), isConcerned(current) else { return }
+        await change(connection.id) { $0.agentAccess = .readOnly }
+    }
+
     /// Asks the user first.
     public func delete(_ id: ConnectionConfig.ID) { question = repository.connection(id).map(Question.delete) }
 

@@ -77,6 +77,9 @@ final class FakeSaveLocation: SaveLocationChooser {
 @MainActor
 final class FakeSettingsWindow { var opened: [UUID] = [] }
 
+@MainActor
+final class FakeLimits { var connections: [ConnectionConfig] = [] }
+
 /// A folder that disappears with the value.
 final class TemporaryFolder: Sendable {
     let url: URL
@@ -103,6 +106,9 @@ final class Fixture {
     /// The connections whose settings were opened.
     var edited: [UUID] { settingsWindow.opened }
     private let settingsWindow = FakeSettingsWindow()
+    /// The connections whose agents should not write.
+    var limited: [ConnectionConfig] { limits.connections }
+    private let limits = FakeLimits()
     let history: HistoryStore
     let savedQueries: SavedQueriesStore
     let drafts: DraftStore
@@ -134,7 +140,7 @@ final class Fixture {
         savedQueries = SavedQueriesStore(url: database)
         drafts = DraftStore(folder: folder.url.appending(path: "drafts", directoryHint: .isDirectory))
         services = WorkspaceServices(provider: server, settings: settings, history: history, savedQueries: savedQueries, drafts: drafts, schemas: schemas, clipboard: clipboard, saveLocation: saveLocation,
-                                     transfers: TransferServices(dumps: dumps, copies: copies, files: files) { [finder] in finder.revealed.append($0) }) { [settingsWindow] in settingsWindow.opened.append($0) }
+                                     transfers: TransferServices(dumps: dumps, copies: copies, files: files) { [finder] in finder.revealed.append($0) }, editConnection: { [settingsWindow] in settingsWindow.opened.append($0) }, limitAgents: { [limits] in limits.connections.append($0) })
         workspace = WorkspaceModel(connection: config, services: services)
         // One group for each change, as one event does in the app.
         undo.groupsByEvent = false

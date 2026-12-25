@@ -5,7 +5,7 @@ import Synchronization
 
 /// Calls that a test can hold or break.
 enum Operation: Hashable, Sendable {
-    case open, listDatabases, useDatabase, listSchemas, listObjects, describe, browse, count, preview, apply, execute, estimate, scanKeys, readKey, mutate
+    case open, listDatabases, useDatabase, listSchemas, listObjects, describe, browse, count, preview, apply, execute, estimate, scanKeys, readKey, mutate, access
 }
 
 struct Executed: Sendable, Equatable {
@@ -78,6 +78,8 @@ final class FakeServer: SessionProviding {
         var estimates: [String: QueryEstimate] = [:]
         var estimated: [String] = []
         var guarantee = ReadOnlyGuarantee.unchecked
+        /// By database.
+        var access: [String: UserAccess] = [:]
         var chargesForReading = false
         /// Of every browse.
         var rowsRead: Int?
@@ -175,6 +177,12 @@ actor FakeSession: QueryEstimating {
     }
 
     func drop() { isAlive = false }
+
+    func userAccess() async throws -> UserAccess? {
+        guard server.state.withLock({ !$0.access.isEmpty }) else { return nil }
+        try await enter(.access)
+        return server.state.withLock { $0.access[database ?? ""] }
+    }
 
     private func enter(_ operation: Operation) async throws {
         guard isAlive else { throw DBError.connection("The connection dropped.") }

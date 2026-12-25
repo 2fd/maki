@@ -7,6 +7,8 @@ struct LibSQLAccess: Sendable {
     let dialect: LibSQLSession.Dialect
     let info: ServerInfo
     let guarantee: ReadOnlyGuarantee
+    /// It is `sqld`, and not another program that speaks like it.
+    let isStandard: Bool
 
     static func connect(_ server: HranaServer, purpose: SessionPurpose, timeout: Duration) async throws -> LibSQLAccess {
         do {
@@ -37,7 +39,8 @@ struct LibSQLAccess: Sendable {
         let isStandard = program?.hasPrefix("sqld ") == true
         let version = isStandard ? program?.split(separator: " ").dropFirst().first.map(String.init) : nil
         let info = ServerInfo(product: server.address.isCloud ? "Turso" : "libSQL", version: (version ?? library).printable(limit: 40))
-        return LibSQLAccess(dialect: dialect, info: info, guarantee: purpose.isReadOnly ? try await guarantee(server, dialect, isStandard: isStandard) : .unchecked)
+        return LibSQLAccess(dialect: dialect, info: info, guarantee: purpose.isReadOnly ? try await guarantee(server, dialect, isStandard: isStandard) : .unchecked,
+                            isStandard: isStandard)
     }
 
     // MARK: Who stops the changes
@@ -54,17 +57,30 @@ struct LibSQLAccess: Sendable {
             return .app(reason: server.tokenSaysReadOnly == true ? "This app blocks changes. The token says that it only reads, but nobody could check it."
                 : "This app blocks changes. Give agents a token that only reads: “turso db tokens create <database> --read-only”.")
         }
+        switch try await ask(server) {
+        case .readOnly: return .server(reason: "The server refuses changes: the token can read, and it was refused for what needs more than that.")
+        case .readWrite, .administrator: return .app(reason: "This app blocks changes, but the token could make them. With a token that only reads, the server refuses them too.")
+        case nil: return .app(reason: "This app blocks changes. It could not check whether the token can make them.")
+        }
+    }
+
+    /// Only for `sqld`.
+    private static func ask(_ server: HranaServer) async throws -> UserAccess? {
         do {
             let answer = try await server.pipeline([.execute(harmlessChange), .close], baton: nil, at: server.address, timeout: .seconds(60)).responses[0]
-            guard answer.error == nil else { return .app(reason: "This app blocks changes. It could not check whether the token can make them.") }
-            return .app(reason: "This app blocks changes, but the token could make them. With a token that only reads, the server refuses them too.")
+            return answer.error == nil ? .readWrite : nil
         } catch let failure as HranaFailure {
-            if case .server(let error) = failure.error, failure.kind == .refused, error.isForbidden {
-                return .server(reason: "The server refuses changes: the token can read, and it was refused for what needs more than that.")
-            }
+            if case .server(let error) = failure.error, failure.kind == .refused, error.isForbidden { return .readOnly }
             if failure.error == .cancelled { throw failure }
-            return .app(reason: "This app blocks changes. It could not check whether the token can make them.")
+            return nil
         }
+    }
+
+    /// For what the app shows. Turso signs the token, so what it says of itself is enough for that, but it is not a guarantee (D14).
+    static func access(_ server: HranaServer, _ dialect: LibSQLSession.Dialect, isStandard: Bool) async throws -> UserAccess? {
+        guard dialect == .streams else { return nil }
+        guard isStandard else { return server.tokenSaysReadOnly.map { $0 ? .readOnly : .readWrite } }
+        do { return try await ask(server) } catch let failure as HranaFailure { throw failure.error }
     }
 }
 

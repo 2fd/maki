@@ -4,7 +4,7 @@ import Foundation
 import Testing
 @testable import DBWorkspaceUI
 
-/// What a window shows before the server answers (WIN-8).
+/// What a window shows before the server answers (WIN-9).
 @MainActor
 struct StoredSchemaTests {
     private let id = UUID(), folder = TemporaryFolder(), vault = ConnectionVault(backend: InMemoryVaultBackend())

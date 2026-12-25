@@ -115,6 +115,15 @@ import Testing
         #expect(session.readOnlyGuarantee == .unchecked)
     }
 
+    @Test func theWindowKnowsWhetherItCanWriteInTheFile() async throws {
+        #expect(try await open(path, .interactive(readOnly: false)).userAccess() == .readWrite)
+        #expect(try await open(path, isReadOnly: true).userAccess() == .readOnly)
+        // The safe mode is a choice of the user, and says nothing about the file.
+        #expect(try await open(path, .interactive(readOnly: true)).userAccess() == .readWrite)
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: path)
+        #expect(try await open(path, .interactive(readOnly: true)).userAccess() == .readOnly)
+    }
+
     /// Another app changes the schema all the time: SQLite prepares the statement and the virtual tables again, with the rules on.
     @Test func theRulesHoldWhenTheSchemaChangesMeanwhile() async throws {
         let session = try await open(path, .agent(readOnly: true))

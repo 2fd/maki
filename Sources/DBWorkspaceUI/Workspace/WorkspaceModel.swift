@@ -290,6 +290,7 @@ extension WorkspaceModel: TabHost {
     func keep(_ tab: any TabModel) { tabs.first { $0.model === tab }?.pin() }
     func reveal(_ tab: any TabModel) { selectTab(tabs.first { $0.model === tab }?.id ?? selectedTabID) }
     func isInFront(_ tab: any TabModel) -> Bool { selectedTab?.model === tab }
+    func accessChanged() { for tab in tabs { if case .table(let table) = tab.content { table.connectionChanged() } } }
 
     func draftsChanged() {
         // While the user types, once in a while is enough.

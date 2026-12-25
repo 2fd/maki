@@ -55,7 +55,7 @@ extension PostgresSession {
             let foreignKeys = try await session.foreignKeys(of: relation)
             let ddl = try await session.definition(&relation)
             return ObjectStructure(ref: relation.ref, columns: relation.columns.map(\.info), indexes: relation.indexes.map(\.info),
-                                   foreignKeys: foreignKeys, ddl: ddl)
+                                   foreignKeys: foreignKeys, ddl: ddl, privileges: relation.ref.kind.isEditable ? try await session.privileges(on: relation.oid) : nil)
         }
     }
 
@@ -195,7 +195,7 @@ extension PostgresSession {
     }
 
     /// Reads from the catalog. Read-only sessions do not need a transaction for it: the text has nothing from the user but names.
-    private func catalog(_ query: String) async throws -> [CatalogRow] { try await catalog([query])[0] }
+    func catalog(_ query: String) async throws -> [CatalogRow] { try await catalog([query])[0] }
 
     /// One answer for each query, in a single round trip.
     private func catalog(_ queries: [String]) async throws -> [[CatalogRow]] {

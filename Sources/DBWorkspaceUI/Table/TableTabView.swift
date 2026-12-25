@@ -56,6 +56,13 @@ private struct TableBar: View {
                     .lineLimit(1)
                     .help(blocker.explanation)
                     .accessibilityHint(blocker.explanation)
+            } else if let missing = table.missingPrivileges, table.face != .structure {
+                Label(missing, systemImage: "lock.open.trianglebadge.exclamationmark")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.textSecondary)
+                    .lineLimit(1)
+                    .help("The server does not let this user do it.")
+                    .accessibilityHint("The server does not let this user do it.")
             }
             Spacer(minLength: 0)
             if table.face != .structure {
@@ -130,7 +137,7 @@ private struct TableRows: View {
             EmptyState("No \(table.rowNoun.plural) on this page", symbol: "tablecells", actionTitle: "Go to the first page") { workspace.perform(.firstPage) }
         } else if table.request.filter != .none {
             EmptyState("No matching \(table.rowNoun.plural)", message: "The filter leaves out everything.", symbol: "line.3.horizontal.decrease", actionTitle: "Clear filter", action: table.clearFilter)
-        } else if table.isEditable {
+        } else if table.canPerform(.addRow) {
             EmptyState("No \(table.rowNoun.plural)", message: "This \(table.object.kind.noun) is empty.", symbol: table.symbol, actionTitle: workspace.title(of: .addRow)) { workspace.perform(.addRow) }
         } else {
             EmptyState("No \(table.rowNoun.plural)", message: "This \(table.object.kind.noun) is empty.", symbol: table.symbol)

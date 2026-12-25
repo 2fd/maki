@@ -5,6 +5,7 @@ actor DemoSQLSession: DemoSession {
     nonisolated let purpose: SessionPurpose
     nonisolated let link: DemoLink
     private let place: DemoPlace
+    private let access: UserAccess?
     private let server: DemoServer<DemoDatabase>
     private var database: String
 
@@ -14,11 +15,13 @@ actor DemoSQLSession: DemoSession {
         self.link = link
         self.server = server
         place = DemoPlace(config, purpose)
+        access = DemoPlace.access(of: config)
         database = server.home
     }
 
     var serverInfo: ServerInfo { place.serverInfo }
     var readOnlyGuarantee: ReadOnlyGuarantee { purpose.isReadOnly ? place.guarantee : .unchecked }
+    func userAccess() -> UserAccess? { access }
     var currentDatabase: String? { place.hasDatabases ? database : nil }
 
     func execute(_ text: String, options: ExecuteOptions) async throws -> [ResultSet] {

@@ -89,6 +89,12 @@ import Testing
         #expect(try await libSQL.connect(token: FakeLibSQL.full).readOnlyGuarantee == .unchecked)
     }
 
+    @Test func theWindowKnowsWhatTheTokenCanDo() async throws {
+        let libSQL = try await FakeLibSQL(rules: .init(token: FakeLibSQL.full))
+        #expect(try await libSQL.connect(token: FakeLibSQL.reader).userAccess() == .readOnly)
+        #expect(try await libSQL.connect(token: FakeLibSQL.full).userAccess() == .readWrite)
+    }
+
     // MARK: Reading
 
     @Test func readsInsideOfATransactionThatIsUndone() async throws {

@@ -76,7 +76,8 @@ extension MongoSession {
             }
         }
         return ObjectStructure(ref: ObjectRef(name: name, kind: shape.kind == .view ? .view : .collection), columns: fields.columns,
-                               indexes: shape.knownIndexes.compactMap(IndexInfo.init), ddl: shape.definition)
+                               indexes: shape.knownIndexes.compactMap(IndexInfo.init), ddl: shape.definition,
+                               privileges: shape.kind == .view ? nil : try await privileges(on: name, in: database))
     }
 
     private static func sample(of name: String) -> MongoDocument {
