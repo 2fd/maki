@@ -140,6 +140,7 @@ Disposición: barra lateral a la izquierda, tabs y contenido al centro, inspecto
 - **WIN-5** Open Quickly (⌘⇧O): búsqueda difusa de tablas, vistas, bases y queries guardadas. ⌘K cambia de base.
 - **WIN-6** Inspector: la fila seleccionada como formulario vertical, con visor de JSON, texto largo y binario (hex).
 - **WIN-7** Barra de estado: filas, tiempo, página, cambios pendientes, versión del servidor.
+- **WIN-8** Al abrir una ventana, la barra lateral muestra enseguida el último esquema usado y sus objetos, mientras se carga la lista nueva. Es un cache por conexión, cifrado en disco (AES-GCM) con una clave guardada en el vault del Keychain. Si falta la clave o no abre un archivo, se borra todo el cache; si el Keychain no responde, no se usa ni se borra. No se usa si cambió el servidor, la base o el usuario, y se borra con la conexión. Solo guarda la base en la que empieza la conexión. Redis y Memcached no lo tienen.
 - **WIN-8** Atajos y menús nativos para todo; modo claro y oscuro; VoiceOver en controles; estados vacíos, de carga y de error en cada panel.
 
 ### Datos

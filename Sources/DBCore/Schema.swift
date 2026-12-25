@@ -27,7 +27,7 @@ public struct ObjectRef: Sendable, Hashable, Identifiable, Codable {
     public var qualifiedName: String { schema.map { "\($0).\(name)" } ?? name }
 }
 
-public struct ObjectInfo: Sendable, Hashable, Identifiable {
+public struct ObjectInfo: Sendable, Hashable, Identifiable, Codable {
     public var ref: ObjectRef
     /// Planner or metadata estimate; never an exact count.
     public var estimatedRows: Int?

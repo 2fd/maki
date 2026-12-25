@@ -117,13 +117,13 @@ final class Fixture {
         try self.init(server, rowsPerPage: rowsPerPage, connection: ConnectionConfig(name: name, engine: service.engine, hosts: hosts, password: "s3cret-token", environment: environment, color: .teal, safeMode: safeMode, service: service, limits: limits))
     }
 
-    convenience init(_ server: FakeServer = FakeServer(), engine: Engine = .postgres, safeMode: SafeMode = .off, environment: ConnectionEnvironment = .local, rowsPerPage: Int = 500, database name: String? = "shop", folder: TemporaryFolder = TemporaryFolder(), id: UUID = UUID()) throws {
-        try self.init(server, rowsPerPage: rowsPerPage, folder: folder, connection: ConnectionConfig(
+    convenience init(_ server: FakeServer = FakeServer(), engine: Engine = .postgres, safeMode: SafeMode = .off, environment: ConnectionEnvironment = .local, rowsPerPage: Int = 500, database name: String? = "shop", folder: TemporaryFolder = TemporaryFolder(), id: UUID = UUID(), schemas: SchemaCache? = nil) throws {
+        try self.init(server, rowsPerPage: rowsPerPage, folder: folder, schemas: schemas, connection: ConnectionConfig(
             id: id, name: "Shop", engine: engine, hosts: [HostPort(host: "db.example.com", port: engine.defaultPort ?? 0)], username: "app", password: "s3cret-pass", database: name,
             environment: environment, color: .teal, safeMode: safeMode))
     }
 
-    init(_ server: FakeServer, rowsPerPage: Int, folder: TemporaryFolder = TemporaryFolder(), connection config: ConnectionConfig) throws {
+    init(_ server: FakeServer, rowsPerPage: Int, folder: TemporaryFolder = TemporaryFolder(), schemas: SchemaCache? = nil, connection config: ConnectionConfig) throws {
         self.folder = folder
         self.server = server
         let defaults = UserDefaults(suiteName: suite) ?? .standard
@@ -133,7 +133,7 @@ final class Fixture {
         history = HistoryStore(url: database)
         savedQueries = SavedQueriesStore(url: database)
         drafts = DraftStore(folder: folder.url.appending(path: "drafts", directoryHint: .isDirectory))
-        services = WorkspaceServices(provider: server, settings: settings, history: history, savedQueries: savedQueries, drafts: drafts, clipboard: clipboard, saveLocation: saveLocation,
+        services = WorkspaceServices(provider: server, settings: settings, history: history, savedQueries: savedQueries, drafts: drafts, schemas: schemas, clipboard: clipboard, saveLocation: saveLocation,
                                      transfers: TransferServices(dumps: dumps, copies: copies, files: files) { [finder] in finder.revealed.append($0) }) { [settingsWindow] in settingsWindow.opened.append($0) }
         workspace = WorkspaceModel(connection: config, services: services)
         // One group for each change, as one event does in the app.

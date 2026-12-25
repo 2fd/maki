@@ -1,4 +1,5 @@
 import DBCore
+import DBStore
 import Foundation
 import Observation
 
@@ -23,6 +24,11 @@ final class SchemaCatalog {
     private var everything = Loadable<[ObjectInfo]>()
     /// The one that the connection names, to start in it.
     @ObservationIgnored var usualSchema: @MainActor () -> String? = { nil }
+    /// What the last window of this connection knew, to show it until the server answers (WIN-8). It is asked once.
+    @ObservationIgnored var stored: (@MainActor () async -> SchemaSnapshot?)?
+    @ObservationIgnored var store: @MainActor (SchemaSnapshot) async -> Void = { _ in }
+    /// The objects are the stored ones: the server has not confirmed them.
+    @ObservationIgnored private var isFromLastTime = false
     /// Somebody asked before the list of schemas arrived.
     @ObservationIgnored private var isElsewhereWanted = false
     @ObservationIgnored private var structures: [ObjectRef: ObjectStructure] = [:]
@@ -127,7 +133,18 @@ final class SchemaCatalog {
 
     func knownStructure(of object: ObjectRef) -> ObjectStructure? { structures[object] }
 
+    /// The session has to start in the same database, because a table that is opened now belongs to it.
+    private func showStored() async {
+        guard let read = stored else { return }
+        stored = nil
+        guard let last = await read(), !Task.isCancelled, link.start(in: last.database) else { return }
+        (databases, schemas, schema) = (last.databases, last.schemas, last.schema)
+        (objects.value, isFromLastTime) = (last.objects, true)
+    }
+
     private func load() async {
+        await showStored()
+        guard !Task.isCancelled else { return }
         do {
             let schemas = try await link.read { try await $0.listSchemas() }
             guard !Task.isCancelled else { return }
@@ -137,16 +154,21 @@ final class SchemaCatalog {
             let objects = try await link.read { [schema] in try await $0.listObjects(schema: schema) }
             guard !Task.isCancelled else { return }
             self.objects = Loadable(value: objects.sorted { $0.ref.name.localizedStandardCompare($1.ref.name) == .orderedAscending })
+            isFromLastTime = false
         } catch {
             guard !Task.isCancelled else { return }
             objects.isLoading = false
             objects.failure = Failure(error)
             guard case .connected = link.status else { return }
+            // The server answers and does not give the list, so nothing says that the old one is still true.
+            if isFromLastTime { (objects.value, isFromLastTime) = (nil, false) }
         }
         // Last, because the list of tables is what the user waits for. Without permission to list them, the current one is enough. A service has none.
         let databases = try? await link.read { try await $0.listDatabases() }
         guard !Task.isCancelled else { return }
         self.databases = databases ?? self.databases
+        guard objects.failure == nil, let found = objects.value, link.database == link.startingDatabase else { return }
+        await store(SchemaSnapshot(database: link.database, databases: self.databases, schemas: schemas, schema: schema, objects: found))
     }
 
     private func preferredSchema(_ schemas: [String]) -> String? { [usualSchema(), "public"].compactMap(\.self).first(where: schemas.contains) ?? schemas.first }

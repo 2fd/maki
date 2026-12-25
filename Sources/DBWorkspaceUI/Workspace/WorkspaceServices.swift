@@ -10,6 +10,7 @@ public struct WorkspaceServices {
     let history: HistoryStore
     let savedQueries: SavedQueriesStore
     let drafts: DraftStore
+    let schemas: SchemaCache?
     let clipboard: any Clipboard
     let saveLocation: any SaveLocationChooser
     let transfers: TransferServices?
@@ -17,9 +18,10 @@ public struct WorkspaceServices {
 
     /// The stores have no default: tests and previews must not touch the files of the user.
     /// - Parameters:
+    ///   - schemas: what to show while a window connects. Without it, the window waits for the server.
     ///   - transfers: for dumps and restores. Without them, the window does not offer them.
     ///   - editConnection: opens the settings of a connection, when it fails. Without it, the window does not offer it.
-    public init(provider: any SessionProviding, settings: AppSettings, history: HistoryStore, savedQueries: SavedQueriesStore, drafts: DraftStore, clipboard: any Clipboard = SystemClipboard(),
+    public init(provider: any SessionProviding, settings: AppSettings, history: HistoryStore, savedQueries: SavedQueriesStore, drafts: DraftStore, schemas: SchemaCache? = nil, clipboard: any Clipboard = SystemClipboard(),
                 saveLocation: any SaveLocationChooser = SavePanel(), transfers: TransferServices? = nil,
                 editConnection: (@MainActor (ConnectionConfig.ID) -> Void)? = nil) {
         self.provider = provider
@@ -27,6 +29,7 @@ public struct WorkspaceServices {
         self.history = history
         self.savedQueries = savedQueries
         self.drafts = drafts
+        self.schemas = schemas
         self.clipboard = clipboard
         self.saveLocation = saveLocation
         self.transfers = transfers

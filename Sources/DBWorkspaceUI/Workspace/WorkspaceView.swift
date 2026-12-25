@@ -60,7 +60,9 @@ struct WorkspaceDetail: View {
         } else {
             let name = workspace.connection.name, isFile = workspace.connection.isFile
             switch workspace.link.status {
-            case .connecting:
+            // The catalog looks for what it knew before it connects.
+            case .connecting,
+                 .disconnected where workspace.catalog.objects.isLoading:
                 Delayed { LoadingState("\(isFile ? "Opening" : "Connecting to") \(name)…", cancel: workspace.stopConnecting) }
             case .failed(let failure): ConnectionFailure(failure: failure)
             case .disconnected:

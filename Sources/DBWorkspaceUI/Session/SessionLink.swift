@@ -29,6 +29,8 @@ final class SessionLink {
     private(set) var chargesForReading = false
     /// Database (or Redis database number) in use. A new session goes back to it.
     private(set) var database: String?
+    /// Where a session goes when nobody chose a database.
+    private(set) var startingDatabase: String?
     /// Counts the sessions, to notice that there is another one.
     private(set) var sessionNumber = 0
     private var writes = 0
@@ -108,11 +110,18 @@ final class SessionLink {
         if session == nil, opening == nil { database = name } else if let name, name != database { try? await useDatabase(name) }
     }
 
+    /// Before the first session: it will start where the last one of another window did. False if it is too late to say it.
+    func start(in name: String?) -> Bool {
+        guard session == nil, opening == nil, database == nil, !isClosed else { return false }
+        (database, startingDatabase) = (name, name)
+        return true
+    }
+
     /// Takes the edited connection, and drops the session if it is not good for it any more.
     func use(_ new: ConnectionConfig) {
         let old = config
         config = new
-        if (new.engine, new.endpoint, new.database) != (old.engine, old.endpoint, old.database) { (database, server, chargesForReading) = (nil, nil, false) }
+        if (new.engine, new.endpoint, new.database) != (old.engine, old.endpoint, old.database) { (database, startingDatabase, server, chargesForReading) = (nil, nil, nil, false) }
         guard !new.canUseSession(of: old) else { return }
         // What is being saved in the same server may end well or badly, but not without an answer.
         if isWriting, new.isSameTarget(as: old) { isOutdated = true } else { disconnect() }
@@ -158,6 +167,7 @@ final class SessionLink {
         if let session { return session }
         if let opening { return try await opening.value.session }
         status = .connecting
+        let asked = database
         // A task of its own: whoever asked first may give up while others wait.
         let opening = Task { [provider, config, database, canStartOver = onLostDatabase != nil] in
             try await Self.open(config, database: database, canStartOver: canStartOver, with: provider)
@@ -173,6 +183,7 @@ final class SessionLink {
             session = opened.session
             sessionNumber += 1
             (server, guarantee, chargesForReading, database) = (opened.server, opened.guarantee, opened.chargesForReading, opened.database)
+            if asked == nil || opened.lostDatabase != nil { startingDatabase = opened.database }
             status = .connected(opened.server)
             if let name = opened.lostDatabase { onLostDatabase?(name) }
             return opened.session

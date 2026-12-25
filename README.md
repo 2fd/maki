@@ -95,7 +95,7 @@ Lo que quedó afuera aparece como aviso al terminar. Antes de un restore, la app
 
 ## Modelo de seguridad
 
-1. Las conexiones se guardan en un único ítem del Keychain. `dbq` habla con la app por un socket local y nunca recibe credenciales.
+1. Las conexiones se guardan en un único ítem del Keychain. También está ahí la clave que cifra el cache de schemas en disco. `dbq` habla con la app por un socket local y nunca recibe credenciales.
 2. Cada pedido de un agente se aprueba una sola vez, con Touch ID, y corre exactamente la sentencia o el archivo que se mostró.
 3. El acceso de agentes se elige por conexión: `Off`, `Read-only` (el valor inicial) o `Read & write`. Subirlo exige Touch ID.
 4. `Read-only` lo aplica siempre un clasificador propio y, según la conexión, también [el servidor](#quién-garantiza-el-read-only).

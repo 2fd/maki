@@ -47,6 +47,14 @@ public actor ConnectionVault {
     /// Opaque value stored by another module, e.g. the agent policy.
     public func setting(_ key: String) throws -> Data? { try read().settings[key] }
 
+    /// The setting, or a new one if there is none. In one step, so that two callers get the same.
+    func setting(_ key: String, orStore new: () -> Data) throws -> (value: Data, isNew: Bool) {
+        if let stored = try setting(key) { return (stored, false) }
+        let value = new()
+        try setSetting(value, for: key)
+        return (value, true)
+    }
+
     /// `nil` removes the setting. Asking the user before relaxing a policy is up to the caller (SEC-2).
     public func setSetting(_ value: Data?, for key: String) throws {
         try change { $0.settings[key] = value }

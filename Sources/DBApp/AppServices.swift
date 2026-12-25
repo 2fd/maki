@@ -19,7 +19,7 @@ final class AppServices {
         /// macOS does not end the `ssh` processes with the app.
         var closeTunnels: () -> Void
         var authenticator: BiometricAuthenticator
-        /// History, saved queries, drafts, the agent socket, and the copies of the files that are restored.
+        /// History, saved queries, drafts, the last schemas, the agent socket, and the copies of the files that are restored.
         var folder: URL
         var defaults: UserDefaults
         /// The CLI inside the app bundle.
@@ -70,6 +70,7 @@ final class AppServices {
         let database = surroundings.folder.appending(path: StoreDatabase.defaultURL.lastPathComponent)
         let history = HistoryStore(url: database), savedQueries = SavedQueriesStore(url: database)
         let drafts = DraftStore(folder: surroundings.folder.appending(path: "drafts", directoryHint: .isDirectory))
+        let schemas = SchemaCache(vault: vault, folder: surroundings.folder.appending(path: "schemas", directoryHint: .isDirectory))
         let settings = AppSettings(defaults: surroundings.defaults)
         let policies = AgentPolicyStore(vault: vault, authenticator: authenticator)
         let lock = surroundings.panels.lock(vault, policies, authenticator)
@@ -79,7 +80,7 @@ final class AppServices {
         // The same ones for the windows and for the agents. The sessions of a dump are in the registry too, so quitting waits for them.
         let dumps = DumpService(sessions: sessions), copies = PrivateCopies(folder: surroundings.folder.appending(path: "restores", directoryHint: .isDirectory))
         let workspaces = Workspaces(services: WorkspaceServices(
-            provider: sessions, settings: settings, history: history, savedQueries: savedQueries, drafts: drafts, saveLocation: surroundings.panels.saveLocation,
+            provider: sessions, settings: settings, history: history, savedQueries: savedQueries, drafts: drafts, schemas: schemas, saveLocation: surroundings.panels.saveLocation,
             transfers: TransferServices(dumps: dumps, copies: copies, files: surroundings.panels.restoreFiles, close: OpenDatabases.close), editConnection: editor.edit))
 
         let connections = ConnectionsModel(repository: repository, sessions: sessions) { connection in
@@ -90,6 +91,7 @@ final class AppServices {
             workspaces.close(id)
             windows.close(.workspace(id))
             drafts.delete(connectionID: id)
+            await schemas.delete(connectionID: id)
             do { try await savedQueries.deleteAll(connectionID: id) } catch {
                 await Notice(title: "The saved queries were not deleted", message: "The connection is gone, but its saved queries are still on this Mac. \(error.localizedDescription)").present()
             }

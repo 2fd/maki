@@ -63,6 +63,11 @@ final class WorkspaceContext {
         queries = SavedQueryList(store: services.savedQueries, connection: connection)
         history = HistoryList(store: services.history, connectionID: connection.id)
         catalog.usualSchema = { [weak self] in if case .bigQuery(let place)? = self?.connection.endpoint { place.dataset } else { nil } }
+        // The keys are not in the catalog, and nobody keeps them.
+        if let schemas = services.schemas, !connection.engine.isKeyValue {
+            catalog.stored = { [weak self] in if let self { await schemas.snapshot(of: self.connection) } else { nil } }
+            catalog.store = { [weak self] in if let self { await schemas.save($0, of: self.connection) } }
+        }
     }
 
     /// Takes the edited settings that are safe with tables open: how the connection looks and what is allowed, and who logs in if it is
