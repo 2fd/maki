@@ -156,7 +156,7 @@ Disposición: barra lateral a la izquierda, tabs y contenido al centro, inspecto
 - **QRY-2** ⌘↩ ejecuta la sentencia bajo el cursor o la selección; ⌘⇧↩ ejecuta todo; ⌘. cancela.
 - **QRY-3** Varias sentencias producen varios resultados, cada uno en su pestaña. Los errores señalan la posición cuando el motor la informa.
 - **QRY-4** Historial de todo lo ejecutado, buscable. Queries guardadas por conexión.
-- **QRY-5** Modo seguro por conexión para el uso manual: `Off`, `Confirm writes`, `Read-only`. Con cualquiera de ellos, `DROP`, `TRUNCATE` y `DELETE`/`UPDATE` sin `WHERE` piden confirmación.
+- **QRY-5** Modo seguro por conexión para el uso manual: `Off`, `Confirm writes`, `Read-only`. Con cualquiera de ellos, `DROP`, `TRUNCATE` y `DELETE`/`UPDATE` sin `WHERE` piden confirmación. Al pasar una conexión a `Production`, `Off` cambia a `Confirm writes`; después se puede volver a `Off`. Una conexión nueva sigue al entorno hasta que el usuario elige.
 
 ### Clave-valor y documentos
 - **KV-1** Redis: explorador con `SCAN` (nunca `KEYS`), árbol por separador `:`, tipo, TTL y tamaño. Visor por tipo: string, hash, list, set, zset, stream.

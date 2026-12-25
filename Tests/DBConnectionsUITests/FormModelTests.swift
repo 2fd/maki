@@ -93,6 +93,44 @@ struct FormModelTests {
         #expect(form.fields.name == "Mine")
     }
 
+    @Test func productionTurnsOnTheSafeModeThatWasOff() async throws {
+        let fixture = try await Fixture([makeConnection("Shop")])
+        let form = try fixture.form(editing: "Shop")
+        #expect(form.fields.effectiveSafeMode == .off)
+        form.fields.choose(.staging)
+        #expect(form.fields.effectiveSafeMode == .off)
+        form.fields.choose(.production)
+        #expect(form.fields.effectiveSafeMode == .confirmWrites)
+        // The user has the last word, also after a click in the environment that it already has.
+        form.fields.safeMode = .off
+        form.fields.choose(.production)
+        await form.save().value
+        #expect(fixture.repository.all.first?.safeMode == .off && fixture.repository.all.first?.environment == .production)
+    }
+
+    @Test func productionKeepsAStricterSafeMode() async throws {
+        let form = try await Fixture().form()
+        form.fields.safeMode = .readOnly
+        form.fields.choose(.production)
+        #expect(form.fields.effectiveSafeMode == .readOnly)
+    }
+
+    @Test func aNewConnectionFollowsTheEnvironmentUntilTheUserPicksASafeMode() async throws {
+        let fixture = try await Fixture(), form = try fixture.form()
+        form.read(string)
+        #expect(form.fields.effectiveEnvironment == .production && form.fields.effectiveSafeMode == .confirmWrites)
+        form.fields.choose(.staging)
+        #expect(form.fields.effectiveSafeMode == .off)
+        form.fields.choose(.production)
+        await form.save().value
+        #expect(fixture.repository.all.first?.safeMode == .confirmWrites)
+    }
+
+    @Test func aSavedProductionConnectionWithoutSafeModeStaysAsItIs() async throws {
+        let form = try await Fixture([makeConnection("Shop", environment: .production)]).form(editing: "Shop")
+        #expect(form.fields.effectiveSafeMode == .off)
+    }
+
     @Test func pastingOverASavedConnectionKeepsItsIdentity() async throws {
         let fixture = try await Fixture([makeConnection("Shop", environment: .production, group: "Work")])
         let form = try fixture.form(editing: "Shop")

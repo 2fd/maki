@@ -15,7 +15,7 @@ struct GeneralFields: View {
             LoginRows(owner: .user, model: model, focus: focus)
             if model.fields.server.hasDatabase { database }
             FormRow("Environment") {
-                Picker("Environment", selection: Binding(get: { model.fields.effectiveEnvironment }, set: { model.fields.environment = $0 })) {
+                Picker("Environment", selection: Binding(get: { model.fields.effectiveEnvironment }, set: { model.fields.choose($0) })) {
                     ForEach(ConnectionEnvironment.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
                 .pickerStyle(.segmented)

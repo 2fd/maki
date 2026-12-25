@@ -11,7 +11,8 @@ struct ConnectionFields: Hashable {
     var group = ""
     var alias = ""
     var agentAccess = AgentAccess.readOnly
-    var safeMode = SafeMode.off
+    /// `nil` until the user picks one: it follows the environment.
+    var safeMode: SafeMode?
     /// Of BigQuery.
     var limit = LimitFields()
     /// Agents log in with `agentLogin` and never as the user (D13).
@@ -50,6 +51,9 @@ struct ConnectionFields: Hashable {
 
     var effectiveName: String { nonEmpty(trimmed(name)) ?? suggestion?.name ?? server.kind.displayName }
     var effectiveEnvironment: ConnectionEnvironment { environment ?? suggestion?.environment ?? (server.kind == .sqlite ? .local : .development) }
+
+    /// Production starts with a question before each write (QRY-5).
+    var effectiveSafeMode: SafeMode { safeMode ?? (effectiveEnvironment == .production ? .confirmWrites : .off) }
 
     /// The alias that will be saved. `aliases` are those of the other connections.
     func effectiveAlias(among aliases: [String]) -> String {
@@ -91,12 +95,18 @@ struct ConnectionFields: Hashable {
         guard problems(among: aliases).isEmpty else { return nil }
         let settings = ConnectionConfig(id: id, name: effectiveName, engine: server.kind.engine, hosts: [HostPort(host: "", port: 0)],
                                         environment: effectiveEnvironment, color: color, group: nonEmpty(trimmed(group)),
-                                        alias: effectiveAlias(among: aliases), agentAccess: agentAccess, safeMode: safeMode,
+                                        alias: effectiveAlias(among: aliases), agentAccess: agentAccess, safeMode: effectiveSafeMode,
                                         agentCredentials: agentCredentials, limits: limit.limits)
         return server.apply(to: settings)
     }
 
     // MARK: Changing it
+
+    /// Going to production turns on the safe mode if it was off. The user can turn it off again after that.
+    mutating func choose(_ new: ConnectionEnvironment) {
+        if new == .production, effectiveEnvironment != .production, safeMode == .off { safeMode = .confirmWrites }
+        environment = new
+    }
 
     /// What a test tried. Another name or colour does not make its result old.
     struct Tested: Hashable {

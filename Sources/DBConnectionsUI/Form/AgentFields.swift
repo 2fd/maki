@@ -19,7 +19,7 @@ struct AgentFields: View {
             if model.kind.hasLogin, hasAgents || hasProblemsOfLogin { login }
             if hasAgents || model.problems[.alias] != nil { alias }
             FormRow("Safe mode") {
-                OptionList(label: "Safe mode", selection: $model.fields.safeMode, options: SafeMode.allCases.map { ($0, $0.displayName, $0.explanation) })
+                OptionList(label: "Safe mode", selection: Binding { model.fields.effectiveSafeMode } set: { model.fields.safeMode = $0 }, options: SafeMode.allCases.map { ($0, $0.displayName, $0.explanation) })
             }
         }
     }
