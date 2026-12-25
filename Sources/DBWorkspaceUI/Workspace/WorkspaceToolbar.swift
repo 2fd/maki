@@ -25,7 +25,7 @@ struct WorkspaceToolbar: ToolbarContent {
     }
 }
 
-/// Which connection this is, in place of the title of the window: name and environment, the address below, and the state at the end.
+/// Which connection this is, in place of the title of the window: name, environment and state, with the address below.
 struct ConnectionHeading: View {
     @Environment(WorkspaceModel.self) private var workspace
     let addressWidth: CGFloat
@@ -35,20 +35,18 @@ struct ConnectionHeading: View {
 
     var body: some View {
         let connection = workspace.connection, address = connection.windowSubtitle
-        HStack(spacing: Spacing.medium) {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: Spacing.small) {
-                    Text(connection.name).font(.headline).lineLimit(1)
-                    EnvironmentBadge(connection.environment)
-                }
-                .fixedSize()
-                if !address.isEmpty {
-                    // The end of a name says the region and the provider, and its start says which server.
-                    Text(address).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                        .frame(maxWidth: addressWidth, alignment: .leading).help(address)
-                }
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: Spacing.small) {
+                Text(connection.name).font(.headline).lineLimit(1)
+                EnvironmentBadge(connection.environment)
+                ConnectionStatusMenu()
             }
-            ConnectionStatusMenu()
+            .fixedSize()
+            if !address.isEmpty {
+                // The end of a name says the region and the provider, and its start says which server.
+                Text(address).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    .frame(maxWidth: addressWidth, alignment: .leading).help(address)
+            }
         }
         .padding(.horizontal, Spacing.xSmall)
     }

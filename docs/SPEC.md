@@ -134,7 +134,7 @@ Este documento es la guía de construcción. Cada feature tiene un ID; el códig
 Disposición: barra lateral a la izquierda, tabs y contenido al centro, inspector a la derecha y barra de estado abajo.
 
 - **WIN-1** Una ventana por conexión. El entorno tiñe la barra: rojo en `Production`, con el texto del entorno (no solo color).
-- **WIN-2** Toolbar: selector de base/esquema, estado de conexión, refrescar, nueva query, filtros, ejecutar/detener, guardar cambios con contador, inspector. A la izquierda, en lugar del título: nombre y entorno, la dirección debajo, y el estado de la conexión al final.
+- **WIN-2** Toolbar: selector de base/esquema, estado de conexión, refrescar, nueva query, filtros, ejecutar/detener, guardar cambios con contador, inspector. A la izquierda, en lugar del título: nombre, entorno y estado de la conexión en una línea, y la dirección debajo.
 - **WIN-3** Barra lateral con tres navegadores: **Objetos** (tablas, vistas, colecciones o claves), **Queries** guardadas e **Historial**. Con filtro.
 - **WIN-4** Tabs reutilizables: un clic abre en un tab de vista previa y doble clic lo fija. ⌘T, ⌘W, ⌘1…9.
 - **WIN-5** Open Quickly (⌘⇧O): búsqueda difusa de tablas, vistas, bases y queries guardadas. ⌘K cambia de base.
