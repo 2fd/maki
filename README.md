@@ -151,3 +151,7 @@ SQLite no necesita variables: sus tests usan el SQLite de macOS. Los de los serv
 | `DBQ_TEST_BIGQUERY_URL` | `bigquery://<proyecto>/<dataset>?location=US`. Sin `credentials_base64=…` usa el login de `gcloud`. Cuesta unos centavos. |
 
 Los módulos son `DBPostgres`, `DBMySQL`, `DBRedis`, `DBMemcached`, `DBMongo`, `DBRemoteSQLite`, `DBBigQuery` y `DBDump`. Los tests de `DBDump` hacen un dump y lo restauran en otra base: el usuario tiene que poder crear bases, y para PostgreSQL hacen falta `pg_dump` y `pg_restore`.
+
+## Licencia
+
+MIT, ver [LICENSE](LICENSE). Algunos tests usan datos de otros proyectos, con sus licencias en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

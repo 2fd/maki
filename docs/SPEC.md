@@ -7,7 +7,8 @@ Este documento es la guía de construcción. Cada feature tiene un ID; el códig
 - **Nombre de trabajo:** app `Maki`, bundle `dev.frami.maki`, CLI `dbq`. Se cambian en `AppIdentity` y `scripts/build-app.sh`. En nightly los tres llevan sufijo (ver 7.1): el código y los textos usan siempre `AppIdentity`, nunca el nombre escrito a mano.
 - **Plataforma:** macOS 26+, Swift 6 (concurrencia estricta), SwiftUI con AppKit donde hace falta (grilla y editor).
 - **Dependencias de terceros:** ninguna.
-- **Inspiración:** la disposición y los flujos de TablePro. TablePro es AGPL-3.0: no se lee ni se copia su código, ni se usan su nombre ni sus íconos.
+- **Inspiración:** la disposición y los flujos de TablePro. TablePro es AGPL-3.0: no se lee ni se copia su código, ni se usan su nombre ni sus íconos. Tampoco se copian sus textos, su documentación ni sus capturas.
+- **Licencia:** MIT. No entra código AGPL ni GPL, tampoco traducido o reescrito de cerca. La regla vale también para los agentes.
 
 ## 1. Decisiones
 
