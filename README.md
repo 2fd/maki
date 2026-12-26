@@ -1,8 +1,69 @@
 # Maki
 
-Cliente de bases de datos nativo para macOS 26 o posterior: PostgreSQL, MySQL, SQLite, Cloudflare D1, Turso, BigQuery, Redis, Memcached y MongoDB. Hace dumps y restores, e incluye `makisql`, un comando para que los agentes usen las mismas conexiones. Cada pedido de un agente aparece en pantalla y corre solo si lo aprobás con Touch ID.
+Cliente de bases de datos nativo para macOS, para vos y para tus agentes. Pegás un connection string y abrís la base. Tus agentes usan las mismas conexiones desde la terminal, y cada pedido corre solo si lo aprobás con tu huella.
 
-No usa dependencias de terceros. El detalle de cada función está en [docs/SPEC.md](docs/SPEC.md).
+PostgreSQL · MySQL · SQLite · Cloudflare D1 · Turso · BigQuery · Redis · Memcached · MongoDB
+
+![Una query en Maki: las tablas a la izquierda, el editor y los resultados al centro](docs/images/query.png)
+
+Necesita macOS 26 o posterior y no usa dependencias de terceros. Por ahora se instala [compilándola](#compilar-e-instalar). El detalle de cada función está en [docs/SPEC.md](docs/SPEC.md).
+
+## Lo principal
+
+### Una interfaz simple
+
+Una ventana por conexión: las tablas a la izquierda, los datos y las queries al centro, la fila elegida a la derecha. El diseño es el mismo en todos los motores.
+
+- **Siempre sabés dónde estás.** El entorno, tus permisos y el estado de la conexión están a la vista, y `Production` se ve en rojo.
+- **Nada se guarda sin que lo veas.** Editás en la grilla, y ⌘S muestra las sentencias exactas antes de aplicarlas.
+- **Lo más usado está en el teclado.** ⌘⇧O abre cualquier tabla o query guardada, ⌘K cambia de base y ⌘↩ ejecuta.
+
+### Pegá el connection string y listo
+
+<img src="docs/images/form-pasted.png" width="380" align="right" alt="El formulario de una conexión nueva, completado con lo que se pegó">
+
+Con ⌘V en la ventana de conexiones, el formulario se completa solo. Lo podés pegar como lo tengas:
+
+- Una URI: `postgres://…`, `mysql://…`, `mongodb+srv://…`, `redis://…`
+- Una línea de un `.env`: `DATABASE_URL="postgres://…"`
+- JDBC o libpq: `jdbc:postgresql://…`, `host=… dbname=…`
+- Un comando: `psql …`, `mysql …`, `mongosh …`, `redis-cli …`
+
+Si el password tiene `@`, `#` o `/` sin escapar, también lo entiende, y te avisa si hay más de una forma de leerlo. Todo se guarda en el Keychain.
+
+Qué necesita cada servicio está en [Conexiones](#conexiones).
+
+<br clear="right">
+
+### Un CLI para tus agentes
+
+`makisql` les da a Claude Code y a otros agentes acceso a tus conexiones, sin darles las credenciales. Incluye una [skill](skills/makisql/SKILL.md) que les enseña a usarlo.
+
+```sh
+makisql query shop-production - --reason 'Ver si el deploy de ayer dejó órdenes en pending' <<'SQL'
+SELECT status, count(*) AS orders, sum(total) AS revenue
+FROM orders
+WHERE created_at >= now() - interval '7 days'
+GROUP BY status
+ORDER BY revenue DESC;
+SQL
+```
+
+También sirve para ver schemas y para hacer dumps y restores. Fuera de una terminal responde en JSON. Los pasos para instalarlo están en [Conectar un agente](#conectar-un-agente).
+
+### Cada query de un agente se aprueba con tu huella
+
+Maki te muestra quién la pide, en qué base, por qué, y la sentencia completa. Corre exactamente lo que ves, una sola vez.
+
+| Una lectura | Un borrado sin `WHERE` |
+|---|---|
+| ![Un pedido de Claude para leer órdenes en producción, a la espera de Touch ID](docs/images/approval-read.png) | ![Un pedido de Claude que borra todas las filas de una tabla, con el aviso de que puede destruir datos](docs/images/approval-write-production.png) |
+
+- **`Read-only` por defecto.** Para que los agentes puedan escribir en una conexión, tenés que habilitarlo con Touch ID.
+- **Ningún clic aprueba.** Si la Mac no tiene Touch ID disponible, pide tu password de macOS. Esa alternativa se puede apagar.
+- **Todo queda registrado,** sin los datos devueltos, y "Pause agent access" corta el acceso de todos.
+
+Qué cubre y qué no está en [Modelo de seguridad](#modelo-de-seguridad).
 
 ## Compilar e instalar
 
@@ -17,6 +78,35 @@ make restart    # compila, cierra la que esté abierta y abre la nueva (también
 Con `CHANNEL=prod` hacen lo mismo con Maki, que es una app separada. `restart` la cierra como ⌘Q: si hay cambios sin guardar te pregunta, y si no la dejás cerrar no reemplaza nada. Si la compilación falla, la app abierta queda como estaba. También están `make quit`, `make test` y `make clean`.
 
 Con un certificado, macOS reconoce cada versión nueva y no vuelve a pedir el password del Keychain. Sin certificado, el script se detiene. Con `ADHOC=1` compila igual, pero macOS vuelve a pedir el password después de cada build. El equipo de Apple que firma está en el `Makefile`; para usar otro, `make build CODESIGN_TEAM=<equipo>`.
+
+## Descargar
+
+Cada [release](https://github.com/2fd/maki/releases) trae `Maki-<versión>-arm64.zip`, firmado y notarizado por Apple, para Macs con Apple silicon. Descomprimilo y mové Maki a Applications antes de abrirla: desde Downloads, macOS la corre en una copia temporal y no se puede instalar `makisql`.
+
+Para comprobar que el `.zip` lo compiló GitHub a partir del código de ese tag, con [`gh`](https://cli.github.com):
+
+```bash
+gh attestation verify Maki-0.1.0-arm64.zip --repo 2fd/maki \
+  --source-ref refs/tags/v0.1.0 \
+  --signer-workflow 2fd/maki/.github/workflows/release.yml
+```
+
+## Publicar una versión
+
+1. Cambiá `version` en `Sources/DBCore/AppIdentity.swift` y subilo a `main`.
+2. Publicá un release en GitHub con el tag `v<versión>`, por ejemplo `v0.1.0`. Si el tag y la versión no coinciden, el workflow se detiene.
+
+[`release.yml`](.github/workflows/release.yml) compila Maki, la firma, la notariza, certifica de qué commit salió y la agrega al release. Antes de empezar espera tu aprobación, en la página de la ejecución. Si falla por un secret o por Apple, corregilo y usá "Re-run jobs".
+
+Notarizar exige una cuenta paga del Apple Developer Program. El certificado tiene que ser del equipo que está en el `Makefile`. Los secrets van en el environment `release` (Settings > Environments) y no en el repositorio, para que solo los lea el job que lo nombra. Ese environment solo acepta tags `v*` y pide la aprobación de un revisor:
+
+| Secret | Valor |
+|---|---|
+| `DEVELOPER_ID_P12_BASE64` | El certificado `Developer ID Application` (G2) con su clave privada, exportado desde Keychain Access como `.p12` y pasado por `base64` |
+| `DEVELOPER_ID_P12_PASSWORD` | El password de ese `.p12` |
+| `NOTARY_KEY` | El contenido del `.p8` de una Team Key de App Store Connect (Users and Access > Integrations), con el rol Developer |
+| `NOTARY_KEY_ID` | El Key ID de esa clave |
+| `NOTARY_ISSUER_ID` | El Issuer ID, que aparece en la misma página |
 
 ## Conexiones
 
@@ -120,6 +210,8 @@ scripts/dev.sh run uisnap .build/snaps    # las pantallas principales, en claro 
 Con SwiftPM, corré un módulo por vez: `swift test --filter DBPolicyTests`. `swift test` sin filtro pone todo en un solo proceso, y los tests con límite de tiempo fallan. Las imágenes de las hojas y de los demás estados las dejan los tests de cada módulo de interfaz en `$DEV_OUT/snapshots`.
 
 Los íconos se dibujan con `scripts/dev.sh run uisnap --icon prod Resources/AppIcon-prod.icns` (o `nightly`).
+
+Las capturas de este README están en `docs/images` y salen de `uisnap`, con datos inventados: `query`, `form-pasted`, `approval-read` y `approval-write-production`, en su versión `-light`. Si cambia una de esas pantallas, copiá ahí la imagen nueva sin el sufijo.
 
 ### Tests contra servidores reales
 

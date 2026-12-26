@@ -1,0 +1,97 @@
+# Builds, signs and notarizes Maki when a release is published, attests that it comes from this code, and attaches it to that
+# release (BLD-7). The secrets that it needs are in the README, in “Publicar una versión”.
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+  # For the attestation: the identity of this workflow, which signs it, and the place where GitHub keeps it.
+  id-token: write
+  attestations: write
+
+defaults:
+  run:
+    shell: bash # with pipefail, which the default one does not have
+
+jobs:
+  app:
+    runs-on: xcode-27
+    environment: release # It has the secrets, so that no other workflow job gets them without naming it.
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      # By commit and not by tag, which can move: these actions run next to the certificate.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check that the tag is the version of the app
+        run: |
+          version="$(sed -n 's/.*static let version = "\(.*\)"/\1/p' Sources/DBCore/AppIdentity.swift)"
+          if [[ "$TAG" != "v$version" ]]; then
+            echo "::error::The tag is $TAG, but AppIdentity.version is $version, so the tag has to be v$version"
+            exit 1
+          fi
+          echo "ZIP=Maki-$version-arm64.zip" >>"$GITHUB_ENV"
+
+      - name: Import the certificate
+        env:
+          CERTIFICATE: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          [[ -n "$CERTIFICATE" ]] || { echo "::error::The environment release has no secret DEVELOPER_ID_P12_BASE64"; exit 1; }
+          keychain="$RUNNER_TEMP/signing.keychain-db"; password="$(openssl rand -hex 24)"
+          base64 --decode <<<"$CERTIFICATE" >"$RUNNER_TEMP/certificate.p12"
+          # The certificate is only valid together with the one of Apple that issued it, which a .p12 may not have.
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/intermediate.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/intermediate.cer" -k "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -f pkcs12 -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain"
+          rm "$RUNNER_TEMP/certificate.p12"
+          security find-identity -v -p codesigning | grep "Developer ID Application" \
+            || { echo "::error::The .p12 has no valid Developer ID Application certificate with its private key"; exit 1; }
+
+      - name: Build and sign
+        run: make build CHANNEL=prod
+
+      - name: Notarize
+        env:
+          KEY: ${{ secrets.NOTARY_KEY }}
+          KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          (umask 077; printf '%s\n' "$KEY" >"$RUNNER_TEMP/notary.p8")
+          login=(--key "$RUNNER_TEMP/notary.p8" --key-id "$KEY_ID" --issuer "$ISSUER_ID")
+          ditto -c -k --keepParent dist/prod/Maki.app "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" "${login[@]}" --wait --timeout 30m --output-format json | tee "$RUNNER_TEMP/notary.json"
+          # Not by the exit code: a rejected app is also a submission that finished.
+          if [[ "$(jq -r .status "$RUNNER_TEMP/notary.json")" != Accepted ]]; then
+            xcrun notarytool log "$(jq -r .id "$RUNNER_TEMP/notary.json")" "${login[@]}"
+            echo "::error::Apple did not notarize the app"
+            exit 1
+          fi
+          rm "$RUNNER_TEMP/notary.p8"
+          # The ticket goes in the app and not in the .zip, so that it opens without a connection too.
+          xcrun stapler staple dist/prod/Maki.app
+          spctl --assess --type execute -vv dist/prod/Maki.app
+
+      # After the ticket of Apple, because the attestation is of the exact bytes of the file that people download.
+      - name: Pack
+        run: ditto -c -k --keepParent dist/prod/Maki.app "$ZIP"
+
+      - name: Attest the provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.ZIP }}
+
+      - name: Attach the app to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "$ZIP" --clobber
