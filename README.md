@@ -1,46 +1,46 @@
 # Maki
 
-Cliente de bases de datos nativo para macOS, para vos y para tus agentes. Pegás un connection string y abrís la base. Tus agentes usan las mismas conexiones desde la terminal, y cada pedido corre solo si lo aprobás con tu huella, salvo lo que vos decidas permitir sin preguntar.
+A native database client for macOS, for you and for your agents. You paste a connection string and the database opens. Your agents use the same connections from the terminal, and each request runs only if you approve it with your fingerprint, except for what you decide to allow without asking.
 
 PostgreSQL · MySQL · SQLite · Cloudflare D1 · Turso · BigQuery · Redis · Memcached · MongoDB
 
-![Una query en Maki: las tablas a la izquierda, el editor y los resultados al centro](docs/images/query.png)
+![A query in Maki: the tables on the left, the editor and the results in the center](docs/images/query.png)
 
-Necesita macOS 26 o posterior y usa una sola librería de terceros, que lee SQL ([sqlparser](https://github.com/apache/datafusion-sqlparser-rs)). Podés [descargarla](#descargar) o [compilarla](#compilar-e-instalar). El detalle de cada función está en [docs/SPEC.md](docs/SPEC.md).
+It needs macOS 26 or later and uses a single third-party library, which reads SQL ([sqlparser](https://github.com/apache/datafusion-sqlparser-rs)). You can [download it](#download) or [build it](#build-and-install). The details of each feature are in [docs/SPEC.md](docs/SPEC.md).
 
-## Lo principal
+## Highlights
 
-### Una interfaz simple
+### A simple interface
 
-Una ventana por conexión: las tablas a la izquierda, los datos y las queries al centro, la fila elegida a la derecha. El diseño es el mismo en todos los motores.
+One window per connection: the tables on the left, the data and the queries in the center, the selected row on the right. The layout is the same for every engine.
 
-- **Siempre sabés dónde estás.** El entorno, tus permisos y el estado de la conexión están a la vista, y `Production` se ve en rojo.
-- **Nada se guarda sin que lo veas.** Editás en la grilla, y ⌘S muestra las sentencias exactas antes de aplicarlas.
-- **Lo más usado está en el teclado.** ⌘⇧O abre cualquier tabla o query guardada, ⌘K cambia de base y ⌘↩ ejecuta.
+- **You always know where you are.** The environment, your permissions and the state of the connection are in view, and `Production` is shown in red.
+- **Nothing is saved without you seeing it.** You edit in the grid, and ⌘S shows the exact statements before it applies them.
+- **What you use most is on the keyboard.** ⌘⇧O opens any table or saved query, ⌘K changes the database and ⌘↩ runs.
 
-### Pegá el connection string y listo
+### Paste the connection string and go
 
-<img src="docs/images/form-pasted.png" width="380" align="right" alt="El formulario de una conexión nueva, completado con lo que se pegó">
+<img src="docs/images/form-pasted.png" width="380" align="right" alt="The form of a new connection, filled in from what was pasted">
 
-Con ⌘V en la ventana de conexiones, el formulario se completa solo. Lo podés pegar como lo tengas:
+With ⌘V in the connections window, the form fills itself in. Paste it in whatever form you have it:
 
-- Una URI: `postgres://…`, `mysql://…`, `mongodb+srv://…`, `redis://…`
-- Una línea de un `.env`: `DATABASE_URL="postgres://…"`
-- JDBC o libpq: `jdbc:postgresql://…`, `host=… dbname=…`
-- Un comando: `psql …`, `mysql …`, `mongosh …`, `redis-cli …`
+- A URI: `postgres://…`, `mysql://…`, `mongodb+srv://…`, `redis://…`
+- A line of a `.env`: `DATABASE_URL="postgres://…"`
+- JDBC or libpq: `jdbc:postgresql://…`, `host=… dbname=…`
+- A command: `psql …`, `mysql …`, `mongosh …`, `redis-cli …`
 
-Si el password tiene `@`, `#` o `/` sin escapar, también lo entiende, y te avisa si hay más de una forma de leerlo. Todo se guarda en el Keychain.
+If the password has an unescaped `@`, `#` or `/`, Maki understands that too, and warns you if there is more than one way to read it. Everything is stored in the Keychain.
 
-Qué necesita cada servicio está en [Conexiones](#conexiones).
+What each service needs is in [Connections](#connections).
 
 <br clear="right">
 
-### Un CLI para tus agentes
+### A CLI for your agents
 
-`makisql` les da a Claude Code y a otros agentes acceso a tus conexiones, sin darles las credenciales. Incluye una [skill](skills/makisql/SKILL.md) que les enseña a usarlo.
+`makisql` gives Claude Code and other agents access to your connections, without giving them the credentials. It includes a [skill](skills/makisql/SKILL.md) that teaches them how to use it.
 
 ```sh
-makisql query shop-production - --reason 'Ver si el deploy de ayer dejó órdenes en pending' <<'SQL'
+makisql query shop-production - --reason 'Check if the deploy of yesterday left orders in pending' <<'SQL'
 SELECT status, count(*) AS orders, sum(total) AS revenue
 FROM orders
 WHERE created_at >= now() - interval '7 days'
@@ -49,44 +49,44 @@ ORDER BY revenue DESC;
 SQL
 ```
 
-También sirve para ver schemas y para hacer dumps y restores. Fuera de una terminal responde en JSON. Los pasos para instalarlo están en [Conectar un agente](#conectar-un-agente).
+It also shows schemas, and makes dumps and restores. Outside a terminal it answers in JSON. The steps to install it are in [Connect an agent](#connect-an-agent).
 
-### Cada query de un agente se aprueba con tu huella
+### You approve each query of an agent with your fingerprint
 
-Maki te muestra quién la pide, en qué base, por qué, y la sentencia completa. Corre exactamente lo que ves, una sola vez.
+Maki shows you who asks for it, in which database, why, and the full statement. What runs is exactly what you see, only once.
 
-| Una lectura | Un borrado sin `WHERE` |
+| A read | A delete without `WHERE` |
 |---|---|
-| ![Un pedido de Claude para leer órdenes en producción, a la espera de Touch ID](docs/images/approval-read.png) | ![Un pedido de Claude que borra todas las filas de una tabla, con el aviso de que puede destruir datos](docs/images/approval-write-production.png) |
+| ![A request from Claude to read orders in production, waiting for Touch ID](docs/images/approval-read.png) | ![A request from Claude that deletes every row of a table, with the warning that it can destroy data](docs/images/approval-write-production.png) |
 
-- **Solo leer, por defecto.** En cada conexión, el CLI mode dice si leer, cambiar y borrar se rechaza, se pregunta o se permite. Darles más permiso a los agentes exige Touch ID.
-- **Lo que permitís sin preguntar se nota.** Una conexión donde los agentes pueden cambiar o borrar datos sin tu aprobación lleva el badge `Dangerous`.
-- **Ningún clic aprueba.** Si la Mac no tiene Touch ID disponible, pide tu password de macOS. Esa alternativa se puede apagar.
-- **Todo queda registrado,** sin los datos devueltos, y "Pause CLI mode" corta el acceso de todos.
+- **Only reads, by default.** In each connection, the CLI mode says if reading, updating and deleting is denied, asked about or allowed. Giving agents more permission requires Touch ID.
+- **What you allow without asking is easy to notice.** A connection where agents can change or delete data without your approval has the `Dangerous` badge.
+- **No click approves.** If the Mac has no Touch ID available, Maki asks for your macOS password. You can turn off that alternative.
+- **Everything is logged,** without the returned data, and "Pause CLI mode" cuts off access for all of them.
 
-Qué cubre y qué no está en [Modelo de seguridad](#modelo-de-seguridad).
+What this covers and what it does not is in [Security model](#security-model).
 
-## Compilar e instalar
+## Build and install
 
-Hace falta Xcode 26 o posterior, [Rust](https://rustup.rs) y un certificado de Apple. Alcanza con uno gratuito: Xcode > Settings > Accounts > Manage Certificates > + > Apple Development.
+You need Xcode 26 or later, [Rust](https://rustup.rs) and an Apple certificate. A free one is enough: Xcode > Settings > Accounts > Manage Certificates > + > Apple Development.
 
 ```sh
-make build      # compila Maki Nightly en dist/nightly
-make open       # la instala en ~/Applications y la abre, o la trae al frente si ya está abierta
-make restart    # compila, cierra la que esté abierta y abre la nueva (también: make reset)
+make build      # builds Maki Nightly in dist/nightly
+make open       # installs it in ~/Applications and opens it, or brings it to the front if it is already open
+make restart    # builds, quits the open one and opens the new one (also: make reset)
 ```
 
-Con `CHANNEL=prod` hacen lo mismo con Maki, que es una app separada. `restart` la cierra como ⌘Q: si hay cambios sin guardar te pregunta, y si no la dejás cerrar no reemplaza nada. Si la compilación falla, la app abierta queda como estaba. También están `make quit`, `make test` y `make clean`.
+With `CHANNEL=prod` they do the same with Maki, which is a separate app. `restart` quits it as ⌘Q does: if there are unsaved changes it asks you, and if you do not let it quit, it replaces nothing. If the build fails, the open app stays as it was. There are also `make quit`, `make test` and `make clean`.
 
-Con un certificado, macOS reconoce cada versión nueva y no vuelve a pedir el password del Keychain. Sin certificado, el script se detiene. Con `ADHOC=1` compila igual, pero macOS vuelve a pedir el password después de cada build. El equipo de Apple que firma está en el `Makefile`; para usar otro, `make build CODESIGN_TEAM=<equipo>`.
+With a certificate, macOS recognizes each new version and does not ask for the Keychain password again. Without a certificate, the script stops. With `ADHOC=1` it builds anyway, but macOS asks for the password again after each build. The Apple team that signs is in the `Makefile`; to use another one, `make build CODESIGN_TEAM=<team>`.
 
-## Descargar
+## Download
 
-Cada [release](https://github.com/2fd/maki/releases) trae `maki-<versión>-arm64.dmg`, firmado y notarizado por Apple, para Macs con Apple silicon. Abrilo y arrastrá Maki a Applications antes de usarla: si la abrís desde el `.dmg`, macOS la corre en una copia temporal y no se puede instalar `makisql`.
+Each [release](https://github.com/2fd/maki/releases) has `maki-<version>-arm64.dmg`, signed, and notarized by Apple, for Macs with Apple silicon. Open it and drag Maki to Applications before you use it: if you open it from the `.dmg`, macOS runs it from a temporary copy and `makisql` cannot be installed.
 
-Maki busca versiones nuevas al abrirse y una vez por día, y te avisa en la ventana de conexiones. Cuando elegís "Install and Relaunch", la descarga, comprueba que la firmó el mismo desarrollador y que Apple la notarizó, y sale como ⌘Q: si cancelás, no cambia nada. También podés usar "Check for Updates…" en el menú de la app, o apagar el chequeo en Settings > General. Le pregunta a GitHub, sin mandar datos tuyos ni de tus conexiones. Nightly no se actualiza sola.
+Maki looks for new versions when it opens and once a day, and tells you in the connections window. When you choose "Install and Relaunch", it downloads the new version, checks that the same developer signed it and that Apple notarized it, and quits as ⌘Q does: if you cancel, nothing changes. You can also use "Check for Updates…" in the app menu, or turn off the check in Settings > General. It asks GitHub, without sending any data about you or your connections. Nightly does not update itself.
 
-Para comprobar que el `.dmg` lo compiló GitHub a partir del código de ese tag, con [`gh`](https://cli.github.com):
+To verify that GitHub built the `.dmg` from the code of that tag, with [`gh`](https://cli.github.com):
 
 ```bash
 gh attestation verify maki-0.2.0-arm64.dmg --repo 2fd/maki \
@@ -94,137 +94,137 @@ gh attestation verify maki-0.2.0-arm64.dmg --repo 2fd/maki \
   --signer-workflow 2fd/maki/.github/workflows/release.yml
 ```
 
-## Publicar una versión
+## Publish a version
 
-1. Cambiá `version` en `Sources/DBCore/AppIdentity.swift` y subilo a `main`.
-2. Publicá un release en GitHub con el tag `v<versión>`, por ejemplo `v0.1.0`. Si el tag y la versión no coinciden, el workflow se detiene. Las copias instaladas lo ofrecen cuando tiene su `.dmg`, y nunca si está marcado como pre-release.
+1. Change `version` in `Sources/DBCore/AppIdentity.swift` and push it to `main`.
+2. Publish a release on GitHub with the tag `v<version>`, for example `v0.1.0`, and its notes in English. If the tag and the version do not match, the workflow stops. Installed copies offer it once it has its `.dmg`, and never if it is marked as a pre-release.
 
-[`release.yml`](.github/workflows/release.yml) compila Maki, la firma, la notariza, certifica de qué commit salió y la agrega al release. Antes de empezar espera tu aprobación, en la página de la ejecución. Si falla por un secret o por Apple, corregilo y usá "Re-run jobs".
+[`release.yml`](.github/workflows/release.yml) builds Maki, signs it, notarizes it, attests which commit it came from and adds it to the release. Before it starts, it waits for your approval, on the page of the run. If it fails because of a secret or because of Apple, fix that and use "Re-run jobs".
 
-Notarizar exige una cuenta paga del Apple Developer Program. El certificado tiene que ser del equipo que está en el `Makefile`. Los secrets van en el environment `release` (Settings > Environments) y no en el repositorio, para que solo los lea el job que lo nombra. Ese environment solo acepta tags `v*` y pide la aprobación de un revisor:
+Notarizing requires a paid account of the Apple Developer Program. The certificate has to be from the team in the `Makefile`. The secrets go in the `release` environment (Settings > Environments) and not in the repository, so that only the job that names it can read them. That environment only accepts `v*` tags and asks for the approval of a reviewer:
 
-| Secret | Valor |
+| Secret | Value |
 |---|---|
-| `DEVELOPER_ID_P12_BASE64` | El certificado `Developer ID Application` (G2) con su clave privada, exportado desde Keychain Access como `.p12` y pasado por `base64` |
-| `DEVELOPER_ID_P12_PASSWORD` | El password de ese `.p12` |
-| `NOTARY_KEY` | El contenido del `.p8` de una Team Key de App Store Connect (Users and Access > Integrations), con el rol Developer |
-| `NOTARY_KEY_ID` | El Key ID de esa clave |
-| `NOTARY_ISSUER_ID` | El Issuer ID, que aparece en la misma página |
+| `DEVELOPER_ID_P12_BASE64` | The `Developer ID Application` certificate (G2) with its private key, exported from Keychain Access as a `.p12` and encoded with `base64` |
+| `DEVELOPER_ID_P12_PASSWORD` | The password of that `.p12` |
+| `NOTARY_KEY` | The content of the `.p8` of an App Store Connect Team Key (Users and Access > Integrations), with the Developer role |
+| `NOTARY_KEY_ID` | The Key ID of that key |
+| `NOTARY_ISSUER_ID` | The Issuer ID, which is on the same page |
 
-## Conexiones
+## Connections
 
-Pegá el connection string con ⌘V en la ventana de conexiones, o soltá ahí el archivo. El formulario pide lo que falte.
+Paste the connection string with ⌘V in the connections window, or drop the file there. The form asks for what is missing.
 
-| Conexión | Qué necesita |
+| Connection | What it needs |
 |---|---|
-| PostgreSQL, MySQL, Redis, Memcached | El connection string. También Neon, Supabase, PlanetScale y otros servidores administrados. Si el servidor pide un certificado de cliente, el archivo PEM o `.p12`. |
-| Aurora, RDS y Cloud SQL con IAM | El connection string sin password, TLS que verifique al servidor, y `aws` o `gcloud` instalado y con la sesión iniciada. En Aurora y RDS, `verify-full`. En Cloud SQL, `verify-full` con el nombre DNS de la instancia, o `verify-ca` con la CA de la instancia: su IP no se puede verificar. La app pide un token en cada conexión y no lo guarda. AlloyDB solo funciona con password. |
-| MongoDB Atlas | Lo que da el botón Connect, incluido el comando de `mongosh`. |
-| SQLite | El archivo. La app nunca crea uno nuevo. |
-| Cloudflare D1 | Account ID, database ID y un API token con el permiso D1. No acepta la Global API Key. |
-| Turso y libSQL | La URL `libsql://…` y un token (`turso db tokens create <base>`). |
-| BigQuery | El proyecto y una de estas opciones: el JSON de una service account, el login de `gcloud` (el comando está abajo), o una service account que ese login pueda suplantar. |
+| PostgreSQL, MySQL, Redis, Memcached | The connection string. Also Neon, Supabase, PlanetScale and other managed servers. If the server asks for a client certificate, the PEM or `.p12` file. |
+| Aurora, RDS and Cloud SQL with IAM | The connection string without a password, TLS that verifies the server, and `aws` or `gcloud` installed and logged in. In Aurora and RDS, `verify-full`. In Cloud SQL, `verify-full` with the DNS name of the instance, or `verify-ca` with the CA of the instance: its IP cannot be verified. The app asks for a token for each connection and does not store it. AlloyDB only works with a password. |
+| MongoDB Atlas | What the Connect button gives, including the `mongosh` command. |
+| SQLite | The file. The app never creates a new one. |
+| Cloudflare D1 | Account ID, database ID and an API token with the D1 permission. It does not accept the Global API Key. |
+| Turso and libSQL | The `libsql://…` URL and a token (`turso db tokens create <database>`). |
+| BigQuery | The project and one of these: the JSON of a service account, the `gcloud` login (the command is below), or a service account that this login can impersonate. |
 
-El login de `gcloud` para BigQuery se crea con este comando, que también muestra el formulario. Sin `bigquery.readonly`, Google no deja conectar ni a los agentes ni al modo de solo lectura. Los demás scopes son los que `gcloud` pide siempre.
+This command creates the `gcloud` login for BigQuery. The form shows it too. Without `bigquery.readonly`, Google does not let agents or the read-only mode connect. The other scopes are the ones that `gcloud` always asks for.
 
 ```sh
 gcloud auth application-default login --scopes=openid,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/sqlservice.login,https://www.googleapis.com/auth/bigquery.readonly
 ```
 
-BigQuery, D1 y Turso cobran por lo que se lee. Por eso la app no cuenta filas ni abre una vista de BigQuery hasta que se lo pidas. En BigQuery, cada query tiene un tope de lectura: 1 GiB si no cambiás el de la conexión. La que lo supere no corre, y un `LIMIT` no la hace leer menos. Lo que va a leer y a costar aparece en cada pedido de un agente, y antes de correr algo tuyo que lea más de 1 GiB o cuyo costo no se pueda saber.
+BigQuery, D1 and Turso charge for what is read. That is why the app does not count rows or open a BigQuery view until you ask for it. In BigQuery, each query has a read limit: 1 GiB, unless you change the one of the connection. A query that goes over it does not run, and a `LIMIT` does not make it read less. What it will read and cost is shown in each request of an agent, and before running something of yours that reads more than 1 GiB or whose cost cannot be known.
 
-### Quién garantiza el `Read-only`
+### Who enforces `Read-only`
 
-La app siempre revisa cada sentencia. Además, el servidor la rechaza por su cuenta en estos casos:
+The app always checks each statement. In these cases, the server also rejects it on its own:
 
-| Conexión | El servidor también lo impide |
+| Connection | The server also prevents it |
 |---|---|
-| PostgreSQL, MySQL | Siempre, salvo en Redshift: cada consulta corre en una transacción de solo lectura. En PlanetScale para MySQL no corre nada (ver abajo) |
-| SQLite | Siempre: el archivo se abre en solo lectura |
-| BigQuery | Siempre: el token de la sesión solo puede leer, y la app lo comprueba al conectar |
-| Cloudflare D1 | Solo con un token que tenga únicamente D1 Read |
-| Turso y libSQL | Solo con un token creado con `--read-only` |
-| MongoDB | Solo si el usuario no puede escribir |
-| Redis | Solo con un usuario ACL que no pueda escribir. La app no lo comprueba |
-| Memcached | Nunca |
+| PostgreSQL, MySQL | Always, except in Redshift: each query runs in a read-only transaction. In PlanetScale for MySQL nothing runs (see below) |
+| SQLite | Always: the file is opened read-only |
+| BigQuery | Always: the token of the session can only read, and the app checks that when it connects |
+| Cloudflare D1 | Only with a token that has nothing but D1 Read |
+| Turso and libSQL | Only with a token created with `--read-only` |
+| MongoDB | Only if the user cannot write |
+| Redis | Only with an ACL user that cannot write. The app does not check it |
+| Memcached | Never |
 
-PlanetScale para MySQL, como cualquier Vitess, no confirma que una transacción sea de solo lectura. Por eso ahí no corre el modo seguro `Read-only`, y las lecturas de los agentes corren solo si `Delete` tiene el mismo permiso que `Read`. PlanetScale para PostgreSQL no tiene ese límite.
+PlanetScale for MySQL, like any Vitess, does not confirm that a transaction is read-only. That is why the `Read-only` safe mode does not run there, and the reads of agents run only if `Delete` has the same permission as `Read`. PlanetScale for PostgreSQL does not have that limit.
 
-Al abrir una conexión, la app pregunta qué puede hacer el usuario y lo muestra junto al entorno. Si solo puede leer, no pide confirmar escrituras, y los agentes que entran con ese usuario quedan sin permiso para cambiar ni borrar.
+When a connection opens, the app asks what the user can do and shows it next to the environment. If the user can only read, the app does not ask to confirm writes, and the agents that log in with that user have no permission to update or delete.
 
-La ventana de aprobación dice cuál es el caso, y lo da por hecho solo cuando la app lo comprobó. Para no depender de tu propio login, cargá uno aparte para agentes en el formulario de la conexión. Si en D1 una lectura llega a cambiar datos, la app pausa el acceso de todos los agentes y te avisa.
+The approval window says which case applies, and states that the server enforces it only when the app has checked it. To avoid depending on your own login, add a separate one for agents in the connection form. If a read in D1 does change data, the app pauses the access of all agents and tells you.
 
-## Conectar un agente
+## Connect an agent
 
-1. Creá una conexión.
-2. Instalá `makisql` desde Settings > CLI mode. La carpeta elegida tiene que estar en tu `PATH`.
-3. Instalá la [skill para agentes](skills/makisql/SKILL.md) desde Settings > CLI mode, o con `makisql skill install`. Queda en `~/.agents/skills/makisql`, con un link en `~/.claude/skills` para Claude Code. Con `--dir .claude/skills` queda solo en un proyecto. Reinstalala después de actualizar la app. Si tu agente no usa skills, pedile que lea `makisql guide`: es el mismo texto.
+1. Create a connection.
+2. Install `makisql` from Settings > CLI mode. The folder that you choose has to be in your `PATH`.
+3. Install the [skill for agents](skills/makisql/SKILL.md) from Settings > CLI mode, or with `makisql skill install`. It goes in `~/.agents/skills/makisql`, with a link in `~/.claude/skills` for Claude Code. With `--dir .claude/skills` it goes in a single project. Install it again after you update the app. If your agent does not use skills, ask it to read `makisql guide`: it is the same text.
 
 ```sh
 makisql connections
-makisql query shop-local 'SELECT count(*) FROM orders' --reason 'Contar las órdenes'
-makisql dump shop-local --output shop.dump --table orders --reason 'Copiar las órdenes'
-makisql restore shop-test shop.dump --reason 'Probar con datos reales'
+makisql query shop-local 'SELECT count(*) FROM orders' --reason 'Count the orders'
+makisql dump shop-local --output shop.dump --table orders --reason 'Copy the orders'
+makisql restore shop-test shop.dump --reason 'Test with real data'
 ```
 
-Para un dump alcanza con el permiso `Read`, y después el agente puede leer todo el archivo. Un restore necesita `Delete`, porque corre todo lo que hay en el archivo. Lo que se restaura es una copia privada, tomada antes de pedirte la aprobación.
+The `Read` permission is enough for a dump, and afterwards the agent can read the whole file. A restore needs `Delete`, because it runs everything in the file. What is restored is a private copy, made before you are asked to approve.
 
-Si el agente corre en un sandbox, tiene que poder usar el socket que muestra Settings > CLI mode.
+If the agent runs in a sandbox, it has to be able to use the socket that Settings > CLI mode shows.
 
-## Dumps y restores
+## Dumps and restores
 
-En la app están en el menú File y en el menú contextual de la barra lateral. Un dump copia una base entera, o solo algunas tablas o colecciones, a un único archivo. No hace falta permiso de escritura.
+In the app, they are in the File menu and in the context menu of the sidebar. A dump copies a whole database, or only some tables or collections, to a single file. It does not need write permission.
 
-| Motor | Archivo | Qué necesita | Qué no incluye |
+| Engine | File | What it needs | What it leaves out |
 |---|---|---|---|
-| PostgreSQL | `.dump` o `.sql` | `pg_dump` para copiar y `pg_restore` para restaurar un `.dump`, de la versión del servidor o posterior (`brew install postgresql@17`). Restaurar un `.sql` no necesita nada. | Roles, tablespaces y otras bases |
-| MySQL | `.sql` | Nada | Usuarios y permisos |
-| MongoDB | `.archive`, compatible con `mongorestore` | Nada | Usuarios y roles |
-| SQLite | `.db` | Nada | Nada. Puede conservar texto borrado si hay tablas de búsqueda (FTS). |
-| SQLite, Cloudflare D1, Turso | `.sql` | Nada | `user_version`, `application_id`, las estadísticas de `ANALYZE`, y el contenido de los índices FTS que no guardan su texto. En D1 y Turso se cobran las filas leídas. Si no entra en un pedido, la copia de D1 no es de un solo instante, y una tabla de D1 con 100 columnas no se puede copiar. |
-| Redis | `.redisdump`, que [solo lee esta app](docs/redis-dump.md) | Nada | Usuarios, configuración y funciones. Las claves no son todas del mismo instante. |
+| PostgreSQL | `.dump` or `.sql` | `pg_dump` to copy and `pg_restore` to restore a `.dump`, of the version of the server or later (`brew install postgresql@17`). Restoring a `.sql` needs nothing. | Roles, tablespaces and other databases |
+| MySQL | `.sql` | Nothing | Users and permissions |
+| MongoDB | `.archive`, compatible with `mongorestore` | Nothing | Users and roles |
+| SQLite | `.db` | Nothing | Nothing. It can keep deleted text if there are search tables (FTS). |
+| SQLite, Cloudflare D1, Turso | `.sql` | Nothing | `user_version`, `application_id`, the `ANALYZE` statistics, and the content of FTS indexes that do not store their text. In D1 and Turso, the rows read are charged. If it does not fit in one request, the D1 copy is not of a single moment, and a D1 table with 100 columns cannot be copied. |
+| Redis | `.redisdump`, which [only this app reads](docs/redis-dump.md) | Nothing | Users, configuration and functions. The keys are not all from the same moment. |
 
-Memcached no tiene dumps: el servidor no garantiza listar todas las claves. BigQuery tampoco: exportá las tablas y los resultados a CSV o JSON. CockroachDB y Redshift no se copian, porque `pg_dump` no los copia.
+Memcached has no dumps: the server does not guarantee that it lists every key. Neither does BigQuery: export the tables and the results to CSV or JSON. CockroachDB and Redshift are not copied, because `pg_dump` does not copy them.
 
-Lo que quedó afuera aparece como aviso al terminar. Antes de un restore, la app muestra qué trae el archivo, qué borra y a qué tablas les suma filas, y pide confirmación. En MySQL se rechaza un archivo que cambia otra base que la de destino. Un restore corre todo lo que hay en él, así que restaurá solo archivos en los que confíes. Si falla, SQLite y D1 deshacen todo, y PostgreSQL también, salvo que el archivo tenga sentencias que no lo permitan. Turso puede conservar una parte. MySQL, MongoDB y Redis conservan lo que ya se restauró. D1 sigue con el archivo que ya recibió, aunque detengas el restore. Un dump o un restore que aprobaste para un agente se puede detener desde Agent activity.
+What was left out appears as a warning at the end. Before a restore, the app shows what the file has, what it deletes and which tables it adds rows to, and asks for confirmation. In MySQL, a file that changes a database other than the target is rejected. A restore runs everything in the file, so only restore files that you trust. If it fails, SQLite and D1 undo everything, and so does PostgreSQL, unless the file has statements that do not allow it. Turso may keep a part. MySQL, MongoDB and Redis keep what was already restored. D1 continues with the file that it already received, even if you stop the restore. You can stop a dump or a restore that you approved for an agent from CLI activity.
 
-## Modelo de seguridad
+## Security model
 
-1. Las conexiones se guardan en un único ítem del Keychain. También está ahí la clave que cifra el cache de schemas en disco. `makisql` habla con la app por un socket local y nunca recibe credenciales.
-2. Cada pedido de un agente se aprueba con Touch ID, y corre exactamente la sentencia o el archivo que se mostró. También podés aprobar por un rato, o hasta que se cierre, lo que ese agente o esa terminal pida después: solo leer, también cambiar, o también borrar.
-3. El CLI mode se elige por conexión: `Read`, `Update` y `Delete` pueden estar en `Deny`, `Ask` o `Allow`. Ninguno tiene más permiso que el anterior. El valor inicial es `Read` en `Ask` y lo demás en `Deny`. Subir cualquiera exige Touch ID. Si vos solo podés leer en esa conexión, `Update` y `Delete` quedan en `Deny`.
-4. Qué hace cada sentencia lo decide un clasificador propio. Ante la duda, pide `Delete`. Que una lectura no cambie nada lo garantiza también, según la conexión, [el servidor](#quién-garantiza-el-read-only).
-5. Todo pedido queda en el registro de actividad, sin los datos devueltos. "Pause CLI mode" los rechaza a todos.
-6. Una actualización se instala solo si la firmó el mismo equipo que firmó la app que tenés, si Apple la notarizó y si es más nueva.
+1. The connections are stored in a single Keychain item. The key that encrypts the schema cache on disk is there too. `makisql` talks to the app through a local socket and never receives credentials.
+2. Each request of an agent is approved with Touch ID, and exactly the statement or the file that was shown is what runs. You can also approve, for a while or until it quits, what that agent or that terminal asks for next: only reading, also updating, or also deleting.
+3. The CLI mode is chosen per connection: `Read`, `Update` and `Delete` can be `Deny`, `Ask` or `Allow`. None has more permission than the one before it. The initial value is `Read` in `Ask` and the rest in `Deny`. Raising any of them requires Touch ID. If you can only read in that connection, `Update` and `Delete` stay in `Deny`.
+4. What each statement does is decided by a classifier of our own. When in doubt, it asks for `Delete`. Depending on the connection, [the server](#who-enforces-read-only) also guarantees that a read changes nothing.
+5. Every request stays in the activity log, without the returned data. "Pause CLI mode" rejects them all.
+6. An update is installed only if the team that signed the app that you have also signed it, if Apple notarized it and if it is newer.
 
-**Límites.** Con `Allow` nadie mira el pedido antes de que corra. La diferencia entre `Update` y `Delete` la hace solo la app: un `UPDATE` puede disparar un trigger que borra. El CLI mode no reemplaza los permisos del servidor: para producción usá además un usuario de solo lectura. Lo que devuelve una consulta aprobada queda en manos del agente. Nada de esto protege de un programa que ya controla tu sesión de macOS. El bloqueo de la app oculta las ventanas, pero no cifra nada.
+**Limits.** With `Allow`, nobody looks at the request before it runs. Only the app tells `Update` and `Delete` apart: an `UPDATE` can fire a trigger that deletes. The CLI mode does not replace the permissions of the server: for production, also use a read-only user. What an approved query returns is in the hands of the agent. None of this protects against a program that already controls your macOS session. The app lock hides the windows, but does not encrypt anything.
 
-## Desarrollo
+## Development
 
-`swift build` compila con SwiftPM, después de `scripts/rust.sh`, que compila la librería en Rust. Los tests van con `scripts/dev.sh`, que usa `swiftc` y también funciona dentro de un sandbox:
+`swift build` builds with SwiftPM, after `scripts/rust.sh`, which builds the Rust library. The tests run with `scripts/dev.sh`, which uses `swiftc` and also works inside a sandbox:
 
 ```sh
-scripts/dev.sh build                      # todos los módulos
-scripts/dev.sh test DBPolicy              # los tests de un módulo
-scripts/dev.sh test-all                   # todos, con un proceso por módulo
-scripts/dev.sh check-package              # Package.swift y scripts/modules.txt coinciden
-scripts/dev.sh run uisnap .build/snaps    # las pantallas principales, en claro y oscuro
+scripts/dev.sh build                      # every module
+scripts/dev.sh test DBPolicy              # the tests of one module
+scripts/dev.sh test-all                   # all of them, with one process per module
+scripts/dev.sh check-package              # Package.swift and scripts/modules.txt match
+scripts/dev.sh run uisnap .build/snaps    # the main screens, in light and dark
 ```
 
-Con SwiftPM, corré un módulo por vez: `swift test --filter DBPolicyTests`. `swift test` sin filtro pone todo en un solo proceso, y los tests con límite de tiempo fallan. Con una pantalla real, además, un evento de AppKit puede terminar ahí el proceso con código 0 antes del último test: mirá que esté el resumen. `scripts/dev.sh` evita las dos cosas, y detiene el programa de tests que no termina en 10 minutos (`DEV_TEST_LIMIT`, en segundos). Las imágenes de las hojas y de los demás estados las dejan los tests de cada módulo de interfaz en `$DEV_OUT/snapshots`.
+With SwiftPM, run one module at a time: `swift test --filter DBPolicyTests`. `swift test` without a filter puts everything in a single process, and the tests with a time limit fail. With a real display, an AppKit event can also end the process there with code 0 before the last test: check that the summary is there. `scripts/dev.sh` avoids both, and stops a test program that does not finish in 10 minutes (`DEV_TEST_LIMIT`, in seconds). The images of the sheets and of the other states are written by the tests of each interface module to `$DEV_OUT/snapshots`.
 
-Los íconos se dibujan con `scripts/dev.sh run uisnap --icon prod Resources/AppIcon-prod.icns` (o `nightly`).
+The icons are drawn with `scripts/dev.sh run uisnap --icon prod Resources/AppIcon-prod.icns` (or `nightly`).
 
-Las capturas de este README están en `docs/images` y salen de `uisnap`, con datos inventados: `query`, `form-pasted`, `approval-read` y `approval-write-production`, en su versión `-light`. Si cambia una de esas pantallas, copiá ahí la imagen nueva sin el sufijo.
+The screenshots of this README are in `docs/images` and come from `uisnap`, with made-up data: `query`, `form-pasted`, `approval-read` and `approval-write-production`, in their `-light` version. If one of those screens changes, copy the new image there without the suffix.
 
-### Tests contra servidores reales
+### Tests against real servers
 
-Se saltean si no está la variable de cada motor. Crean objetos con nombres al azar y los borran al terminar, así que usá una base de prueba donde el usuario pueda crear tablas. Por ejemplo, con Homebrew:
+They are skipped if the variable of each engine is not set. They create objects with random names and delete them at the end, so use a test database where the user can create tables. For example, with Homebrew:
 
 ```sh
 brew install postgresql@17 mysql redis memcached
 brew tap mongodb/brew && brew install mongodb-community
-brew services start postgresql@17         # y los demás que quieras probar
+brew services start postgresql@17         # and the others that you want to test
 "$(brew --prefix postgresql@17)/bin/createdb" scratch
 mysql -u root -e 'CREATE DATABASE scratch'
 
@@ -236,18 +236,18 @@ export MAKISQL_TEST_MONGODB_URL="mongodb://localhost:27017/scratch"
 scripts/dev.sh test DBPostgres --filter RealServerTests
 ```
 
-SQLite no necesita variables: sus tests usan el SQLite de macOS. Los de los servicios usan cuentas de verdad. Creá para ellos una base vacía y tokens propios, y borralos después:
+SQLite needs no variables: its tests use the SQLite of macOS. The tests of the services use real accounts. Create an empty database and separate tokens for them, and delete them afterwards:
 
-| Variable | Valor |
+| Variable | Value |
 |---|---|
-| `MAKISQL_TEST_D1_URL` | `d1://<cuenta>/<base>?token=…`, con D1 Edit |
-| `MAKISQL_TEST_D1_READ_TOKEN` | Un token con solo D1 Read |
+| `MAKISQL_TEST_D1_URL` | `d1://<account>/<database>?token=…`, with D1 Edit |
+| `MAKISQL_TEST_D1_READ_TOKEN` | A token with only D1 Read |
 | `MAKISQL_TEST_TURSO_URL` | `libsql://…?authToken=…` |
-| `MAKISQL_TEST_TURSO_READ_TOKEN` | Un token creado con `--read-only` |
-| `MAKISQL_TEST_BIGQUERY_URL` | `bigquery://<proyecto>/<dataset>?location=US`. Sin `credentials_base64=…` usa el login de `gcloud`. Cuesta unos centavos. |
+| `MAKISQL_TEST_TURSO_READ_TOKEN` | A token created with `--read-only` |
+| `MAKISQL_TEST_BIGQUERY_URL` | `bigquery://<project>/<dataset>?location=US`. Without `credentials_base64=…` it uses the `gcloud` login. It costs a few cents. |
 
-Los módulos son `DBPostgres`, `DBMySQL`, `DBRedis`, `DBMemcached`, `DBMongo`, `DBRemoteSQLite`, `DBBigQuery` y `DBDump`. Los tests de `DBDump` hacen un dump y lo restauran en otra base: el usuario tiene que poder crear bases, y para PostgreSQL hacen falta `pg_dump` y `pg_restore`.
+The modules are `DBPostgres`, `DBMySQL`, `DBRedis`, `DBMemcached`, `DBMongo`, `DBRemoteSQLite`, `DBBigQuery` and `DBDump`. The tests of `DBDump` make a dump and restore it into another database: the user has to be able to create databases, and PostgreSQL needs `pg_dump` and `pg_restore`.
 
-## Licencia
+## License
 
-MIT, ver [LICENSE](LICENSE). Algunos tests usan datos de otros proyectos, con sus licencias en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MIT, see [LICENSE](LICENSE). Some tests use data from other projects, with their licenses in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
