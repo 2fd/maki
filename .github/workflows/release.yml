@@ -20,7 +20,7 @@ jobs:
   app:
     runs-on: xcode-27
     environment: release # It has the secrets, so that no other workflow job gets them without naming it.
-    timeout-minutes: 60
+    timeout-minutes: 90 # Apple can take up to 30 for each of the two that it notarizes.
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       TAG: ${{ github.event.release.tag_name }}
@@ -35,7 +35,7 @@ jobs:
             echo "::error::The tag is $TAG, but AppIdentity.version is $version, so the tag has to be v$version"
             exit 1
           fi
-          echo "ZIP=Maki-$version-arm64.zip" >>"$GITHUB_ENV"
+          echo "DMG=Maki-$version-arm64.dmg" >>"$GITHUB_ENV"
 
       - name: Import the certificate
         env:
@@ -61,37 +61,47 @@ jobs:
       - name: Build and sign
         run: make build CHANNEL=prod
 
-      - name: Notarize
+      - name: Notarize and pack
         env:
           KEY: ${{ secrets.NOTARY_KEY }}
           KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: |
           (umask 077; printf '%s\n' "$KEY" >"$RUNNER_TEMP/notary.p8")
-          login=(--key "$RUNNER_TEMP/notary.p8" --key-id "$KEY_ID" --issuer "$ISSUER_ID")
+          notarize() { # .zip or .dmg
+            local login=(--key "$RUNNER_TEMP/notary.p8" --key-id "$KEY_ID" --issuer "$ISSUER_ID") result="$RUNNER_TEMP/notary.json"
+            xcrun notarytool submit "$1" "${login[@]}" --wait --timeout 30m --output-format json | tee "$result"
+            # Not by the exit code: a rejected app is also a submission that finished.
+            if [[ "$(jq -r .status "$result")" != Accepted ]]; then
+              xcrun notarytool log "$(jq -r .id "$result")" "${login[@]}"
+              echo "::error::Apple did not notarize $(basename "$1")"
+              exit 1
+            fi
+          }
+
+          # First the app by itself: with its own ticket, it opens without a connection after it leaves the disk image.
           ditto -c -k --keepParent dist/prod/Maki.app "$RUNNER_TEMP/notarize.zip"
-          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" "${login[@]}" --wait --timeout 30m --output-format json | tee "$RUNNER_TEMP/notary.json"
-          # Not by the exit code: a rejected app is also a submission that finished.
-          if [[ "$(jq -r .status "$RUNNER_TEMP/notary.json")" != Accepted ]]; then
-            xcrun notarytool log "$(jq -r .id "$RUNNER_TEMP/notary.json")" "${login[@]}"
-            echo "::error::Apple did not notarize the app"
-            exit 1
-          fi
-          rm "$RUNNER_TEMP/notary.p8"
-          # The ticket goes in the app and not in the .zip, so that it opens without a connection too.
+          notarize "$RUNNER_TEMP/notarize.zip"
           xcrun stapler staple dist/prod/Maki.app
           spctl --assess --type execute -vv dist/prod/Maki.app
 
-      # After the ticket of Apple, because the attestation is of the exact bytes of the file that people download.
-      - name: Pack
-        run: ditto -c -k --keepParent dist/prod/Maki.app "$ZIP"
+          disk="$RUNNER_TEMP/disk"; mkdir "$disk"
+          ditto dist/prod/Maki.app "$disk/Maki.app"
+          ln -s /Applications "$disk/Applications"
+          diskutil image create from --volumeName Maki "$disk" "$DMG"
+          codesign --sign "Developer ID Application" --timestamp "$DMG"
+          notarize "$DMG"
+          xcrun stapler staple "$DMG"
+          spctl --assess --type open --context context:primary-signature -vv "$DMG"
+          rm "$RUNNER_TEMP/notary.p8"
 
+      # After the ticket of Apple, because the attestation is of the exact bytes of the file that people download.
       - name: Attest the provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: ${{ env.ZIP }}
+          subject-path: ${{ env.DMG }}
 
       - name: Attach the app to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" "$ZIP" --clobber
+        run: gh release upload "$TAG" "$DMG" --clobber

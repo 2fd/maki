@@ -6,7 +6,7 @@ PostgreSQL · MySQL · SQLite · Cloudflare D1 · Turso · BigQuery · Redis · 
 
 ![Una query en Maki: las tablas a la izquierda, el editor y los resultados al centro](docs/images/query.png)
 
-Necesita macOS 26 o posterior y no usa dependencias de terceros. Por ahora se instala [compilándola](#compilar-e-instalar). El detalle de cada función está en [docs/SPEC.md](docs/SPEC.md).
+Necesita macOS 26 o posterior y no usa dependencias de terceros. Podés [descargarla](#descargar) o [compilarla](#compilar-e-instalar). El detalle de cada función está en [docs/SPEC.md](docs/SPEC.md).
 
 ## Lo principal
 
@@ -81,12 +81,12 @@ Con un certificado, macOS reconoce cada versión nueva y no vuelve a pedir el pa
 
 ## Descargar
 
-Cada [release](https://github.com/2fd/maki/releases) trae `Maki-<versión>-arm64.zip`, firmado y notarizado por Apple, para Macs con Apple silicon. Descomprimilo y mové Maki a Applications antes de abrirla: desde Downloads, macOS la corre en una copia temporal y no se puede instalar `makisql`.
+Cada [release](https://github.com/2fd/maki/releases) trae `Maki-<versión>-arm64.dmg`, firmado y notarizado por Apple, para Macs con Apple silicon. Abrilo y arrastrá Maki a Applications antes de usarla: si la abrís desde el `.dmg`, macOS la corre en una copia temporal y no se puede instalar `makisql`.
 
-Para comprobar que el `.zip` lo compiló GitHub a partir del código de ese tag, con [`gh`](https://cli.github.com):
+Para comprobar que el `.dmg` lo compiló GitHub a partir del código de ese tag, con [`gh`](https://cli.github.com):
 
 ```bash
-gh attestation verify Maki-0.1.0-arm64.zip --repo 2fd/maki \
+gh attestation verify Maki-0.1.0-arm64.dmg --repo 2fd/maki \
   --source-ref refs/tags/v0.1.0 \
   --signer-workflow 2fd/maki/.github/workflows/release.yml
 ```
