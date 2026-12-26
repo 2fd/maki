@@ -5,7 +5,7 @@ import Foundation
 struct QuitQuestion: Equatable {
     var changes = 0
     var queries = 0
-    /// Statements of agents that the user approved.
+    /// Statements of agents that run, approved by the user or allowed by the connection.
     var requests = 0
     /// Of the user and of the agents, like the restores.
     var dumps = 0
@@ -44,7 +44,7 @@ struct QuitQuestion: Equatable {
         [
             changes > 0 ? "The changes in the open tabs are not saved." : nil,
             Self.stopping(queries, "A query", "queries"),
-            Self.stopping(requests, "A statement that you approved for an agent", "statements that you approved for agents"),
+            Self.stopping(requests, "A statement of an agent", "statements of agents"),
             Self.stopping(dumps, "A dump", "dumps").map { "\($0) \(dumps == 1 ? "Its file" : "Their files") will be deleted." },
             Self.stopping(restores.count, "A restore", "restores").map { ([$0] + remains).joined(separator: " ") },
         ].compactMap(\.self).joined(separator: "\n")

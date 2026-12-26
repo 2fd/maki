@@ -85,7 +85,7 @@ final class WorkspaceContext {
     /// Agents that log in as this user cannot write either. If the server let them later, it would be without anybody deciding it.
     private func limitAgents() {
         // Another database can have other permissions, and the agents start where the connection says.
-        guard link.access == .readOnly, link.database == link.startingDatabase, connection.agentAccess == .readWrite, connection.agentCredentials == nil else { return }
+        guard link.access == .readOnly, link.database == link.startingDatabase, connection.agentAccess.canChange, connection.agentCredentials == nil else { return }
         services.limitAgents?(connection)
     }
 

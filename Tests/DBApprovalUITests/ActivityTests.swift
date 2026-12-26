@@ -65,7 +65,7 @@ struct ActivityTests {
         (.denied(.connectionChanged), true, "Not run", "You approved it, but the connection changed before it ran."),
         (.denied(.connectionChanged), false, "Denied", "The connection changed while it waited. It didn’t run."),
         (.denied(.appLocked), true, "Not run", "You approved it, but \(AppIdentity.appName) was locked before it ran."),
-        (.denied(.agentAccessPaused), true, "Not run", "You approved it, but agent access was paused before it ran."),
+        (.denied(.agentAccessPaused), true, "Not run", "You approved it, but the CLI mode was paused before it ran."),
         (.denied(.deniedByUser), true, "Denied", "You denied it. It didn’t run."),
         (.denied(.approvalMismatch), true, "Denied", "The approval was for another request. It didn’t run."),
         (.failed(message: "no"), true, "Failed", "You approved it, but it failed."),
@@ -76,6 +76,19 @@ struct ActivityTests {
         #expect(item.entry.wasAnswered == wasAnswered)
         #expect(item.outcome.title == title)
         #expect(item.explanation == explanation)
+    }
+
+    /// The CLI mode allowed it: nobody approved anything, and the log must not say so.
+    @Test(arguments: [
+        (AuditOutcome.succeeded(rows: 1), "Ran", "It was allowed without asking you and it ran."), (.failed(message: "no"), "Failed", "It was allowed without asking you, but it failed."),
+        (.running, "Running", "It was allowed without asking you, and it hasn’t finished."),
+        (.denied(.connectionChanged), "Not run", "It was allowed without asking you, but the connection changed before it ran."),
+    ])
+    func theLogSaysWhatRanWithoutAsking(_ outcome: AuditOutcome, _ title: String, _ explanation: String) async throws {
+        var record = makeRecord(on: shop, outcome: outcome, wasAnswered: false)
+        record.wasAllowed = true
+        let item = try await recorded(record)
+        #expect(item.outcome.title == title && item.explanation == explanation && !item.entry.wasAnswered)
     }
 
     @Test func outcomesCanBeToldApartAtAGlance() async throws {

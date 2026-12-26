@@ -105,7 +105,7 @@ struct ServiceTests {
         harness.authority.approveAll()
         harness.sessions.onExecute { _, _ in throw DBError.server(ServerError(message: "D1 says that this statement changed the database (3 rows written).", code: "READ_CHANGED_DATABASE")) }
         let error = try #require(await failure { try await harness.query("SELECT 1", on: "edge") })
-        #expect(error.code == .serverError && error.reasons == ["Agent access is paused now, until the user turns it on again."])
+        #expect(error.code == .serverError && error.reasons == ["The CLI mode is paused now, until the user turns it on again."])
         #expect(await harness.policies.currentPolicy().isPaused)
         let alarm = try #require(harness.policies.alarms.withLock { $0 }.only), record = try await harness.outcome()
         #expect(alarm.kind == .readChangedDatabase && alarm.connectionName == "Edge" && alarm.requestID == record.id)
@@ -125,7 +125,7 @@ struct ServiceTests {
             harness.sessions.onOpen { throw changed }
             error = try #require(await failure { try await harness.query("SELECT 1", on: "edge") })
         }
-        #expect(error.reasons.contains("Agent access is paused now, until the user turns it on again."))
+        #expect(error.reasons.contains("The CLI mode is paused now, until the user turns it on again."))
         #expect(await harness.policies.currentPolicy().isPaused)
         #expect(harness.policies.alarms.withLock { $0 }.map(\.connectionName) == ["Edge"])
         #expect(try await harness.outcome().id == harness.policies.alarms.withLock { $0 }.first?.requestID)
@@ -182,7 +182,7 @@ struct ServiceTests {
         let harness = Harness([Self.d1, Self.file, bigQuery, Harness.connection()])
         guard case .connections(let list) = try await harness.send(.connections) else { throw NeverHappened(description: "There is a list") }
         #expect(list.map(\.service) == [.d1, .sqlite, .postgres, .bigquery] && list.map(\.engine) == [.sqlite, .sqlite, .postgres, .bigquery])
-        #expect(try Rendering(list, as: .csv).output.hasPrefix("alias,name,engine,service,environment,access\r\nedge,Edge,sqlite,d1,local,read-only\r\n"))
+        #expect(try Rendering(list, as: .csv).output.hasPrefix("alias,name,engine,service,environment,read,update,delete\r\nedge,Edge,sqlite,d1,local,ask,deny,deny\r\n"))
         // Nothing about where they are.
         #expect(!"\(list)".contains("acme") && !"\(list)".contains("notes.db"))
     }

@@ -18,7 +18,7 @@ extension SQLAnalyzer {
             if let effect = catalog.effect(of: name.lowercasedASCII, schema: nil) {
                 if !isOfValue, let row = tokens[owner].name(in: dialect), rows.isColumn(name, of: row) || (isWrite && Self.rowsOfWrites.contains(row)) { continue }
                 let message = "“.\(printable(name))” can call a function that \(effect.message)"
-                result.refuse(isOfValue ? message : "\(message) If it is a column, write it without the name of its table.", kind: effect.kind)
+                result.refuse(isOfValue ? message : "\(message) If it is a column, write it without the name of its table.", kind: effect.kind, action: effect.action)
                 result.warn(.caution, message)
             } else if isOfValue, !catalog.safe.contains(name) {
                 result.noteAttribute(name)

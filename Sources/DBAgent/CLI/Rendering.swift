@@ -16,13 +16,13 @@ extension Rendering {
     }
 
     init(_ connections: [AgentConnection], as format: OutputFormat) throws {
-        let grid = ResultSet(columns: ["alias", "name", "engine", "service", "environment", "access"].map { ResultColumn(name: $0) },
-                             rows: connections.map {
-                                 [.text($0.alias), .text($0.name), .text($0.engine.rawValue), .text($0.service.rawValue), .text($0.environment.rawValue),
-                                  .text($0.access == .readWrite ? "read-write" : "read-only")]
+        let grid = ResultSet(columns: (["alias", "name", "engine", "service", "environment"] + AgentAction.allCases.map(\.rawValue)).map { ResultColumn(name: $0) },
+                             rows: connections.map { connection in
+                                 [connection.alias, connection.name, connection.engine.rawValue, connection.service.rawValue, connection.environment.rawValue].map(DBValue.text)
+                                     + AgentAction.allCases.map { .text(connection.access[$0].rawValue) }
                              })
         output = try Self.text(of: grid, as: format)
-        if connections.isEmpty { remarks = ["No connection is available to agents. The user can turn on their access in \(AppIdentity.appName)."] }
+        if connections.isEmpty { remarks = ["No connection is available to agents. The user can turn on the CLI mode of each one in \(AppIdentity.appName)."] }
     }
 
     init(_ transfer: AgentTransfer, as format: OutputFormat) throws {

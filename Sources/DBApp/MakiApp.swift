@@ -39,7 +39,7 @@ struct MakiApp: App {
         // `AppCommands` has an item for it, which can be turned off.
         .commandsRemoved()
 
-        Window("Agent activity", id: Windows.activityScene) {
+        Window("CLI activity", id: Windows.activityScene) {
             AgentActivityView(services.activity).window(.activity, in: services.windows)
         }
         .defaultSize(width: 980, height: 560)
@@ -98,7 +98,7 @@ private struct WorkspaceWindow: View {
     }
 }
 
-/// Settings > Agents, with the reason why `makisql` cannot connect, if there is one.
+/// Settings > CLI mode, with the reason why `makisql` cannot connect, if there is one.
 private struct AgentsTab: View {
     let services: AppServices
 

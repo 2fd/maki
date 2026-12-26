@@ -93,31 +93,34 @@ struct ActivityItem: Identifiable, Hashable, Sendable {
         }
     }
 
-    /// The user approved it, however it ended. Older entries only say how they ended.
-    private var wasApproved: Bool { details?.wasApproved ?? [.succeeded, .failed, .outcomeUnknown, .running].contains(entry.status) }
+    /// It could run, however it ended. Older entries only say how they ended.
+    private var wasApproved: Bool { wasAllowed || (details?.wasApproved ?? [.succeeded, .failed, .outcomeUnknown, .running].contains(entry.status)) }
+    private var wasAllowed: Bool { details?.wasAllowed == true }
+    /// Who decided that it could run. It starts a sentence.
+    private var approval: String { wasAllowed ? "It was allowed without asking you" : "You approved it" }
 
     private var wasStopped: Bool { details?.wasStopped == true }
 
     /// One sentence about how it ended.
     var explanation: String {
         switch entry.status {
-        case .succeeded where !warnings.isEmpty: "You approved it and it ran, with \(warnings.count == 1 ? "1 warning" : "\(warnings.count.formatted()) warnings")."
-        case .succeeded: "You approved it and it ran."
+        case .succeeded where !warnings.isEmpty: "\(approval) and it ran, with \(warnings.count == 1 ? "1 warning" : "\(warnings.count.formatted()) warnings")."
+        case .succeeded: "\(approval) and it ran."
         case .failed where !wasApproved: "It failed before you were asked. It didn’t run."
-        case .failed where kind == .restore: "You approved it, but it failed." + (service?.failedRestore.map { " \($0)" } ?? "")
-        case .failed: "You approved it, but it failed."
+        case .failed where kind == .restore: "\(approval), but it failed." + (service?.failedRestore.map { " \($0)" } ?? "")
+        case .failed: "\(approval), but it failed."
         case .cancelled where wasStopped && kind == .restore:
-            "You approved it, and then you stopped it." + (service.map { " \($0.stoppedRestore)" } ?? "")
-        case .cancelled where wasStopped: "You approved it, and then you stopped it. Nothing was saved."
-        case .cancelled where wasApproved: "You approved it, but the requester left before it ran."
+            "\(approval), and then you stopped it." + (service.map { " \($0.stoppedRestore)" } ?? "")
+        case .cancelled where wasStopped: "\(approval), and then you stopped it. Nothing was saved."
+        case .cancelled where wasApproved: "\(approval), but the requester left before it ran."
         case .cancelled: "The requester left before you answered."
         case .blocked where kind == .dump || kind == .restore: "\(AppIdentity.appName) refused it without asking you. It didn’t run."
         case .blocked: "The rules of the connection don’t allow it. It didn’t run, and you weren’t asked."
-        case .outcomeUnknown where kind == .restore: "You approved it, and nobody knows how it ended. All of it or a part may be in the database."
-        case .outcomeUnknown where kind == .dump: "You approved it, and nobody knows how it ended. The file may not be complete."
-        case .outcomeUnknown: "You approved it, and nobody knows how it ended. It may have run."
-        case .running: "You approved it, and it hasn’t finished."
-        case .denied where wasApproved: "You approved it, but \(Self.obstacle(details?.denial)) before it ran."
+        case .outcomeUnknown where kind == .restore: "\(approval), and nobody knows how it ended. All of it or a part may be in the database."
+        case .outcomeUnknown where kind == .dump: "\(approval), and nobody knows how it ended. The file may not be complete."
+        case .outcomeUnknown: "\(approval), and nobody knows how it ended. It may have run."
+        case .running: "\(approval), and it hasn’t finished."
+        case .denied where wasApproved: "\(approval), but \(Self.obstacle(details?.denial)) before it ran."
         case .denied: "\(details?.denial.map(Self.explanation) ?? "It was denied.") It didn’t run."
         }
     }
@@ -126,7 +129,7 @@ struct ActivityItem: Identifiable, Hashable, Sendable {
     private static func obstacle(_ reason: DenialReason?) -> String {
         switch reason {
         case .connectionChanged: "the connection changed"
-        case .agentAccessPaused: "agent access was paused"
+        case .agentAccessPaused: "the CLI mode was paused"
         case .appLocked: "\(AppIdentity.appName) was locked"
         case .termsChanged: "what you were told about it changed"
         default: "it was stopped"
@@ -141,7 +144,7 @@ struct ActivityItem: Identifiable, Hashable, Sendable {
         case .queueFull: "Too many requests were waiting."
         case .connectionChanged: "The connection changed while it waited."
         case .authenticationUnavailable: "Touch ID wasn’t available, and the macOS password isn’t allowed."
-        case .agentAccessPaused: "Agent access was paused."
+        case .agentAccessPaused: "The CLI mode was paused."
         case .appLocked: "\(AppIdentity.appName) was locked."
         case .approvalMismatch: "The approval was for another request."
         case .termsChanged: "What you were told about it changed."

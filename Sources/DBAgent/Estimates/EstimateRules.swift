@@ -3,11 +3,11 @@ import Foundation
 
 /// What the rules of a connection say about an estimate, without the user (BQ-3, BQ-4).
 enum EstimateRules {
-    static func check(_ estimate: QueryEstimate, on connection: ConnectionConfig) throws(Refusal) {
+    static func check(_ estimate: QueryEstimate, on connection: ConnectionConfig, isReadOnly: Bool) throws(Refusal) {
         let service = connection.serviceKind.displayName
-        guard connection.agentAccess == .readWrite || estimate.kind == .read else {
+        guard !isReadOnly || estimate.kind == .read else {
             let type = estimate.statementType.map { "calls it \(UntrustedText.singleLine($0, limit: 60).replacing("_", with: " "))" } ?? "does not say that it only reads"
-            throw .blocked(.blockedByPolicy, "Agents can only read from this connection, and this statement was not run.", reasons: ["\(service) \(type)."])
+            throw RequestChecks.notARead(["\(service) \(type)."])
         }
         let limit = connection.maximumBytesPerQuery
         guard let bytes = estimate.scan.bytes, bytes > limit else { return }
@@ -48,7 +48,7 @@ extension StatementAssessment {
     /// With what the service says that the statement does, where that is worse than what this app understood.
     func completed(with estimate: QueryEstimate) -> StatementAssessment {
         var complete = self
-        if estimate.kind.danger > kind.danger { complete.kind = estimate.kind }
+        if estimate.kind.danger > kind.danger { (complete.kind, complete.action) = (estimate.kind, .delete) }
         complete.warnings += estimate.warnings.filter { !warnings.contains($0) }.map { StatementWarning(severity: $0.severity, message: Refusal.cut($0.message)) }
         return complete
     }

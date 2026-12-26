@@ -52,7 +52,7 @@ struct RefusalTests {
         #expect(off.code == .connectionNotFound)
         #expect(off.message == missing.message.replacing("never", with: "known"))
         #expect(offByName.message == missing.message.replacing("never", with: "Shop known"))
-        #expect(off.message.contains("turn on its agent access"))
+        #expect(off.message.contains("turn on its CLI mode"))
         #expect(harness.authority.window.questions.isEmpty)
         #expect(harness.audit.records.allSatisfy { $0.connectionID == nil })
         try await harness.expectNothingRan(.blocked(reasons: [off.message]), .blocked(reasons: [offByName.message]), .blocked(reasons: [missing.message]))

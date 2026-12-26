@@ -94,17 +94,31 @@ struct ConnectionsModelTests {
         let fixture = try await Fixture([makeConnection("Shop", access: .readOnly), makeConnection("Blog")])
         let id = try fixture.id("Shop"), others = fixture.repository.all.filter { $0.id != id }
         fixture.confirms = false
-        await fixture.model.setAgentAccess(.readWrite, of: id)
+        await fixture.model.setPermission(.ask, for: .update, of: id)
         #expect(fixture.repository.connection(id)?.agentAccess == .readOnly && fixture.authorizations.count == 1)
         #expect(fixture.model.failure == nil && fixture.model.notice == "Shop was not changed")
         fixture.confirms = true
-        await fixture.model.setAgentAccess(.readWrite, of: id)
-        #expect(fixture.repository.connection(id)?.agentAccess == .readWrite && fixture.authorizations.count == 2)
+        await fixture.model.setPermission(.ask, for: .update, of: id)
+        #expect(fixture.repository.connection(id)?.agentAccess == AgentAccess(read: .ask, update: .ask) && fixture.authorizations.count == 2)
         // Less access, or the same, asks nothing.
-        await fixture.model.setAgentAccess(.readWrite, of: id)
-        await fixture.model.setAgentAccess(.off, of: id)
+        await fixture.model.setPermission(.ask, for: .update, of: id)
+        await fixture.model.setPermission(.deny, for: .read, of: id)
         #expect(fixture.repository.connection(id)?.agentAccess == .off && fixture.authorizations.count == 2)
         #expect(fixture.repository.all.filter { $0.id != id } == others)
+    }
+
+    /// MODE-8: it lowers the permissions by itself, asks nothing, and they cannot go up again.
+    @Test func aReadOnlySafeModeTakesTheChangesFromAgents() async throws {
+        let fixture = try await Fixture([makeConnection("Shop", access: AgentAccess(read: .allow, update: .allow, delete: .ask))])
+        let id = try fixture.id("Shop")
+        await fixture.model.setSafeMode(.readOnly, of: id)
+        #expect(fixture.repository.connection(id)?.agentAccess == AgentAccess(read: .allow))
+        await fixture.model.setPermission(.ask, for: .update, of: id)
+        #expect(fixture.repository.connection(id)?.agentAccess == AgentAccess(read: .allow) && fixture.authorizations.isEmpty)
+        #expect(fixture.repository.connection(id)?.agentLimit(of: .update) == .deny && fixture.repository.connection(id)?.agentLimit(of: .read) == .allow)
+        // Being able to change again does not give it back to them.
+        await fixture.model.setSafeMode(.off, of: id)
+        #expect(fixture.repository.connection(id)?.agentAccess == AgentAccess(read: .allow))
     }
 
     /// WIN-10
@@ -115,7 +129,7 @@ struct ConnectionsModelTests {
         #expect(fixture.repository.connection(id)?.agentAccess == .readOnly)
         #expect(fixture.repository.connection(try fixture.id("Blog"))?.agentAccess == .readWrite)
         // The window saw another user than the one that the connection has now.
-        await fixture.model.setAgentAccess(.readWrite, of: id)
+        for action in [AgentAction.update, .delete] { await fixture.model.setPermission(.ask, for: action, of: id) }
         var old = seen
         old.username = "somebody_else"
         await fixture.model.limitAgents(of: old)

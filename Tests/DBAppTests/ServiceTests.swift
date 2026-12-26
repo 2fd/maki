@@ -42,13 +42,13 @@ struct ServiceTests {
         #expect(error?.code == .serverError && services.policies.policy.isPaused)
         try await eventually("the user hears about it") { !app.panels.notices.isEmpty }
         let notice = try #require(app.panels.notices.first)
-        #expect(notice.title == "Agent access is paused" && notice.message.contains("“Edge”") && !notice.isDestructive)
+        #expect(notice.title == "The CLI mode is paused" && notice.message.contains("“Edge”") && !notice.isDestructive)
         try await eventually("the activity opens") { shown == [.activity] }
-        #expect(menu(services)["Why agent access is paused…"]?.isEnabled == true)
+        #expect(menu(services)["Why the CLI mode is paused…"]?.isEnabled == true)
         await #expect(throws: AgentError.self) { try await app.ask("SELECT 1", on: "edge").value }
 
         try await services.policies.update { $0.isPaused = false }
-        #expect(menu(services)["Why agent access is paused…"] == nil)
+        #expect(menu(services)["Why the CLI mode is paused…"] == nil)
         await services.stop()
         #expect(app.panels.notices.count == 1)
     }
@@ -59,7 +59,7 @@ struct ServiceTests {
         await services.start()
         await services.policies.pause(because: AgentAlarm(.readChangedDatabase, connectionName: "Edge", requestID: UUID()))
         try await Task.sleep(for: .milliseconds(100))
-        #expect(app.panels.notices.isEmpty && menu(services)["Why agent access is paused…"]?.isEnabled == false)
+        #expect(app.panels.notices.isEmpty && menu(services)["Why the CLI mode is paused…"]?.isEnabled == false)
         #expect(await services.lock.unlock())
         try await eventually("the user hears about it") { app.panels.notices.count == 1 }
         await services.stop()
@@ -71,7 +71,7 @@ struct ServiceTests {
         await services.start()
         await services.policies.pause(because: AgentAlarm(.readChangedDatabase, date: .now.addingTimeInterval(-86_400), connectionName: "Edge", requestID: UUID()))
         try await Task.sleep(for: .milliseconds(100))
-        #expect(app.panels.notices.isEmpty && menu(services)["Why agent access is paused…"] != nil)
+        #expect(app.panels.notices.isEmpty && menu(services)["Why the CLI mode is paused…"] != nil)
         await services.stop()
     }
 

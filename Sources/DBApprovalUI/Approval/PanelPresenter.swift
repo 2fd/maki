@@ -11,7 +11,7 @@ final class PanelPresenter: ApprovalPresenter {
         if panel?.isVisible != true { focus.remember() }
         panel?.close()
         let height = NSScreen.main?.visibleFrame.height ?? 800
-        let panel = PromptPanel(title: "Agent request", content: ApprovalView(model, availableHeight: height), focus: focus,
+        let panel = PromptPanel(title: "CLI request", content: ApprovalView(model, availableHeight: height), focus: focus,
                                 onCancel: { [weak model] in model?.deny() }, onVisibilityChange: { [weak model] in model?.visibilityChanged($0) },
                                 onFrontChange: { [weak model] in model?.flow.frontChanged($0) })
         self.panel = panel

@@ -130,7 +130,7 @@ struct DescriptorTests {
             _ = try await send(json, with: Array(repeating: extra, count: 5), to: harness)
         }
         let greeting = await ServerTests.RawClient(harness)
-        #expect(sendRaw(framed(#"{"type":"hello","version":4}"#), with: [extra, extra], on: greeting.channel.descriptor) > 0)
+        #expect(sendRaw(framed(#"{"type":"hello","version":5}"#), with: [extra, extra], on: greeting.channel.descriptor) > 0)
         guard case .hello = try await greeting.receive() else { throw NeverHappened(description: "The server did not greet") }
         #expect(sendRaw(framed(#"{"type":"query","connection":"shop","statement":"SELECT 1"}"#), with: [], on: greeting.channel.descriptor) > 0)
         _ = try await harness.authority.window.question()

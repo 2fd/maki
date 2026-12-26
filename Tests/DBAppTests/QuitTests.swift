@@ -12,8 +12,8 @@ struct QuitTests {
     @Test func asksOnlyWhenSomethingWouldBeLost() throws {
         #expect(QuitQuestion() == nil)
         #expect(QuitQuestion(queries: 1)?.message == "A query is still running and will be stopped.")
-        #expect(QuitQuestion(requests: 1)?.message == "A statement that you approved for an agent is still running and will be stopped.")
-        #expect(QuitQuestion(requests: 2)?.message == "2 statements that you approved for agents are still running and will be stopped.")
+        #expect(QuitQuestion(requests: 1)?.message == "A statement of an agent is still running and will be stopped.")
+        #expect(QuitQuestion(requests: 2)?.message == "2 statements of agents are still running and will be stopped.")
         let everything = try #require(QuitQuestion(changes: 2, queries: 3, requests: 1))
         #expect(everything.title == "Quit and discard 2 changes?" && everything.message.split(separator: "\n").count == 3)
         #expect(everything.notice.confirmation == "Discard changes" && QuitQuestion(requests: 1)?.notice.confirmation == "Quit")

@@ -44,6 +44,6 @@ struct Notice: Equatable {
 
 extension Notice {
     init(_ alarm: AgentAlarm) {
-        self.init(title: "Agent access is paused", message: alarm.explanation, confirmation: "Show agent activity", isDestructive: false)
+        self.init(title: "The CLI mode is paused", message: alarm.explanation, confirmation: "Show CLI activity", isDestructive: false)
     }
 }

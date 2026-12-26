@@ -17,7 +17,7 @@ public struct SettingsView<Lock: View, Agents: View>: View {
         TabView {
             Tab("General", systemImage: "gearshape") { GeneralSettings(settings) { lock } }
             Tab("Editor", systemImage: "chevron.left.forwardslash.chevron.right") { EditorSettings(settings) }
-            Tab("Agents", systemImage: "terminal") { agents }
+            Tab("CLI mode", systemImage: "terminal") { agents }
         }
         .frame(width: 540)
         .frame(minHeight: 420, idealHeight: 460)

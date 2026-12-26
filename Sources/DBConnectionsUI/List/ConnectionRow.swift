@@ -21,21 +21,22 @@ struct ConnectionRow: View {
             }
             .lineLimit(1)
             Spacer(minLength: Spacing.small)
+            if connection.agentAccess.isDangerous { DangerousBadge().background(backing, in: .capsule) }
             EnvironmentBadge(connection.environment).fixedSize().background(backing, in: .capsule).frame(width: 110, alignment: .leading)
-            SecondaryText(color: connection.agentAccess == .readWrite ? Palette.warning : Palette.textSecondary) {
+            SecondaryText(color: connection.agentAccess.canChange ? Palette.warning : Palette.textSecondary) {
                 HStack(spacing: 6) {
                     Image(systemName: connection.agentAccess.symbol).frame(width: 16)
                     Text(connection.agentAccess.shortName)
                 }
             }
             .frame(width: 92, alignment: .leading)
-            .help(connection.agentAccess.explanation)
+            .help("CLI mode. \(connection.agentAccess.explanation)")
         }
         .padding(.vertical, Spacing.xSmall)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(connection.name)
         .accessibilityValue([connection.serviceKind.displayName, connection.address, connection.environment.displayName,
-                             "Agent access: \(connection.agentAccess.displayName)"].joined(separator: ", "))
+                             "CLI mode: \(connection.agentAccess.summary)\(connection.agentAccess.isDangerous ? ", dangerous" : "")"].joined(separator: ", "))
     }
 
     /// Coloured labels lose their contrast on the background of a selected row, so there they keep the usual one.
@@ -56,18 +57,13 @@ private struct SecondaryText<Content: View>: View {
 
 extension AgentAccess {
     fileprivate var shortName: String {
-        switch self {
-        case .off: "Agents off"
-        case .readOnly: "Agents read"
-        case .readWrite: "Agents write"
+        switch highest {
+        case nil: "CLI off"
+        case .read: "CLI reads"
+        case .update: "CLI updates"
+        case .delete: "CLI deletes"
         }
     }
 
-    fileprivate var symbol: String {
-        switch self {
-        case .off: "nosign"
-        case .readOnly: "eye"
-        case .readWrite: "pencil"
-        }
-    }
+    fileprivate var symbol: String { highest?.symbol ?? "nosign" }
 }

@@ -68,6 +68,12 @@ func drawTables(in studio: Studio) async throws {
         try await studio.drawWindow("window-open-quickly", size: windowSize, WorkspaceView(workspace: idle))
         idle.close()
 
+        if let connection = DemoData.connections.first(where: \.agentAccess.isDangerous) {
+            let dangerous = try await makeWorkspace(connection, in: studio)
+            try await studio.drawWindow("window-dangerous", size: windowSize, WorkspaceView(workspace: dangerous))
+            dangerous.close()
+        }
+
         let refused = DBError.connection("Could not connect to replica.analytics.example.com:5432: connection refused.")
         let broken = try await makeWorkspace(DemoData.connections[10], in: studio, behavior: DemoBehavior(failures: [.connect: refused]))
         try await studio.drawWindow("window-not-connected", size: windowSize, WorkspaceView(workspace: broken))

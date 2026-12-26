@@ -25,7 +25,7 @@ struct WorkspaceToolbar: ToolbarContent {
     }
 }
 
-/// Which connection this is, in place of the title of the window: name, environment, permissions and state, with the address below.
+/// Which connection this is, in place of the title of the window: name, environment, permissions, the danger of its CLI mode and state, with the address below.
 struct ConnectionHeading: View {
     @Environment(WorkspaceModel.self) private var workspace
     let addressWidth: CGFloat
@@ -40,6 +40,7 @@ struct ConnectionHeading: View {
                 Text(connection.name).font(.headline).lineLimit(1)
                 EnvironmentBadge(connection.environment)
                 AccessBadge()
+                if connection.agentAccess.isDangerous { DangerousBadge() }
                 ConnectionStatusMenu()
             }
             .fixedSize()

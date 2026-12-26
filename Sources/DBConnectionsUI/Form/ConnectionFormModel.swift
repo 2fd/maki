@@ -88,7 +88,31 @@ public final class ConnectionFormModel: Identifiable {
     var missingFields: Set<FormField> { missing.filter(fields.server.isEmpty) }
     var testState: Test { test }
     /// The user will have to confirm it with Touch ID on save (SEC-2).
-    var raisesAgentAccess: Bool { fields.agentAccess.privilege > (original?.agentAccess ?? .readOnly).privilege }
+    var raisesAgentAccess: Bool { agentAccess.exceeds(original?.agentAccess ?? .readOnly) }
+    /// Why the user cannot change anything here, so agents cannot either (MODE-8).
+    enum ReadOnlyReason: Hashable {
+        case safeMode, file
+        /// The last test found it. Agents with a login of their own are another user.
+        case login
+    }
+
+    var readOnlyReason: ReadOnlyReason? {
+        if fields.effectiveSafeMode == .readOnly { return .safeMode }
+        if kind == .sqlite, fields.server.file.isReadOnly || fields.server.file.isImmutable { return .file }
+        if case .succeeded(let report) = test, report.access == .readOnly, !fields.hasAgentLogin { return .login }
+        return nil
+    }
+
+    /// What is saved. `fields` keeps what the user chose, which comes back if the reason goes away before that.
+    var agentAccess: AgentAccess {
+        get {
+            var access = fields.agentAccess
+            if readOnlyReason != nil { access[.update] = .deny }
+            return access
+        }
+        set { fields.agentAccess = newValue }
+    }
+
     /// So does letting a query cost more than before (BQ-3).
     var raisesLimit: Bool {
         guard kind == .bigquery else { return false }
@@ -386,7 +410,9 @@ public final class ConnectionFormModel: Identifiable {
         showsProblems = true
         fieldProblems = fields.problems(among: otherAliases)
         focusRequest = FormField.allCases.first { fieldProblems[$0] != nil }
-        return fields.config(id: connectionID, among: otherAliases)
+        var config = fields.config(id: connectionID, among: otherAliases)
+        config?.agentAccess = agentAccess
+        return config
     }
 }
 

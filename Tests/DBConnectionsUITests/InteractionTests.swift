@@ -146,12 +146,56 @@ extension WindowTests {
             // The first row is the title of the section.
             let menu = harness.contextMenu(row: 1, in: table)
             #expect(menu?.items.filter { !$0.isSeparatorItem }.map(\.title)
-                == ["Open", "Edit", "Duplicate", "Agent access", "Safe mode", "Copy connection string", "Copy with password…", "Delete…"])
-            for (title, options, current) in [("Agent access", ["Off", "Read-only", "Read & write"], "Read-only"), ("Safe mode", SafeMode.allCases.map(\.displayName), SafeMode.off.displayName)] {
+                == ["Open", "Edit", "Duplicate", "CLI mode", "Safe mode", "Copy connection string", "Copy with password…", "Delete…"])
+            let mode = menu?.items.first { $0.title == "CLI mode" }?.submenu
+            mode.map { $0.delegate?.menuNeedsUpdate?($0) }
+            #expect(mode?.items.map(\.title) == ["Read", "Update", "Delete"])
+            // No action offers more than the one over it has.
+            for (menu, title, options, current) in [(mode, "Read", ["Deny", "Ask", "Allow"], "Ask"), (mode, "Update", ["Deny", "Ask"], "Deny"), (mode, "Delete", ["Deny"], "Deny"),
+                                                    (menu, "Safe mode", SafeMode.allCases.map(\.displayName), SafeMode.off.displayName)] {
                 let submenu = menu?.items.first { $0.title == title }?.submenu
                 submenu.map { $0.delegate?.menuNeedsUpdate?($0) }
                 #expect(submenu?.items.map(\.title) == options && submenu?.items.filter { $0.state == .on }.map(\.title) == [current])
             }
+        }
+
+        /// The matrix of the CLI mode: lowering an action lowers the ones under it, and none can have more than the one over it.
+        @Test func theMatrixKeepsTheOrderOfTheActions() async throws {
+            let fixture = try await Fixture()
+            let form = try fixture.form()
+            #expect(form.fields.agentAccess == .readOnly && !form.raisesAgentAccess)
+            form.fields.agentAccess[.delete] = .allow
+            #expect(form.fields.agentAccess == .readOnly)
+            for action in AgentAction.allCases { form.fields.agentAccess[action] = .allow }
+            #expect(form.fields.agentAccess.isDangerous && form.raisesAgentAccess)
+            form.fields.agentAccess[.read] = .ask
+            #expect(form.fields.agentAccess == .readWrite && !form.fields.agentAccess.isDangerous)
+            #expect(form.fields.agentAccess.explanation == "Agents can read, change and delete data. You approve each request.")
+        }
+
+        /// MODE-8
+        @Test func theFormLimitsAgentsToWhatTheUserCanDo() async throws {
+            let free = AgentAccess(read: .allow, update: .allow, delete: .ask), fixture = try await Fixture([makeConnection("Shop", access: free)])
+            fixture.model.edit(try fixture.id("Shop"))
+            let form = try #require(fixture.model.form)
+            #expect(form.agentAccess == free && form.readOnlyReason == nil)
+            form.fields.safeMode = .readOnly
+            #expect(form.agentAccess == AgentAccess(read: .allow) && form.readOnlyReason == .safeMode)
+            // Nothing was saved yet, so nothing is lost.
+            form.fields.safeMode = .off
+            #expect(form.agentAccess == free)
+
+            fixture.sessions.set { $0.access = .readOnly }
+            form.runTest()
+            await wait(for: "the test ends") { if case .succeeded = form.testState { true } else { false } }
+            #expect(form.agentAccess == AgentAccess(read: .allow) && form.readOnlyReason == .login)
+            form.fields.hasAgentLogin = true
+            #expect(form.readOnlyReason == nil)
+            form.fields.hasAgentLogin = false
+            form.runTest()
+            await wait(for: "the test ends") { if case .succeeded = form.testState { true } else { false } }
+            await form.save().value
+            #expect(fixture.repository.all.first?.agentAccess == AgentAccess(read: .allow) && fixture.authorizations.isEmpty)
         }
 
         @Test func pastedPasswordsAreNeverOnScreen() async throws {

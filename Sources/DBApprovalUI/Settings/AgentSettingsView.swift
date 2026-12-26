@@ -5,7 +5,7 @@ import DBDesign
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The Agents tab of the settings window (SET-3).
+/// The CLI mode tab of the settings window (SET-3).
 public struct AgentSettingsView: View {
     private let model: AgentSettingsModel
     private let showActivity: () -> Void
@@ -40,7 +40,7 @@ public struct AgentSettingsView: View {
     private var access: some View {
         Section {
             Toggle(isOn: Binding(get: { model.policy.isPaused }, set: { isPaused in change(.pause) { $0.isPaused = isPaused } })) {
-                Text("Pause agent access")
+                Text("Pause CLI mode")
                 Text("Refuses every request, including the ones that wait.")
             }
             .disabled(model.store.loadProblem != nil)
@@ -50,9 +50,9 @@ public struct AgentSettingsView: View {
                 Button("Show activity", action: showActivity)
             } label: {
                 Text("Activity")
-                Text("Every request, what you answered and how it ended.")
+                Text("Every request, also the ones that run without asking you, and how it ended.")
             }
-            if let problem = model.store.loadProblem { ProblemLabel("The settings for agents could not be read, so their access is paused. \(problem)") }
+            if let problem = model.store.loadProblem { ProblemLabel("The settings of the CLI mode could not be read, so it is paused. \(problem)") }
         }
     }
 
@@ -79,7 +79,7 @@ public struct AgentSettingsView: View {
         } header: {
             Text("Approval")
         } footer: {
-            SettingsFootnote("You approve each request, one by one. Changes that give agents more freedom need Touch ID.")
+            SettingsFootnote("You approve each request, one by one, unless the CLI mode of its connection allows it. Changes that give agents more freedom need Touch ID.")
         }
         .disabled(model.isChangingPolicy || model.store.loadProblem != nil)
     }
@@ -145,7 +145,7 @@ public struct AgentSettingsView: View {
         } header: {
             Text("Agents in a sandbox")
         } footer: {
-            SettingsFootnote("\(model.tool.name) talks to \(AppIdentity.appName) through this Unix socket. If your agent runs in a sandbox, add the path to the sockets that it allows. Opening it doesn’t skip your approval.")
+            SettingsFootnote("\(model.tool.name) talks to \(AppIdentity.appName) through this Unix socket. If your agent runs in a sandbox, add the path to the sockets that it allows. Opening it doesn’t give agents more permissions.")
         }
     }
 

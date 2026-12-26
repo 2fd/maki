@@ -12,11 +12,16 @@ struct Findings {
     private(set) var warnings: [StatementWarning] = []
     private(set) var isDestructive = false
     private(set) var syntaxError: DBError?
+    /// Only grows, like `kind`.
+    private(set) var action = AgentAction.read
     private var unknownFunctions: [String] = []
     private var attributes: [String] = []
 
-    mutating func refuse(_ reason: String, kind: StatementKind = .read) {
+    /// - Parameter action: what an agent needs to run it. Only `.update` when nothing is deleted for sure. `nil` is `.delete`, except for what is refused
+    ///   without having an effect.
+    mutating func refuse(_ reason: String, kind: StatementKind = .read, action: AgentAction? = nil) {
         if kind.privilege > self.kind.privilege { self.kind = kind }
+        self.action = max(self.action, action ?? (kind == .read ? .update : .delete))
         guard violations.count < Self.maximumMessages, !violations.contains(reason) else { return }
         violations.append(reason)
     }
@@ -28,8 +33,8 @@ struct Findings {
     }
 
     /// Refuses a statement that has an effect, and warns with the same words where it is allowed to run.
-    mutating func refuseEffect(_ message: String, kind: StatementKind, isDestructive: Bool = false) {
-        refuse(message, kind: kind)
+    mutating func refuseEffect(_ message: String, kind: StatementKind, action: AgentAction? = nil, isDestructive: Bool = false) {
+        refuse(message, kind: kind, action: isDestructive ? .delete : action)
         warn(isDestructive ? .danger : .caution, message)
         if isDestructive { self.isDestructive = true }
     }
@@ -40,6 +45,9 @@ struct Findings {
         syntaxError = error as? DBError
         refuse("The command could not be read. \(message)", kind: .unknown)
     }
+
+    /// A session that only reads stops the ones of a read. In any other one, they can delete.
+    var hidesEffects: Bool { !unknownFunctions.isEmpty || !attributes.isEmpty }
 
     mutating func noteUnknownFunction(_ name: String) { Self.note(name, in: &unknownFunctions) }
 
@@ -57,6 +65,7 @@ struct Findings {
 
     mutating func merge(_ other: Findings) {
         if other.kind.privilege > kind.privilege { kind = other.kind }
+        action = max(action, other.action)
         isDestructive = isDestructive || other.isDestructive
         syntaxError = syntaxError ?? other.syntaxError
         for reason in other.violations { refuse(reason) }
@@ -82,7 +91,7 @@ struct Findings {
         let order: [StatementWarning.Severity] = [.danger, .caution, .info]
         let sorted = order.flatMap { severity in warnings.filter { $0.severity == severity } }
         return StatementAssessment(kind: kind, statementCount: statementCount, readOnlyViolations: violations,
-                                   isDestructive: isDestructive, warnings: sorted, syntaxError: syntaxError)
+                                   isDestructive: isDestructive, warnings: sorted, action: action != .read && hidesEffects ? .delete : action, syntaxError: syntaxError)
     }
 }
 

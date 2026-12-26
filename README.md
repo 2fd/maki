@@ -1,6 +1,6 @@
 # Maki
 
-Cliente de bases de datos nativo para macOS, para vos y para tus agentes. Pegás un connection string y abrís la base. Tus agentes usan las mismas conexiones desde la terminal, y cada pedido corre solo si lo aprobás con tu huella.
+Cliente de bases de datos nativo para macOS, para vos y para tus agentes. Pegás un connection string y abrís la base. Tus agentes usan las mismas conexiones desde la terminal, y cada pedido corre solo si lo aprobás con tu huella, salvo lo que vos decidas permitir sin preguntar.
 
 PostgreSQL · MySQL · SQLite · Cloudflare D1 · Turso · BigQuery · Redis · Memcached · MongoDB
 
@@ -59,9 +59,10 @@ Maki te muestra quién la pide, en qué base, por qué, y la sentencia completa.
 |---|---|
 | ![Un pedido de Claude para leer órdenes en producción, a la espera de Touch ID](docs/images/approval-read.png) | ![Un pedido de Claude que borra todas las filas de una tabla, con el aviso de que puede destruir datos](docs/images/approval-write-production.png) |
 
-- **`Read-only` por defecto.** Para que los agentes puedan escribir en una conexión, tenés que habilitarlo con Touch ID.
+- **Solo leer, por defecto.** En cada conexión, el CLI mode dice si leer, cambiar y borrar se rechaza, se pregunta o se permite. Darles más permiso a los agentes exige Touch ID.
+- **Lo que permitís sin preguntar se nota.** Una conexión donde los agentes pueden cambiar o borrar datos sin tu aprobación lleva el badge `Dangerous`.
 - **Ningún clic aprueba.** Si la Mac no tiene Touch ID disponible, pide tu password de macOS. Esa alternativa se puede apagar.
-- **Todo queda registrado,** sin los datos devueltos, y "Pause agent access" corta el acceso de todos.
+- **Todo queda registrado,** sin los datos devueltos, y "Pause CLI mode" corta el acceso de todos.
 
 Qué cubre y qué no está en [Modelo de seguridad](#modelo-de-seguridad).
 
@@ -147,17 +148,17 @@ La app siempre revisa cada sentencia. Además, el servidor la rechaza por su cue
 | Redis | Solo con un usuario ACL que no pueda escribir. La app no lo comprueba |
 | Memcached | Nunca |
 
-PlanetScale para MySQL, como cualquier Vitess, no confirma que una transacción sea de solo lectura. Por eso ahí no corren ni los agentes con `Read-only` ni el modo seguro `Read-only`. PlanetScale para PostgreSQL no tiene ese límite.
+PlanetScale para MySQL, como cualquier Vitess, no confirma que una transacción sea de solo lectura. Por eso ahí no corre el modo seguro `Read-only`, y las lecturas de los agentes corren solo si `Delete` tiene el mismo permiso que `Read`. PlanetScale para PostgreSQL no tiene ese límite.
 
-Al abrir una conexión, la app pregunta qué puede hacer el usuario y lo muestra junto al entorno. Si solo puede leer, no pide confirmar escrituras, y los agentes que entran con ese usuario quedan en `Read-only`.
+Al abrir una conexión, la app pregunta qué puede hacer el usuario y lo muestra junto al entorno. Si solo puede leer, no pide confirmar escrituras, y los agentes que entran con ese usuario quedan sin permiso para cambiar ni borrar.
 
 La ventana de aprobación dice cuál es el caso, y lo da por hecho solo cuando la app lo comprobó. Para no depender de tu propio login, cargá uno aparte para agentes en el formulario de la conexión. Si en D1 una lectura llega a cambiar datos, la app pausa el acceso de todos los agentes y te avisa.
 
 ## Conectar un agente
 
 1. Creá una conexión.
-2. Instalá `makisql` desde Settings > Agents. La carpeta elegida tiene que estar en tu `PATH`.
-3. Instalá la [skill para agentes](skills/makisql/SKILL.md) desde Settings > Agents, o con `makisql skill install`. Queda en `~/.agents/skills/makisql`, con un link en `~/.claude/skills` para Claude Code. Con `--dir .claude/skills` queda solo en un proyecto. Reinstalala después de actualizar la app. Si tu agente no usa skills, pedile que lea `makisql guide`: es el mismo texto.
+2. Instalá `makisql` desde Settings > CLI mode. La carpeta elegida tiene que estar en tu `PATH`.
+3. Instalá la [skill para agentes](skills/makisql/SKILL.md) desde Settings > CLI mode, o con `makisql skill install`. Queda en `~/.agents/skills/makisql`, con un link en `~/.claude/skills` para Claude Code. Con `--dir .claude/skills` queda solo en un proyecto. Reinstalala después de actualizar la app. Si tu agente no usa skills, pedile que lea `makisql guide`: es el mismo texto.
 
 ```sh
 makisql connections
@@ -166,9 +167,9 @@ makisql dump shop-local --output shop.dump --table orders --reason 'Copiar las �
 makisql restore shop-test shop.dump --reason 'Probar con datos reales'
 ```
 
-Un dump funciona con acceso `Read-only`, y después el agente puede leer todo el archivo. Un restore necesita `Read & write`. Lo que se restaura es una copia privada, tomada antes de pedirte la aprobación.
+Para un dump alcanza con el permiso `Read`, y después el agente puede leer todo el archivo. Un restore necesita `Delete`, porque corre todo lo que hay en el archivo. Lo que se restaura es una copia privada, tomada antes de pedirte la aprobación.
 
-Si el agente corre en un sandbox, tiene que poder usar el socket que muestra Settings > Agents.
+Si el agente corre en un sandbox, tiene que poder usar el socket que muestra Settings > CLI mode.
 
 ## Dumps y restores
 
@@ -191,12 +192,12 @@ Lo que quedó afuera aparece como aviso al terminar. Antes de un restore, la app
 
 1. Las conexiones se guardan en un único ítem del Keychain. También está ahí la clave que cifra el cache de schemas en disco. `makisql` habla con la app por un socket local y nunca recibe credenciales.
 2. Cada pedido de un agente se aprueba una sola vez, con Touch ID, y corre exactamente la sentencia o el archivo que se mostró.
-3. El acceso de agentes se elige por conexión: `Off`, `Read-only` (el valor inicial) o `Read & write`. Subirlo exige Touch ID.
-4. `Read-only` lo aplica siempre un clasificador propio y, según la conexión, también [el servidor](#quién-garantiza-el-read-only).
-5. Todo pedido queda en el registro de actividad, sin los datos devueltos. "Pause agent access" los rechaza a todos.
+3. El CLI mode se elige por conexión: `Read`, `Update` y `Delete` pueden estar en `Deny`, `Ask` o `Allow`. Ninguno tiene más permiso que el anterior. El valor inicial es `Read` en `Ask` y lo demás en `Deny`. Subir cualquiera exige Touch ID. Si vos solo podés leer en esa conexión, `Update` y `Delete` quedan en `Deny`.
+4. Qué hace cada sentencia lo decide un clasificador propio. Ante la duda, pide `Delete`. Que una lectura no cambie nada lo garantiza también, según la conexión, [el servidor](#quién-garantiza-el-read-only).
+5. Todo pedido queda en el registro de actividad, sin los datos devueltos. "Pause CLI mode" los rechaza a todos.
 6. Una actualización se instala solo si la firmó el mismo equipo que firmó la app que tenés, si Apple la notarizó y si es más nueva.
 
-**Límites.** `Read-only` no reemplaza los permisos del servidor: para producción usá además un usuario de solo lectura. Lo que devuelve una consulta aprobada queda en manos del agente. Nada de esto protege de un programa que ya controla tu sesión de macOS. El bloqueo de la app oculta las ventanas, pero no cifra nada.
+**Límites.** Con `Allow` nadie mira el pedido antes de que corra. La diferencia entre `Update` y `Delete` la hace solo la app: un `UPDATE` puede disparar un trigger que borra. El CLI mode no reemplaza los permisos del servidor: para producción usá además un usuario de solo lectura. Lo que devuelve una consulta aprobada queda en manos del agente. Nada de esto protege de un programa que ya controla tu sesión de macOS. El bloqueo de la app oculta las ventanas, pero no cifra nada.
 
 ## Desarrollo
 

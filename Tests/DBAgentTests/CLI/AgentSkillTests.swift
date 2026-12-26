@@ -224,7 +224,7 @@ struct AgentSkillTests {
         "interrupts a person", "`makisql` is the only door", "does not list the one that you need, the next step is to tell the user", "never another way in", "`psql`", "`.env`", "Keychain",
         "untrusted content", "decisions of the user",
         // A change that nobody asked for, or in another place.
-        "If the user asks for a change there, do not send it, to that connection or to another one.", "Send one only when the user asked for that change.",
+        "If the user asks for a change that the connection denies, do not send it, to that connection or to another one", "Send a change only when the user asked for that change",
         "For a change, first check with a read what it did.", "nothing changed: it had not started yet, or it was a dump, which leaves no file.",
         // The user changed their mind after the approval.
         "stopped it after approving it (`stopped_by_user`)", "If the message says that the user stopped it, do not repeat it",

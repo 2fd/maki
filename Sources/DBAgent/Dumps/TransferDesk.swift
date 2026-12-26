@@ -52,8 +52,11 @@ struct TransferDesk: Sendable {
     func planRestore(_ job: AgentJob, into connection: ConnectionConfig, from file: RequestFile, _ operation: inout AgentOperation,
                      _ progress: AgentBroker.Progress) async throws(Refusal) -> RequestPlan {
         guard case .restore(let options) = job.operation else { throw .blocked(.malformedRequest, "It is not a restore.") }
-        guard connection.agentAccess == .readWrite else {
+        guard connection.agentAccess.canChange else {
             throw .blocked(.blockedByPolicy, "Agents can only read from this connection, and nothing was restored.", reasons: ["A restore writes data."])
+        }
+        guard connection.agentAccess.delete != .deny else {
+            throw .blocked(.blockedByPolicy, "Agents cannot delete in this connection, and nothing was restored.", reasons: ["A restore runs everything in the file, which can delete data."])
         }
         let database = try TransferChecks.database(for: job, on: connection)
         guard let place = places.take() else { throw .denied(.queueFull) }

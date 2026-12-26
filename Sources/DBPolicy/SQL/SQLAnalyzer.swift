@@ -151,7 +151,18 @@ struct SQLAnalyzer {
             return result.refuseEffect("“\(printable(head))” is not a statement this app recognizes.", kind: .unknown)
         }
         effect.refine(head: head, words: keywords, dialect: dialect)
-        result.refuseEffect(effect.message, kind: effect.kind, isDestructive: effect.isDestructive)
+        if effect.action == .update, ["CREATE", "ALTER"].contains(head), queryMayDelete() { effect.action = .delete }
+        result.refuseEffect(effect.message, kind: effect.kind, action: effect.action, isDestructive: effect.isDestructive)
+    }
+
+    /// The query of `CREATE TABLE … AS SELECT` runs, and the one of a view will. Nothing else of the statement is looked at, because the types of the
+    /// columns look like functions.
+    private func queryMayDelete() -> Bool {
+        guard let start = keywords.firstIndex(where: { $0 == "SELECT" }) else { return false }
+        var query = self
+        query.result = Findings()
+        query.scan(from: start)
+        return query.result.hidesEffects || query.result.action == .delete
     }
 
     // MARK: EXPLAIN, DESCRIBE and SHOW

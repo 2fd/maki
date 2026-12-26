@@ -22,8 +22,8 @@ struct ServerTests {
             try await withDeadline(.seconds(10)) { try WireCoding.decode(ServerMessage.self, from: try await channel.receive()) }
         }
         func greet() async throws {
-            try await send(#"{"type":"hello","version":4}"#)
-            guard case .hello(version: 4) = try await receive() else { throw NeverHappened(description: "The server did not greet") }
+            try await send(#"{"type":"hello","version":5}"#)
+            guard case .hello(version: 5) = try await receive() else { throw NeverHappened(description: "The server did not greet") }
         }
         func error() async throws -> AgentError {
             guard case .error(let error) = try await receive() else { throw NeverHappened(description: "It is not an error") }
@@ -54,7 +54,7 @@ struct ServerTests {
         await client.expectClosed()
     }
 
-    @Test(arguments: ["", "[", #"{"type":"hello","version":4}"#, #"{"type":"query","connection":"shop"}"#, String(repeating: "[", count: 1_000_000)])
+    @Test(arguments: ["", "[", #"{"type":"hello","version":5}"#, #"{"type":"query","connection":"shop"}"#, String(repeating: "[", count: 1_000_000)])
     func aBadRequestEndsTheConnection(_ request: String) async throws {
         let harness = Harness()
         harness.authority.approveAll()
@@ -168,7 +168,7 @@ struct ServerTests {
 
     @Test func aSlowButHonestClientIsAttended() async throws {
         let client = await RawClient(Harness())
-        for byte in withUnsafeBytes(of: UInt32(28).bigEndian, Array.init) + Array(#"{"type":"hello","version":4}"#.utf8) {
+        for byte in withUnsafeBytes(of: UInt32(28).bigEndian, Array.init) + Array(#"{"type":"hello","version":5}"#.utf8) {
             #expect(Darwin.send(client.channel.descriptor, [byte], 1, 0) == 1)
             try await Task.sleep(for: .milliseconds(1))
         }
@@ -265,7 +265,7 @@ struct ServerTests {
             _ = Task {
                 let channel = FrameChannel(owning: far)
                 _ = try await channel.receive()
-                try await channel.send(try WireCoding.encode(ServerMessage.hello(version: 4)))
+                try await channel.send(try WireCoding.encode(ServerMessage.hello(version: 5)))
                 _ = try await channel.receive()
                 for message in messages { try await channel.send(try WireCoding.encode(message)) }
             }
@@ -280,8 +280,8 @@ struct ServerTests {
         #expect(await perform([.progress(.waitingForApproval, limit: .seconds(5))])?.code == .appUnreachable)
         #expect(await perform([.progress(.connecting, limit: .seconds(5))])?.code == .appUnreachable)
         #expect(await perform([.progress(.connecting, limit: .seconds(5)), .progress(.running, limit: .seconds(5))])?.code == .outcomeUnknown)
-        #expect(await perform([.hello(version: 4)])?.code == .appUnreachable)
-        #expect(await perform([.progress(.running, limit: .seconds(5)), .hello(version: 4)])?.code == .outcomeUnknown)
+        #expect(await perform([.hello(version: 5)])?.code == .appUnreachable)
+        #expect(await perform([.progress(.running, limit: .seconds(5)), .hello(version: 5)])?.code == .outcomeUnknown)
         #expect(await perform([.error(AgentError(.denied, "no"))]) == AgentError(.denied, "no"))
     }
 

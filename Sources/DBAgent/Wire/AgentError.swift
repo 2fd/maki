@@ -94,7 +94,7 @@ extension AgentError {
         case .approvalMismatch: AgentError(.approvalMismatch, "The approval was for another request. Send it again.")
         case .termsChanged: AgentError(.termsChanged, "What the user approved was not true any more, such as how much it reads. It was not run. Send it again.")
         case .authenticationUnavailable: AgentError(.authenticationUnavailable, "\(app) could not authenticate the user.")
-        case .agentAccessPaused: AgentError(.agentAccessPaused, "Agent access is paused in \(app).")
+        case .agentAccessPaused: AgentError(.agentAccessPaused, "The CLI mode is paused in \(app).")
         case .appLocked: AgentError(.appLocked, "\(app) is locked.")
         }
     }

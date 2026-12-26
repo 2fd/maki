@@ -178,7 +178,7 @@ struct PolicyStoreTests {
         connection.agentAccess = .readWrite
         let refused = Task { try await repository.update(connection) }
         try await eventually("macOS asks") { !device.asking.isEmpty }
-        #expect(device.asking.first?.reason == "give agents read & write access to “Shop”")
+        #expect(device.asking.first?.reason == "change the CLI mode (read: ask, update: ask, delete: ask) in “Shop”")
         try device.answer(.cancelled)
         await #expect(throws: ConnectionRepositoryError.accessNotAuthorized) { try await refused.value }
         let confirmed = Task { try await repository.update(connection) }

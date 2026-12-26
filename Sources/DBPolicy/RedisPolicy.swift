@@ -34,7 +34,7 @@ enum RedisPolicy {
         } else if name == "XREAD" {
             findings.refuseEffect("XREAD waits for data, or its options are not known.", kind: .unknown)
         } else if writes.contains(name) {
-            findings.refuseEffect("\(name) can write data.", kind: .write)
+            findings.refuseEffect("\(name) can write data.", kind: .write, action: onlyAdds(command) ? .update : .delete)
         } else if scripts.contains(name) {
             findings.refuseEffect("\(name) runs a script that cannot be checked.", kind: .unknown)
         } else if administration.contains(name) || reads[name] != nil {
@@ -98,6 +98,25 @@ enum RedisPolicy {
         reads["MODULE"] = ["LIST", "HELP"]
         return reads
     }()
+
+    // MARK: Changes that delete nothing
+
+    /// They add something, or change a value that somebody names. The other writes can remove a key or a part of it, also by its expiration or because
+    /// the result that they store is empty.
+    private static let updates = words("""
+        SET SETNX SETEX PSETEX SETRANGE SETBIT MSET MSETNX MSETEX APPEND GETSET INCR INCRBY INCRBYFLOAT DECR DECRBY PERSIST TOUCH RENAMENX COPY BITFIELD
+        HSET HSETNX HSETEX HMSET HINCRBY HINCRBYFLOAT HPERSIST LPUSH LPUSHX RPUSH RPUSHX LINSERT LSET SADD ZADD ZINCRBY PFADD PFMERGE GEOADD XADD
+        PUBLISH SPUBLISH JSON.SET JSON.MSET JSON.TOGGLE JSON.NUMINCRBY JSON.NUMMULTBY JSON.STRAPPEND JSON.ARRAPPEND JSON.ARRINSERT
+        TS.ADD TS.MADD TS.INCRBY TS.DECRBY BF.ADD BF.MADD BF.INSERT BF.RESERVE CF.ADD CF.ADDNX CF.INSERT CF.INSERTNX CF.RESERVE CMS.INCRBY CMS.INITBYDIM
+        CMS.INITBYPROB TOPK.ADD TOPK.INCRBY TOPK.RESERVE TDIGEST.ADD TDIGEST.CREATE VADD VSETATTR
+        """)
+
+    private static func onlyAdds(_ command: RedisCommand) -> Bool {
+        guard updates.contains(command.name) else { return false }
+        // `XADD key [NOMKSTREAM] MAXLEN 1000 * …` takes the oldest entries out.
+        guard command.name == "XADD" else { return true }
+        return !command.arguments.indices.contains { command.keyword(at: $0).map(["MAXLEN", "MINID"].contains) ?? false }
+    }
 
     // MARK: Everything else, to explain the refusal and to warn where writes are allowed
 

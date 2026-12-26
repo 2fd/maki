@@ -14,9 +14,9 @@ struct AppItems: View {
             Button("Agents can’t connect…", systemImage: "exclamationmark.triangle") { services.windows.show(.settings) }.disabled(isLocked)
         }
         if services.policies.alarm != nil {
-            Button("Why agent access is paused…", systemImage: "exclamationmark.triangle") { services.windows.show(.settings) }.disabled(isLocked)
+            Button("Why the CLI mode is paused…", systemImage: "exclamationmark.triangle") { services.windows.show(.settings) }.disabled(isLocked)
         }
-        Toggle("Pause agent access", systemImage: "pause.circle", isOn: Binding { services.policies.policy.isPaused } set: { pause($0) })
+        Toggle("Pause CLI mode", systemImage: "pause.circle", isOn: Binding { services.policies.policy.isPaused } set: { pause($0) })
             .disabled(isLocked || services.policies.loadProblem != nil)
         Divider()
         if isLocked {
@@ -32,7 +32,7 @@ struct AppItems: View {
     private func pause(_ isPaused: Bool) {
         Task {
             do { try await services.policies.update { $0.isPaused = isPaused } } catch {
-                await Notice(title: isPaused ? "Agent access was not paused" : "Agent access is still paused", message: error.localizedDescription).present()
+                await Notice(title: isPaused ? "The CLI mode was not paused" : "The CLI mode is still paused", message: error.localizedDescription).present()
             }
         }
     }
@@ -84,7 +84,7 @@ struct WindowItems: View {
     var body: some View {
         Group {
             Button("Connections", systemImage: "cylinder.split.1x2") { services.windows.show(.connections) }.keyboardShortcut("0")
-            Button("Agent activity", systemImage: "list.bullet.rectangle") { services.windows.show(.activity) }
+            Button("CLI activity", systemImage: "list.bullet.rectangle") { services.windows.show(.activity) }
         }
         .disabled(services.lock.isContentHidden)
     }

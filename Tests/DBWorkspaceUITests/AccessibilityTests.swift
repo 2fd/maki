@@ -152,6 +152,21 @@ extension WindowTests {
             #expect(needed <= ConnectionHeading.addressWidth(inWindowOf: 1280))
         }
 
+        /// MODE-5
+        @Test func theWindowSaysThatItsConnectionIsDangerous() async throws {
+            for (access, isDangerous) in [(AgentAccess(read: .allow, update: .ask), false), (AgentAccess(read: .allow, update: .allow), true)] {
+                let fixture = try Fixture(environment: .production)
+                var connection = fixture.workspace.connection
+                connection.agentAccess = access
+                fixture.workspace.update(connection)
+                try await fixture.start()
+                let hidden = HiddenWindow(WorkspaceView(workspace: fixture.workspace), size: CGSize(width: 1200, height: 800))
+                _ = try await elements(of: hidden.window)
+                let frame = try #require(hidden.window.contentView?.superview), labels = elements(in: frame).flatMap { [$0.label, $0.value] }
+                #expect(labels.contains { $0.contains("Environment: Production") } && labels.contains { $0.hasPrefix("Dangerous") } == isDangerous)
+            }
+        }
+
         private let controls: Set = ["AXButton", "AXPopUpButton", "AXMenuButton", "AXTextField", "AXTextArea", "AXCheckBox", "AXRadioGroup", "AXRadioButton", "AXTable", "AXOutline"]
 
         @Test func everyControlOfAKeyHasAName() async throws {

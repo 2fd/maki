@@ -39,7 +39,9 @@ struct ActivityDetails: Codable, Hashable, Sendable {
     var denial: DenialReason?
     /// The user approved it, however it ended. `nil` in entries of versions that did not keep it.
     var wasApproved: Bool?
-    /// The user approved it, and stopped it before its end.
+    /// The CLI mode of the connection allowed it, so the user was not asked. `nil` is no.
+    var wasAllowed: Bool?
+    /// It could run, and the user stopped it before its end.
     var wasStopped: Bool?
     var transfer: Transfer?
     /// What it read, and what it was going to read (BQ-2, D1-4).
@@ -65,6 +67,7 @@ struct ActivityDetails: Codable, Hashable, Sendable {
         comments = try? container.decodeIfPresent(String.self, forKey: .comments)
         denial = try? container.decodeIfPresent(DenialReason.self, forKey: .denial)
         wasApproved = try? container.decodeIfPresent(Bool.self, forKey: .wasApproved)
+        wasAllowed = try? container.decodeIfPresent(Bool.self, forKey: .wasAllowed)
         wasStopped = try? container.decodeIfPresent(Bool.self, forKey: .wasStopped)
         transfer = try? container.decodeIfPresent(Transfer.self, forKey: .transfer)
         usage = try? container.decodeIfPresent(AuditRecord.Usage.self, forKey: .usage)

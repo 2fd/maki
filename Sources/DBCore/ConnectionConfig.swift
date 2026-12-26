@@ -45,21 +45,6 @@ public enum ConnectionEnvironment: String, Codable, CaseIterable, Sendable {
     public var displayName: String { rawValue.capitalized }
 }
 
-/// What agents can do through the CLI (D3).
-public enum AgentAccess: String, Codable, CaseIterable, Sendable {
-    case off, readOnly, readWrite
-
-    public var displayName: String {
-        switch self {
-        case .off: "Off"
-        case .readOnly: "Read-only"
-        case .readWrite: "Read & write"
-        }
-    }
-    /// Higher means more privileges; raising it needs biometrics (SEC-2).
-    public var privilege: Int { self == .off ? 0 : self == .readOnly ? 1 : 2 }
-}
-
 /// Protection for manual use (QRY-5).
 public enum SafeMode: String, Codable, CaseIterable, Sendable {
     case off, confirmWrites, readOnly
@@ -91,6 +76,7 @@ public struct ConnectionConfig: Codable, Sendable, Hashable, Identifiable {
     public var group: String?
     /// Unique name used by the CLI: lowercase letters, digits, `-` and `_`.
     public var alias: String
+    /// The CLI mode, as the user calls it.
     public var agentAccess: AgentAccess
     public var safeMode: SafeMode
 

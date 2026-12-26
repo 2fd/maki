@@ -21,9 +21,10 @@ enum MemcachedPolicy {
         switch command {
         case .get, .version, .metadump: findings.refuseEffect("This command is not known to be read-only.", kind: .unknown)
         case .getAndTouch: findings.refuseEffect("gat changes the expiration of the keys it reads.", kind: .write)
-        case .store: findings.refuseEffect("Writes a value.", kind: .write)
+        case .store: findings.refuseEffect("Writes a value.", kind: .write, action: .update)
         case .delete: findings.refuseEffect("Deletes a key.", kind: .write)
-        case .increment, .decrement: findings.refuseEffect("Changes a counter.", kind: .write)
+        case .increment, .decrement: findings.refuseEffect("Changes a counter.", kind: .write, action: .update)
+        // An expiration in the past deletes the key.
         case .touch: findings.refuseEffect("Changes the expiration of a key.", kind: .write)
         case .flushAll: findings.refuseEffect("Deletes every key.", kind: .write, isDestructive: true)
         case .verbosity: findings.refuseEffect("Changes the log level of the server.", kind: .administration)
@@ -35,9 +36,9 @@ enum MemcachedPolicy {
     private static func check(_ meta: MemcachedMeta, _ findings: inout Findings) {
         switch meta.verb {
         case .get, .debug, .noop: findings.refuseEffect("Some of these flags can change the item, or are not known.", kind: .write)
-        case .set: findings.refuseEffect("Writes a value.", kind: .write)
+        case .set: findings.refuseEffect("Writes a value.", kind: .write, action: .update)
         case .delete: findings.refuseEffect("Deletes a key or marks it as stale.", kind: .write)
-        case .arithmetic: findings.refuseEffect("Changes a counter.", kind: .write)
+        case .arithmetic: findings.refuseEffect("Changes a counter.", kind: .write, action: .update)
         }
     }
 }

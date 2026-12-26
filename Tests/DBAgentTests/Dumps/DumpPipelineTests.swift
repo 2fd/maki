@@ -340,7 +340,7 @@ struct DumpPipelineTests {
         setsockopt(near, SOL_SOCKET, SO_RCVBUF, &room, socklen_t(MemoryLayout<Int32>.size))
         await harness.server.serve(far)
         setsockopt(far, SOL_SOCKET, SO_SNDBUF, &room, socklen_t(MemoryLayout<Int32>.size))
-        try await client.send(Data(#"{"type":"hello","version":4}"#.utf8))
+        try await client.send(Data(#"{"type":"hello","version":5}"#.utf8))
         _ = try await client.receive()
         try await client.send(Data(#"{"type":"dump","connection":"shop"}"#.utf8), with: file.file)
         let record = try await harness.outcome()

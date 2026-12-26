@@ -80,7 +80,13 @@ private struct ConnectionMenu: View {
         Button("Edit", systemImage: "pencil") { model.edit(connection.id) }
         Button("Duplicate", systemImage: "plus.square.on.square") { Task { await model.duplicate(connection.id) } }
         Divider()
-        choice("Agent access", systemImage: "person.badge.key", AgentAccess.allCases, of: connection.agentAccess, name: \.displayName, set: model.setAgentAccess)
+        Menu("CLI mode", systemImage: "terminal") {
+            ForEach(AgentAction.allCases, id: \.self) { action in
+                // What it cannot have is not there, as nothing in a submenu says why.
+                choice(action.displayName, systemImage: action.symbol, AgentPermission.allCases.filter { $0 <= connection.agentLimit(of: action) },
+                       of: connection.agentAccess[action], name: \.displayName) { await model.setPermission($0, for: action, of: $1) }
+            }
+        }
         choice("Safe mode", systemImage: "shield", SafeMode.allCases, of: connection.safeMode, name: \.displayName, set: model.setSafeMode)
         Divider()
         Button("Copy connection string", systemImage: "doc.on.doc") { model.copyConnectionString(connection.id) }

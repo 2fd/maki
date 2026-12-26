@@ -6,7 +6,7 @@ import Foundation
 /// 2: dumps and restores, whose requests come with an open file.
 /// 3: services, and what a statement reads.
 /// 4: `noTransaction`. An older app would not say it to the user.
-let wireVersion = 4
+let wireVersion = 5
 
 // Every message is a JSON object with a `type`. The rest of the fields are next to it.
 private enum TypeKey: String, CodingKey { case type }

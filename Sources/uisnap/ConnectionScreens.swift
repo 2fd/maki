@@ -30,6 +30,9 @@ func drawConnections(in studio: Studio) async throws {
         let saved = try await makeConnections(DemoData.connections)
         saved.edit(DemoData.connections[2].id)
         if let model = saved.form { try await studio.draw("form-edit", size: form) { ConnectionForm(model) } }
+        let dangerous = try await makeConnections(DemoData.connections)
+        if let id = DemoData.connections.first(where: \.agentAccess.isDangerous)?.id { dangerous.edit(id) }
+        if let model = dangerous.form { try await studio.draw("form-dangerous", size: form) { ConnectionForm(model) } }
     }
     if studio.wants("settings") {
         let vault = ConnectionVault(backend: InMemoryVaultBackend()), authenticator = BiometricAuthenticator { StillContext() }

@@ -4,7 +4,7 @@ import DBCore
 import Foundation
 import Observation
 
-/// Knows what the user approved for agents and has not ended: quitting asks about it (SEC-3), and the user can stop a dump or a restore
+/// Knows what the user approved for agents, or lets them run without asking, and has not ended: quitting asks about it (SEC-3), and the user can stop a dump or a restore
 /// (DMP-11).
 @MainActor @Observable
 final class ApprovedRequests: ApprovalAuthority, AuditSink {
@@ -43,6 +43,11 @@ final class ApprovedRequests: ApprovalAuthority, AuditSink {
         let decision = await authority.requestApproval(for: request)
         if asking.remove(request.id) != nil, case .approved = decision { approved[request.id] = Request(work: Work(request)) }
         return decision
+    }
+
+    func willRunWithoutAsking(_ request: ApprovalRequest) async {
+        approved[request.id] = Request(work: Work(request))
+        await authority.willRunWithoutAsking(request)
     }
 
     func record(_ record: AuditRecord) async {

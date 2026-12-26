@@ -3,7 +3,7 @@ import DBCore
 import Foundation
 import Observation
 
-/// Settings > Agents (SET-3).
+/// Settings > CLI mode (SET-3).
 @MainActor @Observable
 public final class AgentSettingsModel {
     enum PolicyPart: Sendable, Hashable { case pause, approval }

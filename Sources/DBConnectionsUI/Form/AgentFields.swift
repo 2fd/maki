@@ -10,12 +10,15 @@ struct AgentFields: View {
     private var hasAgents: Bool { model.fields.agentAccess != .off }
 
     var body: some View {
-        FormSection(title: "Agents and safety") {
-            FormRow("Agent access") {
-                OptionList(label: "Agent access", selection: $model.fields.agentAccess, options: AgentAccess.allCases.map { ($0, $0.displayName, $0.explanation) })
+        FormSection(title: "CLI mode and safety") {
+            FormRow("CLI mode") {
+                AccessMatrix(access: $model.agentAccess, canChange: model.readOnlyReason == nil)
+                HintText(model.agentAccess.explanation)
+                if let reason = model.readOnlyReason { InlineMessage(reason.explanation, tone: .info, symbol: "lock") }
+                if model.agentAccess.isDangerous { InlineMessage("Dangerous: agents can change data here without asking you.", tone: .danger) }
                 if model.raisesAgentAccess { InlineMessage("macOS will ask you to confirm this when you save.", tone: .info) }
             }
-            if model.fields.agentAccess == .readOnly { FormRow("Protection") { GuaranteeText(kind: model.kind, guarantee: model.guarantee) } }
+            if model.agentAccess.needsReadOnlySession(for: .read) { FormRow("Protection") { GuaranteeText(kind: model.kind, guarantee: model.guarantee) } }
             if model.kind.hasLogin, hasAgents || hasProblemsOfLogin { login }
             if hasAgents || model.problems[.alias] != nil { alias }
             FormRow("Safe mode") {
@@ -55,7 +58,7 @@ struct AgentFields: View {
     }
 }
 
-/// Who stops the changes of an agent that can only read (D14). It names the server only after a test that checked it.
+/// Who stops the changes that a read can hide (D14). It names the server only after a test that checked it.
 private struct GuaranteeText: View {
     let kind: ServiceKind
     let guarantee: ReadOnlyGuarantee?
@@ -92,6 +95,55 @@ private struct AgentLoginGuideView: View {
     }
 }
 
+/// What each action needs. One of them cannot have more permission than the one over it, and lowering one lowers the ones under it.
+struct AccessMatrix: View {
+    @Binding var access: AgentAccess
+    /// `false` when the user can only read, and then agents too.
+    let canChange: Bool
+
+    var body: some View {
+        Grid(alignment: .center, horizontalSpacing: Spacing.large, verticalSpacing: Spacing.small) {
+            GridRow {
+                Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                ForEach(AgentPermission.allCases, id: \.self) { Text($0.displayName).font(.system(size: 11)).foregroundStyle(Palette.textSecondary) }
+            }
+            .accessibilityHidden(true)
+            ForEach(AgentAction.allCases, id: \.self) { action in
+                GridRow {
+                    HStack(spacing: Spacing.small) {
+                        Image(systemName: action.symbol).foregroundStyle(Palette.textSecondary).frame(width: 18)
+                        Text(action.displayName)
+                    }
+                    .gridColumnAlignment(.leading)
+                    .accessibilityHidden(true)
+                    ForEach(AgentPermission.allCases, id: \.self) { cell(action, $0) }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("CLI mode")
+    }
+
+    private func cell(_ action: AgentAction, _ permission: AgentPermission) -> some View {
+        let isChosen = access[action] == permission, isPossible = permission <= (canChange || action == .read ? access.limit(of: action) : .deny)
+        return Button { access[action] = permission } label: {
+            Image(systemName: isChosen ? "largecircle.fill.circle" : "circle")
+                .font(.system(size: 14))
+                .foregroundStyle(isChosen ? AnyShapeStyle(color(action, permission)) : AnyShapeStyle(Palette.textSecondary))
+                .frame(width: 44, height: 20)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(!isPossible)
+        .opacity(isPossible ? 1 : 0.35)
+        .help(isPossible ? "" : canChange ? "\(action.displayName) cannot have more permission than the action over it." : "You can only read here, so agents can only read too.")
+        .accessibilityLabel("\(action.displayName): \(permission.displayName)")
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
+    }
+
+    private func color(_ action: AgentAction, _ permission: AgentPermission) -> ThemeColor { action != .read && permission == .allow ? Palette.danger : Palette.info }
+}
+
 /// Radio buttons with one line about each option.
 private struct OptionList<Value: Hashable>: View {
     let label: String
@@ -113,13 +165,29 @@ private struct OptionList<Value: Hashable>: View {
     }
 }
 
-extension AgentAccess {
+extension ConnectionFormModel.ReadOnlyReason {
     var explanation: String {
         switch self {
-        case .off: "Agents cannot see or use this connection."
-        case .readOnly: "Agents can read data. You approve each query."
-        case .readWrite: "Agents can also change data. You approve each query."
+        case .safeMode: "The safe mode of this connection is Read-only, so agents cannot update or delete."
+        case .file: "This file is only opened to read, so agents cannot update or delete."
+        case .login: "The server only lets this user read, so agents cannot update or delete."
         }
+    }
+}
+
+extension AgentAccess {
+    var explanation: String {
+        guard let highest else { return "Agents cannot see or use this connection." }
+        let able = switch highest {
+        case .read: "Agents can read data."
+        case .update: "Agents can read, add and change data, but not delete it."
+        case .delete: "Agents can read, change and delete data."
+        }
+        let free = AgentAction.allCases.filter { self[$0] == .allow }.map(\.rawValue)
+        let asked = AgentAction.allCases.contains { self[$0] == .ask }
+        if free.isEmpty { return "\(able) You approve each request." }
+        let names = free.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
+        return "\(able) They \(names) without asking you\(asked ? ", and you approve the rest" : "")."
     }
 }
 

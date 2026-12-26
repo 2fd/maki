@@ -27,6 +27,8 @@ public enum AgentOperation: Sendable, Hashable, Codable {
     /// ended before the app knew the engine.
     case dump(DumpRequest?, path: String)
     case restore(RestoreSource, options: RestoreOptions)
+
+    public var isDump: Bool { if case .dump = self { true } else { false } }
 }
 
 /// The file of a restore. What runs is a private copy of it (DMP-6): `path` only tells the user where it came from.
@@ -79,6 +81,7 @@ public struct ApprovalRequest: Sendable, Identifiable {
     /// Database the session will use, after applying `--database`.
     public let database: String?
     public let operation: AgentOperation
+    /// All of the connection. What this request needs is `assessment.action`.
     public let access: AgentAccess
     public let assessment: StatementAssessment
     /// Text written by the requester. Untrusted.
@@ -114,18 +117,23 @@ public struct ApprovalRequest: Sendable, Identifiable {
         self.comments = comments
     }
 
+    /// The connection does not let it run without asking. Whatever was denied never gets here.
+    public var needsApproval: Bool { access[assessment.action] != .allow }
+    /// See `AgentAccess.needsReadOnlySession`.
+    public var isReadOnlySession: Bool { access.needsReadOnlySession(for: assessment.action) }
+
     /// Hash of everything that decides what runs and where, and of what the user was told that it costs. Recomputed right before execution
     /// (APR-8).
     public var digest: Data {
         struct Bound: Encodable {
-            let request: UUID, connection: ConnectionConfig, database: String?, operation: AgentOperation, access: AgentAccess, rowLimit: Int
+            let request: UUID, connection: ConnectionConfig, database: String?, operation: AgentOperation, access: AgentAccess, action: AgentAction, rowLimit: Int
             let estimate: QueryEstimate?, guarantee: ReadOnlyGuarantee?, transaction: TransactionUse?
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         // Encoding plain Codable structs cannot fail.
         let data = try! encoder.encode(Bound(request: id, connection: connection, database: database, operation: operation,
-                                             access: access, rowLimit: rowLimit, estimate: estimate, guarantee: guarantee, transaction: transaction))
+                                             access: access, action: assessment.action, rowLimit: rowLimit, estimate: estimate, guarantee: guarantee, transaction: transaction))
         return Data(SHA256.hash(data: data))
     }
 }
@@ -148,6 +156,12 @@ public enum ApprovalDecision: Sendable, Hashable {
 /// Must return `.denied(.requesterDisconnected)` promptly when the calling task is cancelled, and close its UI.
 public protocol ApprovalAuthority: Sendable {
     func requestApproval(for request: ApprovalRequest) async -> ApprovalDecision
+    /// The CLI mode of the connection allows it, so nobody approves it (D2). Its record in the `AuditSink` says when it ends.
+    func willRunWithoutAsking(_ request: ApprovalRequest) async
+}
+
+extension ApprovalAuthority {
+    public func willRunWithoutAsking(_ request: ApprovalRequest) async {}
 }
 
 /// The whole-app lock as the broker sees it (LOCK-5). The app implements it; tests use a stub.
@@ -261,6 +275,8 @@ public struct AuditRecord: Sendable, Hashable, Codable, Identifiable {
     /// Whether the user approved or denied the request. Nothing limits how many requests a process can send that end in another way,
     /// so the log must not let them push out the ones that were answered.
     public var wasAnswered: Bool
+    /// The CLI mode of the connection allowed it, so the user was not asked.
+    public var wasAllowed = false
     /// Only for a dump or a restore that succeeded.
     public var transfer: AgentTransfer?
     /// Only when it is what ended the request. `outcome` says if it may have had an effect until then.

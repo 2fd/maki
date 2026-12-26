@@ -17,7 +17,7 @@ struct TransactionTests {
         let harness = Harness()
         harness.authority.approveAll()
         let error = try #require(await failure { try await ask(harness, statement, usesTransaction: false) })
-        #expect(error.code == .blockedByPolicy && error.code.exitCode == 4 && error.message.contains("needs Read & write access"))
+        #expect(error.code == .blockedByPolicy && error.code.exitCode == 4 && error.message.contains("needs permission to update"))
         #expect(harness.authority.window.questions.isEmpty && harness.sessions.opened.isEmpty)
         #expect(harness.audit.records.map(\.outcome) == [.blocked(reasons: [error.message])])
     }

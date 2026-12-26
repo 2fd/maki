@@ -20,7 +20,7 @@ extension SQLAnalyzer {
         let catalog = dialect.functions
         if let effect = catalog.effect(of: name, schema: schema) {
             let message = "\(printable(displayName))() \(effect.message)"
-            result.refuse(canBeAlias(index) ? "\(message) If it is an alias, write AS before it." : message, kind: effect.kind)
+            result.refuse(canBeAlias(index) ? "\(message) If it is an alias, write AS before it." : message, kind: effect.kind, action: effect.action)
             // A sequence is how an INSERT gets its key: nothing to warn about.
             if !(isWrite && effect == .sequence) { result.warn(.caution, message) }
             return

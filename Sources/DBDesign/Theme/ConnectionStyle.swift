@@ -50,6 +50,28 @@ public struct EnvironmentBadge: View {
     }
 }
 
+/// On a connection where agents can change or delete data without asking (D3).
+public struct DangerousBadge: View {
+    public init() {}
+
+    public var body: some View {
+        StatusPill("Dangerous", tone: .danger, symbol: "exclamationmark.triangle.fill")
+            .fixedSize()
+            .help("Agents can change data here without asking you.")
+            .accessibilityLabel("Dangerous: agents can change data without asking you")
+    }
+}
+
+extension AgentAction {
+    public var symbol: String {
+        switch self {
+        case .read: "eye"
+        case .update: "pencil"
+        case .delete: "trash"
+        }
+    }
+}
+
 /// A tile with two letters, like a chemical element. Easier to tell apart than generic database symbols.
 public struct EngineIcon: View {
     private let kind: ServiceKind

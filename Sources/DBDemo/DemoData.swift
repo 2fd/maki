@@ -18,7 +18,7 @@ public enum DemoData {
         connection(8, "Reviews", .mongodb, "cluster0.example.com", user: "reviews_app", database: "reviews", tls: .verifyFull, usesSRV: true,
                    options: ["retryWrites": "true"], environment: .development, color: .purple, group: "Marketplace"),
         connection(9, "Local MongoDB", .mongodb, "localhost", database: "test", environment: .local),
-        connection(10, "Local Redis", .redis, "localhost", database: "0", environment: .local, color: .yellow, access: .readWrite),
+        connection(10, "Local Redis", .redis, "localhost", database: "0", environment: .local, color: .yellow, access: AgentAccess(read: .allow, update: .allow, delete: .ask)),
         connection(11, "Analytics replica", .postgres, "replica.analytics.example.com", user: "analyst", database: "warehouse", tls: .require,
                    options: ["application_name": "database"], environment: .development, color: .pink),
     ]

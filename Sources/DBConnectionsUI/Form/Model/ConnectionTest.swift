@@ -15,6 +15,8 @@ struct ServerReport: Sendable, Hashable {
     var version: String
     /// One round trip, without the time to connect.
     var latency: Duration
+    /// What the server lets the user do (WIN-10). `nil` when it does not say it.
+    var access: UserAccess?
     var agents = Agents.off
 
     var latencyText: String {
@@ -50,6 +52,7 @@ enum ConnectionTest {
         let latency = try await ContinuousClock().measure { try await session.ping() }
         let server = await session.serverInfo
         var report = ServerReport(product: displayable(server.product, limit: 60), version: displayable(server.version, limit: 60), latency: latency)
+        report.access = try? await session.userAccess()
         guard config.agentAccess != .off else { return report }
         try Task.checkCancellation()
         do { report.agents = .checked(try await guarantee(for: config, with: sessions)) } catch { report.agents = .failed(FailureText(error)) }

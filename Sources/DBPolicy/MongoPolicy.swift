@@ -97,7 +97,7 @@ enum MongoPolicy {
         switch key {
         case "$where", "$function", "$accumulator": refuseJavaScript(&findings)
         case "$out" where isRead: findings.refuseEffect("$out replaces a collection with the result.", kind: .write, isDestructive: true)
-        case "$merge" where isRead: findings.refuseEffect("$merge writes the result into a collection.", kind: .write)
+        case "$merge" where isRead: findings.refuseEffect("$merge writes the result into a collection.", kind: .write, action: .update)
         case _ where isRead && key.utf8.first == UInt8(ascii: "$") && !safeOperators.contains(key):
             findings.refuse("\(printable(key)) is not in the list of read-only operators.", kind: .unknown)
         default: break
@@ -171,9 +171,21 @@ enum MongoPolicy {
         setClusterParameter unshardCollection updateRole updateUser validate
         """)
 
+    /// It says no when in doubt, as with `collMod`, which can give an expiration to the documents that are there.
+    private static func deletesNothing(_ body: MongoDocument, _ name: String) -> Bool {
+        switch name {
+        case "insert", "update", "renameCollection", "createSearchIndexes", "updateSearchIndex": true
+        case "findAndModify", "findandmodify": !body.contains { $0.key == "remove" && $0.value != false }
+        case "create": !body.contains { $0.key == "expireAfterSeconds" }
+        // The server deletes the documents that such an index says.
+        case "createIndexes": !(body["indexes"]?.arrayValue ?? []).contains { $0.documentValue?.contains { $0.key == "expireAfterSeconds" } ?? true }
+        default: false
+        }
+    }
+
     private static func checkChange(_ body: MongoDocument, _ name: String, _ findings: inout Findings) {
         if let effect = writes[name] {
-            findings.refuseEffect(effect.message, kind: effect.kind, isDestructive: effect.isDestructive)
+            findings.refuseEffect(effect.message, kind: effect.kind, action: deletesNothing(body, name) ? .update : .delete, isDestructive: effect.isDestructive)
         } else if administration.contains(name) {
             findings.refuseEffect("\(name) can change the server.", kind: .administration)
         } else {

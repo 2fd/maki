@@ -121,23 +121,23 @@ extension SQLAnalyzer {
             // `SELECT insert INTO t` selects a column: it is only an INSERT when one was found before.
             if isWrite, let previous = keyword(index - 1), Self.insertWords.contains(previous) { return }
             switch dialect {
-            case .postgres: result.refuseEffect("SELECT INTO creates a table.", kind: .schemaChange)
+            case .postgres: result.refuseEffect("SELECT INTO creates a table.", kind: .schemaChange, action: .update)
             case .mysql where next == "OUTFILE" || next == "DUMPFILE":
                 result.refuseEffect("INTO \(next ?? "") writes a file on the server.", kind: .administration)
-            case .mysql: result.refuseEffect("INTO stores the result.", kind: .write)
+            case .mysql: result.refuseEffect("INTO stores the result.", kind: .write, action: .update)
             case .sqlite, .bigquery: result.refuse("INTO is not allowed in a query.", kind: .unknown)
             }
         case "FOR" where next == "UPDATE" || next == "SHARE" || next == "NO" || next == "KEY":
-            result.refuseEffect("FOR \(next ?? "") locks the rows it reads.", kind: .write)
+            result.refuseEffect("FOR \(next ?? "") locks the rows it reads.", kind: .write, action: .update)
         case "LOCK" where dialect.has(.lockInShareMode) && next == "IN":
-            result.refuseEffect("LOCK IN SHARE MODE locks the rows it reads.", kind: .write)
+            result.refuseEffect("LOCK IN SHARE MODE locks the rows it reads.", kind: .write, action: .update)
         case "PROCEDURE" where dialect.has(.procedureClause) && !isShow:
             result.refuse("PROCEDURE is not allowed in a query.", kind: .unknown)
         case "NEXT" where dialect.has(.nextValue) && keyword(index - 1) != "FETCH":
             // `NEXT VALUE FOR s` in MariaDB and TiDB, `NEXT 5 VALUES` in Vitess.
             let following = tokens.indices.contains(index + 1) ? tokens[index + 1].kind : nil
             if next == "VALUE" || next == "VALUES" || following == .number || following == .parameter {
-                result.refuseEffect("NEXT VALUE advances a sequence.", kind: .write)
+                result.refuseEffect("NEXT VALUE advances a sequence.", kind: .write, action: .update)
             }
         case "UNION", "EXCEPT", "INTERSECT":
             checkStatementStart(at: next == "ALL" || next == "DISTINCT" ? index + 2 : index + 1)
@@ -168,17 +168,22 @@ extension SQLAnalyzer {
             switch SQLCondition(after: index, in: self) {
             case .missing: result.refuseEffect("\(verb) every row: there is no WHERE.", kind: .write, isDestructive: true)
             case .alwaysTrue: result.refuseEffect("\(verb) every row: the WHERE is always true.", kind: .write, isDestructive: true)
-            case .present: result.refuseEffect("\(verb) rows.", kind: .write)
+            case .present: result.refuseEffect("\(verb) rows.", kind: .write, action: head == "DELETE" || replacesRows(at: index) ? .delete : .update)
             }
-        case "MERGE": result.refuseEffect("Inserts, updates or deletes rows.", kind: .write)
+        case "MERGE":
+            let deletes = keywords[index...].contains("DELETE")
+            result.refuseEffect(deletes ? "Inserts, updates or deletes rows." : "Inserts or updates rows.", kind: .write, action: deletes ? .delete : .update)
         case "REPLACE", "UPSERT":
             markInsertTarget(from: index + 1)
-            result.refuseEffect("Inserts rows and replaces the existing ones.", kind: .write)
+            result.refuseEffect("Inserts rows and replaces the existing ones.", kind: .write, action: head == "UPSERT" ? .update : .delete)
         default:
             markInsertTarget(from: index + 1)
-            result.refuseEffect("Inserts rows.", kind: .write)
+            result.refuseEffect("Inserts rows.", kind: .write, action: replacesRows(at: index) ? .delete : .update)
         }
     }
+
+    /// `INSERT OR REPLACE` and `UPDATE OR REPLACE` in SQLite delete the rows that are in the way, and what depends on them, as `REPLACE` does.
+    private func replacesRows(at index: Int) -> Bool { dialect == .sqlite && keyword(index + 1) == "OR" && keyword(index + 2) == "REPLACE" }
 }
 
 /// The `WHERE` of an `UPDATE` or `DELETE`, ignoring the ones that belong to its subqueries.

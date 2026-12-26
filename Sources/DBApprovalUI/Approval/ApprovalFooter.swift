@@ -72,7 +72,7 @@ private struct UnavailableNotice: View {
         VStack(spacing: Spacing.xSmall) {
             Image(systemName: "touchid").font(.system(size: 28, weight: .light)).foregroundStyle(Palette.textSecondary).accessibilityHidden(true)
             Text("Request denied").fontWeight(.semibold).foregroundStyle(Palette.text)
-            Text("\(problem.explanation) Using the macOS password instead is turned off in Settings > Agents.")
+            Text("\(problem.explanation) Using the macOS password instead is turned off in Settings > CLI mode.")
                 .font(.system(size: 12))
                 .foregroundStyle(Palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)

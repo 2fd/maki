@@ -32,6 +32,7 @@ final class FakeSessions: SessionProviding {
         /// Only for the sessions of agents.
         var agentError: DBError?
         var guarantee = ReadOnlyGuarantee.unchecked
+        var access: UserAccess?
         /// Holds `openSession` until it is false.
         var isStuck = false
         var opened: [ConnectionConfig] = []
@@ -69,6 +70,7 @@ actor FakeSession: DatabaseSession {
     var serverInfo: ServerInfo { owner.state.withLock { $0.info } }
     var currentDatabase: String? { nil }
     var readOnlyGuarantee: ReadOnlyGuarantee { owner.state.withLock { $0.guarantee } }
+    func userAccess() async throws -> UserAccess? { owner.state.withLock { $0.access } }
     var isAlive: Bool { true }
     func ping() async throws { if let error = owner.state.withLock({ $0.pingError }) { throw error } }
     func close() async { owner.state.withLock { $0.closedCount += 1 } }

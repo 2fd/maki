@@ -14,6 +14,20 @@ struct ApprovalContent: Sendable {
         case transfer(TransferContent)
     }
 
+    /// It names the action that the user approves, and not the ones that the connection has for other requests.
+    enum Access: Sendable, Hashable {
+        /// Nothing else can happen, whatever the statement hides.
+        case onlyReads
+        case action(AgentAction)
+
+        var title: String {
+            switch self {
+            case .onlyReads: "Read-only"
+            case .action(let action): action.displayName
+            }
+        }
+    }
+
     struct Effect: Sendable, Hashable {
         let title: String
         let tone: Tone
@@ -27,7 +41,10 @@ struct ApprovalContent: Sendable {
     let kind: ServiceKind
     var engine: Engine { kind.engine }
     let environment: ConnectionEnvironment
-    let access: AgentAccess
+    /// What the session of this request can do.
+    let access: Access
+    /// The connection lets agents change data without asking.
+    let isDangerous: Bool
     /// With hidden characters spelled out. For a service that is one database, how the user knows it: the name of a file, for example.
     let database: String?
     /// The requester asked for another database than the one of the connection.
@@ -57,7 +74,9 @@ struct ApprovalContent: Sendable {
         connectionAlias = request.connection.alias
         kind = request.connection.serviceKind
         environment = request.connection.environment
-        access = request.access
+        // A dump has no session of its own to talk about, and only this app reads with it.
+        access = request.isReadOnlySession || request.operation.isDump ? .onlyReads : .action(request.assessment.action)
+        isDangerous = request.connection.agentAccess.isDangerous
         // Nobody can choose another one there. Memcached has none at all.
         let hasOnlyOne = request.connection.service != nil
         database = hasOnlyOne ? request.connection.placeName.revealedName : request.database.map { HiddenCharacters.reveal($0).text }
@@ -138,7 +157,7 @@ struct ApprovalContent: Sendable {
 
     /// What VoiceOver says when the panel opens.
     var announcement: String {
-        var parts = ["\(requester.shortName) wants to \(action(on: connectionName)), alias \(connectionAlias).", "\(environment.displayName), \(access.displayName)."]
+        var parts = ["\(requester.shortName) wants to \(action(on: connectionName)), alias \(connectionAlias).", "\(environment.displayName), \(access.title)."]
         if case .transfer(let transfer) = subject { parts.append("The file is \(transfer.shortPath).") }
         if let cost { parts.append(cost.spoken) }
         if let transaction { parts.append("\(transaction.title).") }
@@ -174,7 +193,7 @@ struct ApprovalContent: Sendable {
     private static func isRestated(_ message: String, by assessment: StatementAssessment) -> Bool {
         guard !assessment.isDestructive else { return false }
         return switch assessment.kind {
-        case .write: ["Updates rows.", "Inserts rows.", "Updates documents.", "Inserts documents.", "Writes documents.", "Writes a value."].contains(message) || message.hasSuffix(" can write data.")
+        case .write: ["Updates rows.", "Inserts rows.", "Inserts or updates rows.", "Updates documents.", "Inserts documents.", "Writes documents.", "Writes a value."].contains(message) || message.hasSuffix(" can write data.")
         case .schemaChange: ["Creates database objects.", "Changes database objects.", "Renames database objects."].contains(message)
         case .administration: titled(message) == onlyWarning(of: assessment)
         case .read, .unknown: false

@@ -43,7 +43,7 @@ import Testing
     }
 
     @Test(arguments: [
-        (#"{"version":3,"connections":[],"settings":{},"new":true}"#, VaultError.unsupportedVersion(3)),
+        (#"{"version":4,"connections":[],"settings":{},"new":true}"#, VaultError.unsupportedVersion(4)),
         (#"{"version":0,"connections":[],"settings":{}}"#, .corrupted),
         (#"{"version":1,"connections":[{"name":"half"}],"settings":{}}"#, .corrupted),
         (#"{"connections":[]}"#, .corrupted),
@@ -211,6 +211,30 @@ import Testing
             #expect(try version(backend) == 2)
             #expect(try await ConnectionVault(backend: backend).connections() == [changed])
         }
+    }
+
+    /// Older versions know three kinds of access. With another one they say that a newer app wrote the vault.
+    @Test func onlyAMatrixThatTheyCannotReadNeedsTheNewestVersion() async throws {
+        for (access, expected) in [(AgentAccess.off, 1), (.readOnly, 1), (.readWrite, 1), (AgentAccess(read: .allow), 3), (AgentAccess(read: .ask, update: .ask), 3)] {
+            let backend = InMemoryVaultBackend()
+            var shop = makeConnection(alias: "shop")
+            shop.agentAccess = access
+            try await ConnectionVault(backend: backend).change { [shop] in $0.connections = [shop] }
+            #expect(try version(backend) == expected, "\(access.summary)")
+            #expect(try await ConnectionVault(backend: backend).connections() == [shop])
+        }
+    }
+
+    /// MODE-8, also for what another version saved.
+    @Test func agentsNeverChangeWhatTheUserCannot() async throws {
+        let backend = InMemoryVaultBackend()
+        var shop = makeConnection(alias: "shop")
+        shop.agentAccess = AgentAccess(read: .allow, update: .allow, delete: .ask)
+        try await ConnectionVault(backend: backend).change { [shop] in $0.connections = [shop] }
+        let stored = String(decoding: try #require(backend.load()), as: UTF8.self), older = stored.replacing(#""safeMode":"off""#, with: #""safeMode":"readOnly""#)
+        try #require(older != stored)
+        backend.save(Data(older.utf8))
+        #expect(try await ConnectionVault(backend: backend).connections().map(\.agentAccess) == [AgentAccess(read: .allow)])
     }
 
     /// Whatever is added to the model later has to be in `needsNewerVault` too: this one looks at what is stored.

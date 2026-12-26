@@ -246,7 +246,7 @@ struct AlarmTests {
         #expect(try await ask { $0.agentCredentials = nil } == "let agents log in as you do in “Warehouse”")
         #expect(try await ask { $0.agentCredentials?.password = "other" } == "change the login of agents in “Warehouse”")
         #expect(try await ask { ($0.agentAccess, $0.agentCredentials, $0.limits) = (.readWrite, nil, QueryLimits(bytesPerQuery: 5 << 30)) }
-            == "give agents read & write access, let each query read up to 5 GiB, and let agents log in as you do in “Warehouse”")
+            == "change the CLI mode (read: ask, update: ask, delete: ask), let each query read up to 5 GiB, and let agents log in as you do in “Warehouse”")
     }
 }
 

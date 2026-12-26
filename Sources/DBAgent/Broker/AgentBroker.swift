@@ -3,7 +3,8 @@ import DBPolicy
 import Foundation
 import Synchronization
 
-/// Attends the requests of agents: finds the connection, applies the policy, asks the user and only then runs (SPEC section 5).
+/// Attends the requests of agents: finds the connection, applies the policy, asks the user unless the connection allows it, and only then runs
+/// (SPEC section 5).
 ///
 /// Cancelling the task that called `handle` means that the requester left: it takes back the question to the user, or stops
 /// the statement.
@@ -146,7 +147,7 @@ public final class AgentBroker: Sendable {
             if error.isAlarm {
                 // Not in this task, which may be cancelled already.
                 await Task { [policies, alarm = AgentAlarm(.readChangedDatabase, connectionName: trail.record.connectionName, requestID: trail.record.id)] in await policies.pause(because: alarm) }.value
-                refusal.error.reasons.append("Agent access is paused now, until the user turns it on again.")
+                refusal.error.reasons.append("The CLI mode is paused now, until the user turns it on again.")
             }
             // The server read a text that the requester did not write (RO-9), so a place in it would be another one in theirs.
             if case .query(let asked) = job.operation, case .query(let sent) = trail.record.operation, asked != sent { refusal.error.server?.position = nil }
@@ -173,18 +174,12 @@ public final class AgentBroker: Sendable {
                                       access: connection.agentAccess, assessment: plan.assessment, reason: trail.record.reason,
                                       rowLimit: min(job.rowLimit, max(1, policy.maximumRows)), estimate: plan.estimate, guarantee: plan.guarantee, transaction: plan.transaction,
                                       comments: trail.record.comments)
-        try await Self.report(.waitingForApproval, limit, progress)
-        let denial = await prompts.ask(.approval, limit: limit, capacity: policy.maximumQueueLength) { [self] in
-            // The request may have waited behind others: asking about something that cannot run any more is useless, and a
-            // locked app must not show it.
-            if let reason = await reasonToStop(request) { return reason }
-            return switch await authority.requestApproval(for: request) {
-            case .denied(let reason): reason
-            case .approved(let digest): digest == request.digest ? nil : .approvalMismatch
-            }
+        if request.needsApproval {
+            try await askForApproval(of: request, policy, limit, &trail, progress)
+        } else {
+            trail.record.wasAllowed = true
+            await authority.willRunWithoutAsking(request)
         }
-        trail.record.wasAnswered = [nil, .deniedByUser, .approvalMismatch].contains(denial)
-        if let denial { throw .denied(denial) }
         // Before anything is sent, so that the log has it even if the app crashes.
         trail.record.outcome = .running
         await audit.record(trail.record)
@@ -197,6 +192,22 @@ public final class AgentBroker: Sendable {
         return .transfer(try await transfers.run(request, work, timeout: job.timeout.map { min($0, AgentJob.maximumTransferTimeout) }, stop, progress))
     }
 
+    /// Returns when the user approved exactly this request.
+    private func askForApproval(of request: ApprovalRequest, _ policy: AgentPolicy, _ limit: Duration, _ trail: inout Trail, _ progress: @escaping Progress) async throws(Refusal) {
+        try await Self.report(.waitingForApproval, limit, progress)
+        let denial = await prompts.ask(.approval, limit: limit, capacity: policy.maximumQueueLength) { [self] in
+            // The request may have waited behind others: asking about something that cannot run any more is useless, and a
+            // locked app must not show it.
+            if let reason = await reasonToStop(request) { return reason }
+            return switch await authority.requestApproval(for: request) {
+            case .denied(let reason): reason
+            case .approved(let digest): digest == request.digest ? nil : .approvalMismatch
+            }
+        }
+        trail.record.wasAnswered = [nil, .deniedByUser, .approvalMismatch].contains(denial)
+        if let denial { throw .denied(denial) }
+    }
+
     /// Everything that is checked without the user. It completes `record` with what the user will see.
     private func plan(_ job: AgentJob, with file: RequestFile?, on connection: ConnectionConfig, _ policy: AgentPolicy, _ record: inout AuditRecord,
                       _ progress: @escaping Progress) async throws(Refusal) -> RequestPlan {
@@ -204,20 +215,22 @@ public final class AgentBroker: Sendable {
             var plan = RequestPlan(database: job.database ?? connection.database, assessment: try RequestChecks.assess(job, on: connection))
             plan.transaction = try RequestChecks.transaction(of: job, plan.assessment, on: connection)
             record.transaction = plan.transaction
-            if let rewritten = try RequestChecks.rewritten(job, on: connection) { (record.operation, record.comments) = (.query(statement: rewritten.statement), rewritten.comments) }
+            if let rewritten = try RequestChecks.rewritten(job, plan.assessment, on: connection) { (record.operation, record.comments) = (.query(statement: rewritten.statement), rewritten.comments) }
             if case .query(let statement) = record.operation, EstimateDesk.isUseful(for: connection) {
                 // It could not be asked anyway, and the service would hear about it.
                 guard await prompts.count < policy.maximumQueueLength else { throw .denied(.queueFull) }
                 try await Self.report(.estimating, EstimateDesk.wholeLimit, progress)
-                let answer = try await estimates.ask(about: statement, on: connection)
+                let isReadOnly = connection.agentAccess.needsReadOnlySession(for: plan.assessment.action)
+                let answer = try await estimates.ask(about: statement, on: connection, isReadOnly: isReadOnly)
                 if let estimate = answer.estimate {
                     (plan.estimate, record.usage) = (estimate, .init(estimate: estimate))
-                    try EstimateRules.check(estimate, on: connection)
+                    try EstimateRules.check(estimate, on: connection, isReadOnly: isReadOnly)
                     plan.assessment = plan.assessment.completed(with: estimate)
+                    try RequestChecks.check(plan.assessment, on: connection)
                 }
                 guarantees.remember(answer.guarantee, of: connection.relevantToAgents)
             }
-            if connection.agentAccess != .readWrite { plan.guarantee = guarantees.guarantee(of: connection.relevantToAgents) }
+            if connection.agentAccess.needsReadOnlySession(for: plan.assessment.action) { plan.guarantee = guarantees.guarantee(of: connection.relevantToAgents) }
             return plan
         }
         guard let file else { throw .blocked(.malformedRequest, "The request has no open file.") }
@@ -242,7 +255,7 @@ public final class AgentBroker: Sendable {
         let session: any DatabaseSession
         do {
             session = try await withDeadline(Self.connectionLimit) { [sessions, config] in
-                try await sessions.openSession(for: config, purpose: .agent(readOnly: request.access != .readWrite))
+                try await sessions.openSession(for: config, purpose: .agent(readOnly: request.isReadOnlySession))
             }
             trail.session = session
             if changesDatabase, let database = request.database {
@@ -281,7 +294,7 @@ public final class AgentBroker: Sendable {
     /// What the user was told has to be true when it runs, and not only when the user read it (BQ-2, D14).
     private func checkTerms(of request: ApprovalRequest, with session: any DatabaseSession, _ timeout: Duration, _ trail: inout Trail,
                             _ progress: @escaping Progress) async throws(Refusal) {
-        if request.access != .readWrite {
+        if request.isReadOnlySession {
             let guarantee = await session.readOnlyGuarantee
             guarantees.remember(guarantee, of: request.connection.relevantToAgents)
             if request.guarantee?.isByServer == true, !guarantee.isByServer { throw .denied(.termsChanged) }
@@ -331,7 +344,7 @@ public final class AgentBroker: Sendable {
         guard !Task.isCancelled else { return .requesterDisconnected }
         guard await !policies.currentPolicy().isPaused else { return .agentAccessPaused }
         let current = try? await connections.allConnections().first { $0.id == request.connection.id }
-        guard let current, current.agentAccess.privilege >= request.access.privilege,
+        guard let current, !request.access.exceeds(current.agentAccess),
               current.relevantToAgents == request.connection.relevantToAgents else { return .connectionChanged }
         return await lock.isLocked() ? .appLocked : nil
     }
@@ -357,7 +370,7 @@ public final class AgentBroker: Sendable {
         let subject = UntrustedText.name(name, limit: Self.maximumShownName).map { "No connection named “\($0)”" } ?? "No connection with that name"
         throw .blocked(.connectionNotFound, """
             \(subject) is available to agents. “\(AppIdentity.cliName) connections” lists the ones that are. \
-            If it exists, the user can turn on its agent access in \(AppIdentity.appName).
+            If it exists, the user can turn on its CLI mode in \(AppIdentity.appName).
             """)
     }
 
@@ -395,7 +408,7 @@ private extension [ResultSet] {
 
 private extension ConnectionConfig {
     /// Everything that the user saw or that decides where the statement goes. What only matters inside the app is left out, and
-    /// so are the access, which is compared by privilege, and the mark of a file, which only a request has.
+    /// so are the access, which is compared apart, and the mark of a file, which only a request has.
     var relevantToAgents: ConnectionConfig {
         var copy = withoutFileMark
         copy.color = .gray

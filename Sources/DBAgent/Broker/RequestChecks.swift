@@ -70,19 +70,30 @@ enum RequestChecks {
             return StatementAssessment(kind: .read, statementCount: 1)
         case .query(let statement):
             // First of all, so that it never depends on what the statement is (TX-2).
-            if !job.usesTransaction, connection.agentAccess != .readWrite {
-                throw .blocked(.blockedByPolicy, "“--no-transaction” needs Read & write access, and agents can only read from this connection. The statement was not run.")
+            if !job.usesTransaction, !connection.agentAccess.canChange {
+                throw .blocked(.blockedByPolicy, "“--no-transaction” needs permission to update, and agents can only read from this connection. The statement was not run.")
             }
             let assessment = StatementPolicy.assess(statement, engine: connection.engine)
             // Before the access, which has nothing to do with it: the agent learns what to correct, and the user is not asked in vain.
             if case .syntax(let message, let position)? = assessment.syntaxError { throw .unreadable(message, at: position) }
             guard assessment.statementCount > 0 else { throw .blocked(.malformedRequest, "There is no statement to run.") }
-            guard connection.agentAccess == .readWrite || assessment.isAllowedReadOnly else {
-                let reasons = assessment.readOnlyViolations.isEmpty ? ["It is not a read."] : assessment.readOnlyViolations
-                throw .blocked(.blockedByPolicy, "Agents can only read from this connection, and this statement was not run.", reasons: reasons)
-            }
+            try check(assessment, on: connection)
             return assessment
         }
+    }
+
+    /// Refuses what the CLI mode of the connection denies (D4).
+    static func check(_ assessment: StatementAssessment, on connection: ConnectionConfig) throws(Refusal) {
+        let access = connection.agentAccess
+        guard access[assessment.action] == .deny else { return }
+        guard access.canChange else { throw notARead(assessment.readOnlyViolations.isEmpty ? ["It is not a read."] : assessment.readOnlyViolations) }
+        // The warnings also have what is only a doubt, such as a function that nobody knows.
+        let reasons = assessment.readOnlyViolations + assessment.warnings.filter { $0.severity != .info }.map(\.message).filter { !assessment.readOnlyViolations.contains($0) }
+        throw .blocked(.blockedByPolicy, "Agents cannot delete in this connection, and this statement can do it. It was not run.", reasons: reasons)
+    }
+
+    static func notARead(_ reasons: [String]) -> Refusal {
+        .blocked(.blockedByPolicy, "Agents can only read from this connection, and this statement was not run.", reasons: reasons)
     }
 
     /// How a statement that passed the other checks will run, for the user to see it (TX-1, TX-3).
@@ -90,7 +101,7 @@ enum RequestChecks {
         guard case .query(let statement) = job.operation else { return nil }
         guard connection.serviceKind.hasTransactions else { return assessment.isAllowedReadOnly ? nil : .unavailable }
         // A session that only reads undoes its transaction. D1 has none to undo.
-        guard connection.agentAccess == .readWrite else { return connection.serviceKind == .d1 ? nil : .inside }
+        guard !connection.agentAccess.needsReadOnlySession(for: assessment.action) else { return connection.serviceKind == .d1 ? nil : .inside }
         guard job.usesTransaction else { return .declined }
         if let obstacle = TransactionPolicy.obstacle(in: statement, engine: connection.engine) {
             throw .blocked(.unsupported, "The statement cannot run in a transaction. It was not run, and the user was not asked.", reasons: [
@@ -102,9 +113,9 @@ enum RequestChecks {
 
     private static let maximumComment = 500, maximumComments = 10
 
-    /// What runs instead of the statement of an agent that can only read, already checked, and its comments (RO-9). `nil` if it runs as it is.
-    static func rewritten(_ job: AgentJob, on connection: ConnectionConfig) throws(Refusal) -> (statement: String, comments: String?)? {
-        guard case .query(let statement) = job.operation, connection.agentAccess != .readWrite, ReadRewriter.applies(to: connection.engine) else { return nil }
+    /// What runs instead of the statement in a session that only reads, already checked, and its comments (RO-9). `nil` if it runs as it is.
+    static func rewritten(_ job: AgentJob, _ assessment: StatementAssessment, on connection: ConnectionConfig) throws(Refusal) -> (statement: String, comments: String?)? {
+        guard case .query(let statement) = job.operation, connection.agentAccess.needsReadOnlySession(for: assessment.action), ReadRewriter.applies(to: connection.engine) else { return nil }
         let written: String
         do { written = try ReadRewriter.rewritten(statement, engine: connection.engine) } catch {
             let app = AppIdentity.appName
@@ -113,7 +124,7 @@ enum RequestChecks {
             case .unreadable(let reason):
                 let message = "\(app) could not read this statement, so it does not know that it only reads. It was not run.", reason = UntrustedText.singleLine(reason, limit: 300)
                 throw Refusal(error: AgentError(.syntaxError, message, reasons: [reason, "If it is right for the server, write it in a simpler way."]), outcome: .blocked(reasons: [message, reason]))
-            case .notARead(let reason): throw .blocked(.blockedByPolicy, "Agents can only read from this connection, and this statement was not run.", reasons: [reason])
+            case .notARead(let reason): throw notARead([reason])
             case .unstable(let piece):
                 let subject = piece.map { "“\($0)”" } ?? "a part of it"
                 throw .blocked(.unsupported, "\(app) writes each query again before it runs, and could not do it with \(subject) without a change. It was not run. Write that in another way.")
@@ -121,9 +132,7 @@ enum RequestChecks {
         }
         // The other reader said that the first text was fine. This is the one that the server gets.
         let assessment = StatementPolicy.assess(written, engine: connection.engine)
-        guard assessment.isAllowedReadOnly else {
-            throw .blocked(.blockedByPolicy, "Agents can only read from this connection, and this statement was not run.", reasons: assessment.readOnlyViolations)
-        }
+        guard assessment.isAllowedReadOnly else { throw notARead(assessment.readOnlyViolations) }
         let all = ReadRewriter.comments(in: statement, engine: connection.engine).map { UntrustedText.singleLine($0, limit: maximumComment) }.filter { !$0.isEmpty }
         let shown = all.prefix(maximumComments) + (all.count > maximumComments ? ["… and \(all.count - maximumComments) more"] : [])
         return (written, shown.isEmpty ? nil : shown.joined(separator: "\n"))
@@ -136,5 +145,5 @@ enum RequestChecks {
 
 extension ApprovalRequest {
     /// A session that only reads has a transaction of its own, which it always undoes.
-    var savesTogether: Bool { access == .readWrite && transaction?.isInside == true }
+    var savesTogether: Bool { !isReadOnlySession && transaction?.isInside == true }
 }

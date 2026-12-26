@@ -135,7 +135,7 @@ public final class ConnectionsModel {
     }
 
     /// The repository confirms with biometrics when agents get more access (SEC-2).
-    public func setAgentAccess(_ access: AgentAccess, of id: ConnectionConfig.ID) async { await change(id) { $0.agentAccess = access } }
+    public func setPermission(_ permission: AgentPermission, for action: AgentAction, of id: ConnectionConfig.ID) async { await change(id) { $0.agentAccess[action] = permission } }
 
     /// An open window of the connection follows it at once.
     public func setSafeMode(_ mode: SafeMode, of id: ConnectionConfig.ID) async { await change(id) { $0.safeMode = mode } }
@@ -144,10 +144,10 @@ public final class ConnectionsModel {
     /// connection was edited meanwhile and is not that one any more.
     public func limitAgents(of connection: ConnectionConfig) async {
         func isConcerned(_ current: ConnectionConfig) -> Bool {
-            current.agentAccess == .readWrite && current.agentCredentials == nil && current.isSameTarget(as: connection) && current.hasSameLogin(as: connection)
+            current.agentAccess.canChange && current.agentCredentials == nil && current.isSameTarget(as: connection) && current.hasSameLogin(as: connection)
         }
         guard let current = repository.connection(connection.id), isConcerned(current) else { return }
-        await change(connection.id) { $0.agentAccess = .readOnly }
+        await change(connection.id) { $0.agentAccess[.update] = .deny }
     }
 
     /// Asks the user first.

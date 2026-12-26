@@ -55,6 +55,17 @@ struct ApprovedRequestsTests {
         _ = await answer.value
     }
 
+    /// The user did not approve it, but quitting stops it as well.
+    @Test func whatRunsWithoutAskingCountsToo() async throws {
+        let request = makeRequest()
+        await requests.willRunWithoutAsking(request)
+        #expect(requests.running == [.statement] && authority.asked.isEmpty)
+        await requests.record(record(of: request, .running))
+        #expect(requests.running == [.statement])
+        await requests.record(record(of: request, .succeeded(rows: 1)))
+        #expect(requests.running.isEmpty)
+    }
+
     // MARK: Stopping (DMP-11)
 
     /// What it does to the request is a matter of the broker.

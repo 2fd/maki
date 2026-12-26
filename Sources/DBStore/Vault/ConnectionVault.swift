@@ -28,9 +28,12 @@ public actor ConnectionVault {
     }
     /// 1 has what the first version of the app could read. 2 has connections that it would misread, or lose when it saves (SVC-4). Then that
     /// version says that a newer one wrote the vault, and does not touch it.
-    private static let newestVersion = 2
+    /// 3 has a CLI mode that they cannot read.
+    private static let newestVersion = 3
 
-    private static func version(for connections: [ConnectionConfig]) -> Int { connections.contains(where: \.needsNewerVault) ? 2 : 1 }
+    private static func version(for connections: [ConnectionConfig]) -> Int {
+        connections.contains(where: \.agentAccess.needsMatrix) ? 3 : connections.contains(where: \.needsNewerVault) ? 2 : 1
+    }
 
     private let backend: any VaultBackend
     private var revision = 0
@@ -84,7 +87,8 @@ public actor ConnectionVault {
         guard header.version <= Self.newestVersion else { throw VaultError.unsupportedVersion(header.version) }
         guard let payload = try? decoder.decode(Payload.self, from: data),
               payload.connections.allSatisfy({ $0.problem == nil }) else { throw VaultError.corrupted }
-        let contents = Contents(connections: payload.connections, settings: payload.settings)
+        // Another version of the app may have let agents do more than the user.
+        let contents = Contents(connections: payload.connections.map(\.withAgentsLimited), settings: payload.settings)
         cached = contents
         return contents
     }

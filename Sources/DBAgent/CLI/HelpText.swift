@@ -21,8 +21,9 @@ enum HelpText {
     }
 
     private static let overview = """
-        Use the databases of the user through \(app), the app that keeps their credentials and runs the statements. The user reads each
-        request on screen and approves it, so each one interrupts a person: send few, one at a time, and make each one good.
+        Use the databases of the user through \(app), the app that keeps their credentials and runs the statements. Unless the
+        connection allows it without asking, the user reads each request on screen and approves it, so each one interrupts a person: send few, one at a
+        time, and make each one good.
 
         Usage: \(cli) <command> [options]
 
@@ -69,20 +70,22 @@ enum HelpText {
 
     private static let connections = """
         List the connections that agents can use, without hosts or credentials. It needs no approval, but if the app is locked
-        the user has to unlock it first. If a connection is missing, the user has to turn on its agent access in \(app).
+        the user has to unlock it first. If a connection is missing, the user has to turn on its CLI mode in \(app).
 
         Usage: \(cli) connections [options]
 
         Options:
         \(format)
 
-        Output, a list in JSON of {"alias", "name", "engine", "service", "environment", "access"}:
+        Output, a list in JSON of {"alias", "name", "engine", "service", "environment", "read", "update", "delete"}:
           alias        What the other commands take as <connection>
           name         The one that the user sees in the app
           engine       The language of the statements: \(Engine.allCases.map(\.rawValue).joined(separator: ", "))
           service      How it is reached. It is the engine, or d1 (Cloudflare D1) or turso, which have the engine sqlite
           environment  \(ConnectionEnvironment.allCases.map(\.rawValue).joined(separator: ", "))
-          access       read-only, or read-write if agents can also ask for changes and restores
+          read         For what only reads, also schema and dump: ask, if the user approves each request, or allow, if it runs without asking them
+          update       For what adds or changes something and deletes nothing: deny, ask or allow
+          delete       For what deletes, for a restore, and for what the app cannot tell: deny, ask or allow
 
         Examples:
           \(cli) connections
@@ -93,7 +96,7 @@ enum HelpText {
         """
 
     private static let query = """
-        Run a statement. It runs only after the user approves it in \(app).
+        Run a statement. The user approves it in \(app) first, unless the connection allows it without asking.
 
         Usage:
           \(cli) query <connection> '<statement>' [options]
@@ -104,7 +107,7 @@ enum HelpText {
 
         Options:
           --file <path>        Read the statement from a file, up to \(FrameChannel.maximumFrame / 1024 / 1024) MB
-          --no-transaction     Save each statement when it ends. Only with read-write access
+          --no-transaction     Save each statement when it ends. It needs permission to update
         \(jobOptions)
         \(format)
 
@@ -115,12 +118,13 @@ enum HelpText {
           mongodb              As in mongosh: db.users.find({age: {$gt: 21}}).limit(10)
           redis, memcached     A command: GET key
 
-        If the access of the connection is read-only, only statements that read are allowed, such as one SELECT or EXPLAIN. The others are
-        refused with the exit code 4, and nobody is asked. If it is read-write, send a change only when the user asked for that change.
+        A statement needs one of the three permissions of the connection. One SELECT or EXPLAIN needs read. An INSERT, an UPDATE with a WHERE, or a new
+        table needs update. A DELETE, a DROP, an UPDATE of every row, or a call to a function that the app does not know in a change needs delete. With
+        deny it is refused with the exit code 4, and nobody is asked. Send a change only when the user asked for that change, also with allow.
 
         Before a read in SQL runs, the app writes it again without its comments, and shows them to the user apart. Use them to explain a long query.
 
-        With read-write access, everything that you send runs in one transaction, which the app starts and ends: if a statement fails, nothing is saved.
+        If agents can update, everything that you send runs in one transaction, which the app starts and ends: if a statement fails, nothing is saved.
         So do not write BEGIN or COMMIT. A few statements cannot run in one, such as VACUUM in PostgreSQL, and CREATE or ALTER in MySQL. They are
         refused, and --no-transaction runs them without it: the user sees that in red. BigQuery, MongoDB, Redis and Memcached have no transactions.
 
@@ -149,7 +153,7 @@ enum HelpText {
 
     private static let schema = """
         List the tables, views or collections of a connection, or describe one: its columns, indexes and foreign keys.
-        The user approves it in \(app).
+        It needs the permission to read, and the user approves it in \(app) if that is ask.
 
         Usage: \(cli) schema <connection> [object] [options]
 
@@ -172,7 +176,7 @@ enum HelpText {
 
     private static let dump = """
         Copy a database, or some of its tables, views or collections, to a new file. It only reads. The user approves it in
-        \(app).
+        \(app), unless the connection allows reading without asking.
 
         Usage: \(cli) dump <connection> --output <path> [options]
 
@@ -201,8 +205,8 @@ enum HelpText {
         """
 
     private static let restore = """
-        Run everything that a dump has in a database. The connection needs Read & write access. The user sees what the file has, and
-        approves it in \(app). The dump has to be of the same engine.
+        Run everything that a dump has in a database. It needs the permission to delete. The user sees what the file has, and
+        approves it in \(app), unless that permission is allow. The dump has to be of the same engine.
 
         Usage: \(cli) restore <connection> <path> [options]
 
@@ -246,7 +250,7 @@ enum HelpText {
         Output, an object in JSON:
           version          The version of the app
           locked           If true, the user has to unlock the app before they can approve a request
-          paused           If true, the user stopped the access of all agents, and every request is refused
+          paused           If true, the user paused the CLI mode, and every request is refused
           pendingRequests  How many requests wait for the user
 
         Examples:

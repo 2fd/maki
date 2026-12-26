@@ -176,8 +176,8 @@ private struct TargetRow: View {
                     }
                     Spacer(minLength: 0)
                     EnvironmentBadge(content.environment)
-                    StatusPill(content.access.displayName, tone: content.access == .readWrite ? .warning : .neutral,
-                               symbol: content.access == .readWrite ? "pencil" : "eye")
+                    if content.isDangerous { DangerousBadge() }
+                    StatusPill(content.access.title, tone: content.access.tone, symbol: content.access.symbol)
                 }
                 // The requester can choose the database, so it has a line of its own. It is as wide as the panel, because some services only
                 // have a long identifier.
@@ -209,6 +209,23 @@ private struct TargetRow: View {
             .truncationMode(.middle)
             .help("Its name for agents: \(content.connectionAlias)")
             .accessibilityLabel("Alias \(content.connectionAlias)")
+    }
+}
+
+private extension ApprovalContent.Access {
+    var tone: Tone {
+        switch self {
+        case .onlyReads, .action(.read): .neutral
+        case .action(.update): .warning
+        case .action(.delete): .danger
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .onlyReads: "eye"
+        case .action(let action): action.symbol
+        }
     }
 }
 

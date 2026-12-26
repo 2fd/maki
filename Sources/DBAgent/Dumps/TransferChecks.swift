@@ -91,7 +91,7 @@ enum TransferChecks {
         if inspection.engine == nil { warnings.append(StatementWarning(severity: .caution, message: "The file does not say which engine it is for.")) }
         warnings += shortened(inspection).warnings.map { StatementWarning(severity: .caution, message: $0) }
         if !options.skipsOwnership { warnings.append(StatementWarning(severity: .info, message: "Restores the owners and the permissions too.")) }
-        return StatementAssessment(kind: .write, statementCount: 1, isDestructive: inspection.isDestructive || options.replacesExisting, warnings: warnings)
+        return StatementAssessment(kind: .write, statementCount: 1, isDestructive: inspection.isDestructive || options.replacesExisting, warnings: warnings, action: .delete)
     }
 
     // MARK: Sizes

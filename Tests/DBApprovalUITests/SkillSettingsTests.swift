@@ -5,7 +5,7 @@ import Testing
 @testable import DBAgent
 @testable import DBApprovalUI
 
-/// The skill in Settings > Agents (CLI-8), always in a home of its own.
+/// The skill in Settings > CLI mode (CLI-8), always in a home of its own.
 @MainActor
 struct SkillSettingsTests {
     private let home: TemporaryFolder

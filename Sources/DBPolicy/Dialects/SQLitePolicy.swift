@@ -30,8 +30,8 @@ extension StatementHeads {
         case "ATTACH": .init(message: "ATTACH opens another database file, or creates it.", kind: .administration)
         case "DETACH": .init(message: "DETACH closes a database file.", kind: .administration)
         case "VACUUM": .init(message: "VACUUM rewrites the database, or writes a copy of it to a file.", kind: .administration)
-        case "REINDEX": .init(message: "REINDEX builds indexes again.", kind: .write)
-        case "ANALYZE": .init(message: "ANALYZE writes statistics about the indexes.", kind: .write)
+        case "REINDEX": .init(message: "REINDEX builds indexes again.", kind: .write, action: .update)
+        case "ANALYZE": .init(message: "ANALYZE writes statistics about the indexes.", kind: .write, action: .update)
         default: nil
         }
     }

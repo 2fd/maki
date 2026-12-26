@@ -28,7 +28,7 @@ struct MenuTests {
 
     private func enabled(_ items: [String: NSMenuItem]) -> Set<String> { Set(items.filter(\.value.isEnabled).keys) }
 
-    private let always: Set = ["About \(AppIdentity.appName)", "Settings…", "Pause agent access", "New connection", "New connection from clipboard", "Connections", "Agent activity"]
+    private let always: Set = ["About \(AppIdentity.appName)", "Settings…", "Pause CLI mode", "New connection", "New connection from clipboard", "Connections", "CLI activity"]
     private let forConnections: Set = ["Open", "Edit…", "Duplicate", "Copy connection string", "Copy with password…", "Delete…"]
 
     @Test func beforeTheVaultIsReadOnlyUnlockWorks() async throws {
@@ -67,7 +67,7 @@ struct MenuTests {
         await app.services.start()
         let items = everything(app.services, selection: shop.id)
         #expect(enabled(items).isSuperset(of: always.union(forConnections)) && items["Lock now"]?.isEnabled == false && items["Unlock…"] == nil)
-        #expect(items["Pause agent access"]?.state == .off)
+        #expect(items["Pause CLI mode"]?.state == .off)
         #expect(items["Settings…"]?.keyEquivalent == "," && items["Connections"]?.keyEquivalent == "0" && items["New connection"]?.keyEquivalent == "n")
         #expect(items["Lock now"]?.keyEquivalentModifierMask == [.command, .control])
     }

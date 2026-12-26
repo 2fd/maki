@@ -65,6 +65,7 @@ public final class ConnectionRepository {
     public func add(_ config: ConnectionConfig) async throws -> ConnectionConfig {
         try await loadIfNeeded()
         guard connection(config.id) == nil else { throw ConnectionRepositoryError.alreadyExists }
+        let config = config.withAgentsLimited
         _ = try Self.prepared(config, among: all)
         let confirmed = try await confirmIncrease(to: config, from: nil)
         return try await save(config) { stored, contents in
@@ -80,6 +81,7 @@ public final class ConnectionRepository {
     public func update(_ config: ConnectionConfig) async throws -> ConnectionConfig {
         try await loadIfNeeded()
         guard let current = connection(config.id) else { throw ConnectionRepositoryError.notFound }
+        let config = config.withAgentsLimited
         _ = try Self.prepared(config, among: all)
         let confirmed = try await confirmIncrease(to: config, from: current)
         return try await save(config) { stored, contents in
@@ -100,7 +102,7 @@ public final class ConnectionRepository {
         }
     }
 
-    /// The copy is a new connection, so agents get read-only access at most (D3), and its queries the usual limit (BQ-3).
+    /// The copy is a new connection, so agents can only read, and only after asking (D3), and its queries the usual limit (BQ-3).
     @discardableResult
     public func duplicate(_ id: ConnectionConfig.ID) async throws -> ConnectionConfig {
         try await loadIfNeeded()
@@ -108,7 +110,7 @@ public final class ConnectionRepository {
         copy.id = UUID()
         copy.name += " copy"
         copy.alias = ConnectionAlias.unique(copy.alias, among: all.map(\.alias))
-        if copy.agentAccess.privilege > AgentAccess.readOnly.privilege { copy.agentAccess = .readOnly }
+        copy.agentAccess = copy.agentAccess.limited(to: .readOnly)
         if copy.maximumBytesPerQuery > QueryLimits.defaultBytesPerQuery { copy.limits = nil }
         return try await add(copy)
     }
@@ -157,7 +159,7 @@ public final class ConnectionRepository {
     /// The connection as it will be stored, or the reason why it cannot be.
     private nonisolated static func prepared(_ config: ConnectionConfig, among connections: [ConnectionConfig]) throws -> ConnectionConfig {
         if let problem = config.problem { throw ConnectionRepositoryError.incomplete(problem) }
-        var config = config
+        var config = config.withAgentsLimited
         config.group = normalized(config.group)
         let aliases = connections.filter { $0.id != config.id }.map(\.alias)
         if config.alias.isEmpty { config.alias = ConnectionAlias.unique(ConnectionAlias.slugify(config.name), among: aliases) }

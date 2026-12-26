@@ -90,7 +90,9 @@ final class StubPrompt<Question: Sendable, Answer: Sendable>: Sendable {
 
 final class StubAuthority: ApprovalAuthority {
     let window = StubPrompt<ApprovalRequest, ApprovalDecision>(whenCancelled: .denied(.requesterDisconnected))
+    let allowed = Mutex<[UUID]>([])
     func requestApproval(for request: ApprovalRequest) async -> ApprovalDecision { await window.ask(request) }
+    func willRunWithoutAsking(_ request: ApprovalRequest) async { allowed.withLock { $0.append(request.id) } }
 
     func approveAll() { window.answer { .approved(digest: $0.digest) } }
     func approve(_ number: Int = 0) async throws { window.answer(number, .approved(digest: try await window.question(number).digest)) }

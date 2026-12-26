@@ -40,6 +40,14 @@ enum FunctionEffect {
         }
     }
 
+    /// Only these are known to delete nothing.
+    var action: AgentAction {
+        switch self {
+        case .sequence, .wait: .update
+        default: .delete
+        }
+    }
+
     var kind: StatementKind {
         switch self {
         case .wait: .read

@@ -32,13 +32,13 @@ struct EstimateDesk: Sendable {
     }
 
     /// Opens a session only for this. The one that runs the statement is another (RO-8).
-    func ask(about statement: String, on connection: ConnectionConfig) async throws(Refusal) -> Answer {
+    func ask(about statement: String, on connection: ConnectionConfig, isReadOnly: Bool) async throws(Refusal) -> Answer {
         guard let place = places.take() else { throw .denied(.queueFull) }
         defer { withExtendedLifetime(place) {} }
         let session: any DatabaseSession
         do {
             session = try await withDeadline(Self.connectionLimit) { [sessions] in
-                try await sessions.openSession(for: connection, purpose: .agent(readOnly: connection.agentAccess != .readWrite))
+                try await sessions.openSession(for: connection, purpose: .agent(readOnly: isReadOnly))
             }
         } catch { throw .connecting(error, hiding: ConnectionMask(connection)) }
         do {
