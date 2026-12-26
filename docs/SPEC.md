@@ -19,7 +19,7 @@ Este documento es la guía de construcción. Cada feature tiene un ID; el códig
 | D3 | El acceso de agentes se configura por conexión: `Off`, `Read-only`, `Read & write`. Las nuevas nacen en `Read-only`. | Default seguro y sin fricción. |
 | D4 | En `Read-only`, una sentencia no permitida se rechaza **sin** mostrar la ventana. Con cualquier acceso, tampoco la muestra un comando que el parser de la app no puede leer: vuelve como error de sintaxis, con su posición. | Evita aprobar algo por cansancio. |
 | D5 | Read-only se aplica dos veces: clasificador propio y restricción del motor (transacción `READ ONLY`), donde el servidor la ofrece (ver D14). Ante la duda, se rechaza. | Ninguna de las dos capas alcanza sola. |
-| D6 | Protocolos de red propios sobre Network.framework. | Superficie de supply chain nula en el proceso que custodia credenciales, y resultados en formato texto, que muestran cualquier tipo. |
+| D6 | Protocolos de red propios sobre Network.framework. | Superficie de supply chain mínima en el proceso que custodia credenciales: la única librería de terceros es la de D16. Además, resultados en formato texto, que muestran cualquier tipo. |
 | D7 | Los connection strings (host, usuario, password y todo lo demás) se guardan en un único ítem del Keychain. En disco no queda ningún dato de conexión: el registro de actividad guarda los errores con el servidor, el usuario, el proyecto y la cuenta de nube reemplazados por marcas. La sentencia se guarda como la escribió el agente, sin sus secretos. | Si la config fuese un JSON en disco, un agente podría editarla y darse permisos, o redirigir el host para robar el password. |
 | D8 | El Keychain no pide el password de macOS en el uso normal: la app lee el ítem una vez por ejecución, lo mantiene en memoria y va firmada con un certificado de Apple. | macOS reconoce a la app por su firma. Con una firma ad-hoc, cada build es una app nueva y vuelve a preguntar. |
 | D9 | Hay dos canales, `prod` y `nightly`, que son apps separadas. | Se puede probar una nightly sin arriesgar las conexiones ni la app de todos los días. |
@@ -58,6 +58,7 @@ Este documento es la guía de construcción. Cada feature tiene un ID; el códig
 - **D13** Una conexión puede tener **credenciales aparte para agentes** (usuario y password, o token). Si están, los agentes usan solo esas. Es la forma de que el servidor también garantice el readonly, en cualquier motor.
 - **D14** La interfaz distingue "lo garantiza el servidor" de "lo garantiza la app", por conexión. Solo dice lo primero cuando la app lo comprobó; ante la duda, lo segundo. Para aprobar un pedido usa lo que dijo la última sesión de esa conexión, así que el primero desde que se abrió la app dice lo segundo, salvo en BigQuery. Antes de ejecutar se comprueba otra vez: si el servidor ya no lo garantiza, no se ejecuta. Vitess (PlanetScale para MySQL) no confirma que una transacción sea de solo lectura, así que ahí no corren ni los agentes con `Read-only` ni el modo seguro `Read-only` (RO-3), y el Test lo avisa.
 - **D15** La app no guarda ni pide credenciales de nube generales. Para el login con IAM usa el CLI oficial ya instalado (`aws`, `gcloud`), nunca un comando escrito a mano ni uno que venga en un string pegado.
+- **D16** La única librería de terceros en la app es `sqlparser` (Apache 2.0, en Rust), en una versión exacta, para que un ataque tenga que engañar a dos lectores escritos por separado. No decide sola: rechazar alcanza con cualquiera de los dos. Antes de cambiar de versión se corren los tests de `Rust/maki-sql` y de `DBPolicy`.
 
 **Conexiones**
 - **SVC-1** El selector de motor pasa a ser de servicios: PostgreSQL, MySQL, SQLite, Cloudflare D1, Turso, BigQuery, Redis, Memcached, MongoDB. El formulario muestra los campos de cada uno.
@@ -227,14 +228,14 @@ Disposición: barra lateral a la izquierda, tabs y contenido al centro, inspecto
 - **APR-1** Panel flotante, sobre todas las apps y espacios, con el Touch ID integrado en la propia ventana (`LAAuthenticationView`), al estilo de 1Password. El sensor está dentro del panel solo mientras la app está al frente; si no, macOS lo pide en su propio diálogo.
 - **APR-2** Muestra: quién pide (proceso y cadena de padres, por ejemplo `claude › zsh › Terminal`), conexión, entorno, base, modo, quién garantiza el read-only (D14), **la sentencia completa con resaltado**, lo que lee y cuesta donde se cobra (BQ-2) y el motivo. El motivo se rotula como texto provisto por quien pide.
 - **APR-3** La sentencia mostrada es exactamente la que se ejecuta. Los caracteres invisibles, bidireccionales y de control se muestran escapados y con aviso. Si no entra en pantalla, se indica cuántas líneas y caracteres tiene y cuántas filas faltan, y se puede recorrer.
-- **APR-4** Avisos: escribe datos, destructiva, sin `WHERE`, varias sentencias, función desconocida, producción.
+- **APR-4** Avisos: escribe datos, destructiva, sin `WHERE`, varias sentencias, función desconocida. Lo que ya dice una etiqueta (producción, sin transacción) o el título del cuadro (`Writes data`) no se repite como aviso: uno que aparece siempre deja de leerse.
 - **APR-5** Confirmar exige biometría. Si no hay biometría disponible (sin sensor, tapa cerrada, bloqueada), usa el password de macOS; esa alternativa se puede desactivar. Ningún clic ni tecla aprueba por sí solo.
-- **APR-6** Esc o Deny rechazan. Vence a los 120 s (configurable). Si el CLI se corta, el pedido se cancela y la ventana se cierra. Bloquear la app también los rechaza (LOCK-6).
+- **APR-6** Esc, ⌘W o Deny rechazan, y la ventana dice `or ESC` al lado del botón. Vence a los 120 s (configurable). Si el CLI se corta, el pedido se cancela y la ventana se cierra. Bloquear la app también los rechaza (LOCK-6).
 - **APR-7** Los pedidos se muestran de a uno, en orden, con contador de pendientes y "Deny all". El sensor se activa tras una pausa breve, para que un dedo apoyado no apruebe el siguiente; la pausa es de 2 s si el pedido toma el lugar de otro que se cerró sin respuesta. Máximo 20 en cola.
 - **APR-8** La aprobación es de un solo uso y queda atada al hash de sentencia, conexión, destino, base y modo, y en SQLite también al archivo que estaba en esa ruta al recibir el pedido. Si algo cambió mientras esperaba, se rechaza.
 
 ### Read-only
-- **RO-1** SQL: una sola sentencia. Se permiten `SELECT`, `WITH … SELECT`, `VALUES`, `TABLE`, `SHOW`, `DESCRIBE` y `EXPLAIN` de algo permitido. Las últimas tres no modifican datos y sirven para explorar.
+- **RO-1** SQL: una sola sentencia. Se permiten `SELECT`, `WITH … SELECT`, `VALUES`, `SHOW`, `DESCRIBE` y `EXPLAIN` de algo permitido. Las últimas tres no modifican datos y sirven para explorar.
 - **RO-2** Se rechaza: DML dentro de un CTE, `SELECT … INTO`, `INTO OUTFILE/DUMPFILE`, `FOR UPDATE/SHARE`, comentarios ejecutables de MySQL (`/*! */`, `/*M! */`), y funciones con efectos (`pg_terminate_backend`, `dblink*`, `lo_*` de escritura, `pg_read_file`, `set_config`, `nextval`, `LOAD_FILE`, `GET_LOCK`, …). Las funciones son una lista de prohibidas, una por motor, en `DBPolicy/Dialects`: una desconocida se permite con aviso, dentro de la transacción de solo lectura.
 - **RO-3** Motor: Postgres ejecuta con protocolo extendido (una sentencia por mensaje) dentro de `BEGIN READ ONLY` y termina con `ROLLBACK`. MySQL usa `START TRANSACTION READ ONLY`, sin `CLIENT_MULTI_STATEMENTS`. Si el servidor no acepta la transacción de solo lectura, no se ejecuta.
 - **RO-4** La sesión fija `standard_conforming_strings=on` y un `sql_mode` conocido, para que el servidor lea la sentencia igual que el clasificador.
@@ -242,11 +243,13 @@ Disposición: barra lateral a la izquierda, tabs y contenido al centro, inspecto
 - **RO-6** MongoDB: `find`, `aggregate`, `count`, `distinct`, `listCollections`, `listIndexes`, `explain`. Se rechazan `$out`, `$merge`, `$where`, `$function` y `$accumulator` en cualquier nivel.
 - **RO-7** Lo que se ejecuta sale del mismo árbol que se clasificó, no de volver a interpretar el texto (Redis, Memcached, MongoDB).
 - **RO-8** Cada pedido de agente usa una sesión nueva y descartable.
+- **RO-9** El servidor nunca recibe el SQL que escribió un agente `Read-only`: recibe el que la app vuelve a escribir. Después de RO-1 y RO-2, `sqlparser` (D16) lee la consulta y la escribe de nuevo desde su árbol, sin comentarios ni hints. Se rechaza si no la entiende, si alguna parte escribe, bloquea filas o tiene `INTO`, si al releer lo escrito no da el mismo árbol, o si el lector de la app ve que falta o sobra una palabra, un nombre, un texto, un número o un símbolo. Lo escrito pasa otra vez por RO-1 y RO-2, y es lo que se muestra, se aprueba y se ejecuta. Las reglas están en `Rust/maki-sql/src/rewrite.rs` y `DBPolicy/ReadRewriter.swift`. `SHOW`, `DESCRIBE` y `PRAGMA` no son consultas y la librería pierde partes: van sin comentarios y sin pasar por ella.
+- **RO-10** Los comentarios de esa consulta se muestran aparte en la ventana, rotulados como texto de quien pide, y quedan en el registro. Límite de 256 KB por consulta.
 
 ### Transacciones
 - **TX-1** Con `Read & write`, todo lo que manda el agente en una consulta corre en una sola transacción, que abre y cierra la app: se guarda todo o nada. Vale para PostgreSQL, MySQL, SQLite, D1 (un solo pedido) y Turso. Antes de preguntar se rechaza lo que no puede ir adentro o la termina (`COMMIT`, `VACUUM`, casi todo el DDL en MySQL), en `DBPolicy/TransactionPolicy.swift`. Después de cada sentencia el driver comprueba que la transacción siga abierta; si no, se detiene y responde que no se sabe qué se guardó.
 - **TX-2** `makisql query --no-transaction` la evita: cada sentencia se guarda al terminar. Con `Read-only` falla siempre, sin preguntar y sin mirar la sentencia (código 4).
-- **TX-3** La ventana de aprobación lo muestra siempre: verde (`In a transaction`) o rojo (`No transaction`), y si además cambia algo, con un aviso. También es rojo lo que escribe en un servicio sin transacciones (BigQuery, MongoDB, Redis, Memcached); lo que solo lee ahí no muestra nada. La aprobación queda atada a eso, y el registro de actividad lo guarda.
+- **TX-3** La ventana de aprobación lo muestra siempre: verde (`In a transaction`) o rojo (`No transaction`). También es rojo lo que escribe en un servicio sin transacciones (BigQuery, MongoDB, Redis, Memcached); lo que solo lee ahí no muestra nada. La aprobación queda atada a eso, y el registro de actividad lo guarda.
 
 ### Límites y registro
 - **SEC-1** Socket en `~/Library/Application Support/dev.frami.maki/agent.sock`, carpeta `0700`, socket `0600`, y se verifica que el UID del otro extremo sea el propio.
@@ -288,7 +291,8 @@ makisql ──unix socket──▶ DBAgent (broker) ──▶ DBPolicy ──▶
 |---|---|---|
 | `DBCore` | Modelos, contratos, parser de connection strings, generación de SQL, exportadores | – |
 | `DBLanguage` | Lexer SQL, separador de sentencias, parsers de Redis, Memcached y mongosh | `DBCore` |
-| `DBPolicy` | Clasificación y reglas read-only | `DBCore`, `DBLanguage` |
+| `CMakiSQL` | La cabecera en C de `Rust/maki-sql` (RO-9), que compila `scripts/rust.sh` | — |
+| `DBPolicy` | Clasificación y reglas read-only | `DBCore`, `DBLanguage`, `CMakiSQL` |
 | `DBNet` | TCP, TLS, STARTTLS, SCRAM, SRV, túnel SSH, HTTPS | `DBCore` |
 | `DBPostgres`, `DBMySQL`, `DBRedis`, `DBMemcached`, `DBMongo` | Un driver cada uno | `DBCore`, `DBLanguage`, `DBNet` |
 | `CSQLiteShim` | En C: lo que Swift no puede llamar de `libsqlite3` (`sqlite3_db_config`) | – |

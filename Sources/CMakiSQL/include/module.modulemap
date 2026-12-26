@@ -1,0 +1,4 @@
+module CMakiSQL {
+    header "maki_sql.h"
+    export *
+}

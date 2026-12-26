@@ -1,7 +1,8 @@
-# name | kind (lib/exe/c) | direct dependencies (listed in topological order)
+# name | kind (lib/exe/c/rust) | direct dependencies (listed in topological order)
 DBCore|lib|
 DBLanguage|lib|DBCore
-DBPolicy|lib|DBCore DBLanguage
+CMakiSQL|rust|
+DBPolicy|lib|DBCore DBLanguage CMakiSQL
 DBNet|lib|DBCore
 DBPostgres|lib|DBCore DBLanguage DBNet
 DBMySQL|lib|DBCore DBLanguage DBNet

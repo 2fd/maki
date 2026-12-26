@@ -8,8 +8,8 @@ struct PipelineTests {
     @Test func approvedQueryRunsOnceExactlyAsShown() async throws {
         let harness = Harness()
         let steps = Recorder<AgentProgress>()
-        let statement = "SELECT 'Ünï\tcode' -- comment \n FROM t"
-        async let reply = harness.query(statement, reason: "Check  the\norders", onProgress: steps.add)
+        let statement = "SELECT 'Ünï\tcode' FROM t"
+        async let reply = harness.query("-- For the report:\u{202E} June\nselect 'Ünï\tcode' -- comment \n FROM t;", reason: "Check  the\norders", onProgress: steps.add)
         let request = try await harness.authority.window.question()
 
         #expect(harness.sessions.opened.isEmpty)
@@ -20,6 +20,7 @@ struct PipelineTests {
         #expect(request.assessment.kind == .read)
         #expect(request.peer == StubInspector.peer)
         #expect(request.reason == "Check the orders")
+        #expect(request.comments == "For the report: June\ncomment")
         #expect(request.rowLimit == 1_000)
         #expect(abs(request.expiresAt.timeIntervalSince(request.receivedAt) - 20) < 5)
 
@@ -45,6 +46,7 @@ struct PipelineTests {
         #expect(record.connectionName == "Shop shop")
         #expect(record.operation == .query(statement: statement))
         #expect(record.reason == "Check the orders")
+        #expect(record.comments == request.comments)
         #expect(record.peer == StubInspector.peer)
         #expect(record.duration != nil)
         #expect(record.wasAnswered)
@@ -193,6 +195,22 @@ struct PipelineTests {
         #expect(error == AgentError(.serverError, server.message, server: server))
         #expect(harness.audit.records.map(\.outcome) == [.failed(message: "column \"x\" does not exist (42703)")])
         #expect(await harness.sessions.opened[0].session.closeCount == 1)
+        // The place is of another text than the one of the requester.
+        #expect(await failure { try await harness.query("-- why\nSELECT 1") }?.server?.position == nil)
+    }
+
+    /// RO-9
+    @Test func aQueryThatCannotBeWrittenAgainDoesNotRun() async throws {
+        let harness = Harness([Harness.connection(), Harness.connection("file", engine: .mysql), Harness.connection("writer", access: .readWrite)])
+        harness.authority.approveAll()
+        let unreadable = try #require(await failure { try await harness.query("SELECT FROM WHERE") })
+        #expect(unreadable.code == .syntaxError && unreadable.reasons.count == 2 && unreadable.message.contains("could not read this statement"))
+        let changed = try #require(await failure { try await harness.query("SELECT 0x1F", on: "file") })
+        #expect(changed.code == .unsupported && changed.message.contains("“0x1F”"))
+        try await harness.expectNothingRan(.blocked(reasons: [unreadable.message, unreadable.reasons[0]]), .blocked(reasons: [changed.message]))
+        // What can write runs as it was sent, with its comments in view.
+        _ = try await harness.query("-- why\nSELECT 1", on: "writer")
+        #expect(harness.authority.window.questions.map(\.operation) == [.query(statement: "-- why\nSELECT 1")] && harness.authority.window.questions[0].comments == nil)
     }
 
     @Test(arguments: [

@@ -46,6 +46,7 @@ fi
 echo "Building $NAME $VERSION ($COMMIT)"
 case "${BUILDER:-swiftpm}" in
   swiftpm)
+    scripts/rust.sh
     export MAKISQL_CHANNEL="$CHANNEL"; build=(-c release --scratch-path ".build/app-$CHANNEL")
     swift build "${build[@]}" --product Maki; swift build "${build[@]}" --product makisql
     BIN="$(swift build "${build[@]}" --show-bin-path)" ;;
@@ -63,6 +64,8 @@ rm -rf "$APP"; mkdir -p "$APP/Contents/"{MacOS,Helpers,Resources}
 cp "$BIN/Maki" "$APP/Contents/MacOS/Maki"
 cp "$BIN/makisql" "$APP/Contents/Helpers/$CLI"
 cp "$ICON" "$APP/Contents/Resources/AppIcon.icns"
+# The licenses ask for it.
+cp LICENSE THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

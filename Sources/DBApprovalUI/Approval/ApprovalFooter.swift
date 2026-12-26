@@ -17,7 +17,11 @@ struct ApprovalFooter: View {
                     Button("Close", action: model.deny).keyboardShortcut(.cancelAction)
                     Spacer()
                 } else {
-                    Button("Deny", action: model.deny).keyboardShortcut(.cancelAction).help("Deny this request (Esc)")
+                    HStack(spacing: Spacing.small) {
+                        Button("Deny", action: model.deny).keyboardShortcut(.cancelAction).help("Deny this request (Esc or ⌘W)")
+                        // The help of the button says it too.
+                        Text("or ESC").foregroundStyle(Palette.textSecondary).accessibilityHidden(true)
+                    }
                     if model.waitingCount > 0 {
                         Button("Deny all \((model.waitingCount + 1).formatted())", action: model.denyAll)
                         Text("\(model.waitingCount.formatted()) more waiting").foregroundStyle(Palette.textSecondary)

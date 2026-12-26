@@ -17,6 +17,7 @@ struct ActivityItem: Identifiable, Hashable, Sendable {
     var id: HistoryEntry.ID { entry.id }
     var requester: Requester? { details.map { Requester($0.peer) } }
     var reason: String? { details?.reason }
+    var comments: String? { details?.comments }
     var isSchemaRequest: Bool { kind == .schema }
     var transfer: ActivityDetails.Transfer? { details?.transfer }
     /// Entries of older versions only have the engine.

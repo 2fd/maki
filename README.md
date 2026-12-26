@@ -6,7 +6,7 @@ PostgreSQL · MySQL · SQLite · Cloudflare D1 · Turso · BigQuery · Redis · 
 
 ![Una query en Maki: las tablas a la izquierda, el editor y los resultados al centro](docs/images/query.png)
 
-Necesita macOS 26 o posterior y no usa dependencias de terceros. Podés [descargarla](#descargar) o [compilarla](#compilar-e-instalar). El detalle de cada función está en [docs/SPEC.md](docs/SPEC.md).
+Necesita macOS 26 o posterior y usa una sola librería de terceros, que lee SQL ([sqlparser](https://github.com/apache/datafusion-sqlparser-rs)). Podés [descargarla](#descargar) o [compilarla](#compilar-e-instalar). El detalle de cada función está en [docs/SPEC.md](docs/SPEC.md).
 
 ## Lo principal
 
@@ -67,7 +67,7 @@ Qué cubre y qué no está en [Modelo de seguridad](#modelo-de-seguridad).
 
 ## Compilar e instalar
 
-Hace falta Xcode 26 o posterior y un certificado de Apple. Alcanza con uno gratuito: Xcode > Settings > Accounts > Manage Certificates > + > Apple Development.
+Hace falta Xcode 26 o posterior, [Rust](https://rustup.rs) y un certificado de Apple. Alcanza con uno gratuito: Xcode > Settings > Accounts > Manage Certificates > + > Apple Development.
 
 ```sh
 make build      # compila Maki Nightly en dist/nightly
@@ -200,7 +200,7 @@ Lo que quedó afuera aparece como aviso al terminar. Antes de un restore, la app
 
 ## Desarrollo
 
-`swift build` compila con SwiftPM. Los tests van con `scripts/dev.sh`, que usa `swiftc` y también funciona dentro de un sandbox:
+`swift build` compila con SwiftPM, después de `scripts/rust.sh`, que compila la librería en Rust. Los tests van con `scripts/dev.sh`, que usa `swiftc` y también funciona dentro de un sandbox:
 
 ```sh
 scripts/dev.sh build                      # todos los módulos

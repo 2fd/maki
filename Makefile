@@ -30,4 +30,4 @@ test:
 
 # Only what `make` builds. The installed app stays.
 clean:
-	rm -rf dist .build/app-swiftc .build/app-prod .build/app-nightly .build/dev
+	rm -rf dist .build/app-swiftc .build/app-prod .build/app-nightly .build/dev .build/rust

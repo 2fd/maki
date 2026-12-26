@@ -56,7 +56,7 @@ struct CommandLineToolTests {
     }
 
     @Test func aStatementFromAFileIsExact() async throws {
-        let harness = Harness()
+        let harness = Harness([Harness.connection(access: .readWrite)])
         harness.authority.approveAll()
         let statement = "SELECT 'ñ\u{200b}' -- last\r\n"
         let file = try TemporaryFile(statement)

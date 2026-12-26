@@ -73,13 +73,14 @@ public struct ApprovalView: View {
         let statement = CGFloat(min(model.statementRows, Self.readableRows) + 1) * Self.rowHeight
         return Self.usualHeight + detailsHeight + (hasNotes ? Self.shortNotesHeight : 0) + statement > availableHeight
     }
-    private var hasNotes: Bool { !content.warnings.isEmpty || content.effect != nil || content.reason != nil }
+    private var hasNotes: Bool { !content.warnings.isEmpty || content.effect != nil || content.reason != nil || content.comments != nil }
 
     private var notes: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.medium) {
                 if !content.warnings.isEmpty || content.effect != nil { WarningBox(effect: content.effect, warnings: content.warnings) }
                 if let reason = content.reason { ReasonBlock(reason: reason) }
+                if let comments = content.comments { ReasonBlock(comments: comments) }
             }
         }
         .scrollBounceBehavior(.basedOnSize)

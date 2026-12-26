@@ -34,6 +34,8 @@ struct ActivityDetails: Codable, Hashable, Sendable {
     var peer: PeerIdentity
     /// Written by the requester, already redacted.
     var reason: String?
+    /// The same.
+    var comments: String?
     var denial: DenialReason?
     /// The user approved it, however it ended. `nil` in entries of versions that did not keep it.
     var wasApproved: Bool?
@@ -60,6 +62,7 @@ struct ActivityDetails: Codable, Hashable, Sendable {
         kind = (try? container.decode(Kind.self, forKey: .kind)) ?? .query
         peer = try container.decode(PeerIdentity.self, forKey: .peer)
         reason = try? container.decodeIfPresent(String.self, forKey: .reason)
+        comments = try? container.decodeIfPresent(String.self, forKey: .comments)
         denial = try? container.decodeIfPresent(DenialReason.self, forKey: .denial)
         wasApproved = try? container.decodeIfPresent(Bool.self, forKey: .wasApproved)
         wasStopped = try? container.decodeIfPresent(Bool.self, forKey: .wasStopped)

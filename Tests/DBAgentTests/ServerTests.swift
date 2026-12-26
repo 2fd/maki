@@ -83,7 +83,7 @@ struct ServerTests {
     }
 
     @Test func aRequestOfAlmostTheLimitWorks() async throws {
-        let harness = Harness()
+        let harness = Harness([Harness.connection(access: .readWrite)])
         harness.authority.approveAll()
         let statement = "SELECT '" + String(repeating: "x", count: FrameChannel.maximumFrame - 1_000) + "'"
         _ = try await harness.query(statement)

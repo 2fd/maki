@@ -4,7 +4,8 @@
 # heavy suites delay the others until their time limits fail.
 #
 #   scripts/dev.sh build [Module...]     build modules (and their dependencies); default: all. The kind of each one is in modules.txt:
-#                                        lib (Swift), exe, or c (C, with a module map in Sources/<Module>/include)
+#                                        lib (Swift), exe, c (C, with a module map in Sources/<Module>/include), or rust (the same, for
+#                                        the library of Rust/maki-sql)
 #   scripts/dev.sh test <Module> [args]  build and run Tests/<Module>Tests (args go to swift-testing, e.g. --filter X)
 #   scripts/dev.sh test-all [jobs]       build everything, then run every suite (default: 6 at a time)
 #   scripts/dev.sh run <exe> [args]      build and run an executable
@@ -51,18 +52,22 @@ newer_than() { # stamp, paths... → true if anything is newer than the stamp
 }
 links() { local d; for d in $(closure "$1"); do printf ' -l%s' "$d"; done; }
 # Where the C modules that it uses, also through others, have their headers and module maps.
-headers() { local d; for d in $(closure "$1"); do if [[ "$(kind "$d")" = c ]]; then printf " -I %s" "Sources/$d/include"; fi; done; }
+headers() { local d; for d in $(closure "$1"); do if [[ "$(kind "$d")" =~ ^(c|rust)$ ]]; then printf " -I %s" "Sources/$d/include"; fi; done; }
 
 compile() {
   local m="$1" stamp="$OUT/$1.stamp" d inputs=("Sources/$1") sources=()
   for d in $(deps "$m"); do inputs+=("$OUT/$d.stamp"); done
+  if [[ "$(kind "$m")" = rust ]]; then inputs+=(Rust/maki-sql scripts/rust.sh); fi
   newer_than "$stamp" "${inputs[@]}" scripts/modules.txt || return 0
-  local extension=swift; [[ "$(kind "$m")" = c ]] && extension=c
+  local extension=swift; [[ "$(kind "$m")" =~ ^(c|rust)$ ]] && extension=c
   while IFS= read -r f; do sources+=("$f"); done < <(find "Sources/$m" -name "*.$extension" | sort)
   [[ ${#sources[@]} -gt 0 ]] || { echo "no sources in Sources/$m" >&2; exit 1; }
   echo "• $m" >&2
   touch "$stamp.tmp"
-  if [[ "$(kind "$m")" = c ]]; then
+  if [[ "$(kind "$m")" = rust ]]; then
+    # In the folder of the caller, because a sandbox or another worker may have another one.
+    MAKI_RUST_TARGET="${MAKI_RUST_TARGET:-$OUT/rust}" scripts/rust.sh "$OUT/lib$m.a"
+  elif [[ "$(kind "$m")" = c ]]; then
     compile_c "$m" "${sources[@]}"
   elif [[ "$(kind "$m")" = lib ]]; then
     # shellcheck disable=SC2046
@@ -138,6 +143,7 @@ case "${1:-}" in
       if [[ $code -eq 0 && "$summary" == *passed* ]]; then echo "ok    $2: ${summary#*with }"
       else echo "FAIL  $2: ${summary:-no summary, exit $code} ($log)"; exit 1; fi
     ' "$ROOT/scripts/dev.sh" "$OUT/logs" || failed=1
+    if MAKI_RUST_TARGET="${MAKI_RUST_TARGET:-$OUT/rust}" scripts/rust.sh --test >"$OUT/logs/rust.log" 2>&1; then echo "ok    Rust/maki-sql"; else echo "FAIL  Rust/maki-sql ($OUT/logs/rust.log)"; failed=1; fi
     for script in signing app; do
       if "scripts/$script-tests.sh" >"$OUT/logs/$script.log" 2>&1; then echo "ok    $script.sh"; else echo "FAIL  $script.sh ($OUT/logs/$script.log)"; failed=1; fi
     done

@@ -29,15 +29,17 @@ struct StatementHeads {
         case "GRANT", "REVOKE": return .init(message: "Changes permissions.", kind: .administration)
         case "BEGIN", "START", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE", "END", "ABORT", "XA":
             return .init(message: "\(head) controls a transaction or a service.", kind: .administration)
+        case "VACUUM", "ANALYZE", "ANALYSE", "REINDEX", "OPTIMIZE", "CLUSTER":
+            return .init(message: "\(head) does maintenance and doesn’t change the data.", kind: .administration)
         default:
             return administrationHeads.contains(head) ? .init(message: "\(head) changes the server or the session.", kind: .administration) : nil
         }
     }
 
     private static let administrationHeads = words("""
-        ANALYZE ANALYSE BACKUP BINLOG CACHE CANCEL CHANGE CHECK CHECKPOINT CHECKSUM CLONE CLOSE CLUSTER DEALLOCATE DECLARE DISCARD FETCH FLUSH
-        HANDLER INSTALL KILL LISTEN LOCK MOVE NOTIFY OPTIMIZE PAUSE REASSIGN REINDEX REPAIR RESET RESTORE RESUME SECURITY SET STOP UNINSTALL
-        UNLISTEN UNLOCK USE VACUUM
+        BACKUP BINLOG CACHE CANCEL CHANGE CHECK CHECKPOINT CHECKSUM CLONE CLOSE DEALLOCATE DECLARE DISCARD FETCH FLUSH
+        HANDLER INSTALL KILL LISTEN LOCK MOVE NOTIFY PAUSE REASSIGN REPAIR RESET RESTORE RESUME SECURITY SET STOP UNINSTALL
+        UNLISTEN UNLOCK USE
         """)
 
     /// Looks past the first word. `words` is the whole statement in uppercase, with nil where there is no word.
@@ -56,6 +58,9 @@ struct StatementHeads {
                 message = "Creates a table, and drops the existing one with its data."
                 isDestructive = true
             }
+        // PostgreSQL. A plain one lets others go on.
+        case "VACUUM" where dialect == .postgres && words.contains("FULL"), "CLUSTER" where dialect == .postgres:
+            message = "\(head)\(head == "VACUUM" ? " FULL" : "") writes the table again, and nobody can use it until it ends."
         case "COPY" where words.contains("PROGRAM"):
             message = "COPY … PROGRAM runs a program on the server."
             kind = .administration

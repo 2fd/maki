@@ -1,0 +1,23 @@
+[package]
+name = "maki-sql"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Reads the SQL of an agent and writes it again, so that a server never gets the text of the agent (RO-9)."
+
+[lib]
+name = "maki_sql"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+# The exact version: another one can read or write something in another way. Run the tests of Rust and of DBPolicy before a change.
+# Without `recursive-protection`, which grows the stack with code in assembler. `rewrite` has a limit and a large stack instead.
+sqlparser = { version = "=0.64.0", default-features = false, features = ["std", "visitor"] }
+
+[profile.release]
+# `rewrite` catches a panic, so it must not end the app.
+panic = "unwind"
+lto = true
+codegen-units = 1
+strip = "debuginfo"

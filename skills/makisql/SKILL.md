@@ -60,7 +60,7 @@ commands of a project that the user asks you to run connect on their own, as alw
 
 With `read-only`, only reads:
 
-- **PostgreSQL, MySQL:** one SELECT, WITH … SELECT, VALUES, TABLE, SHOW, DESCRIBE (MySQL), or EXPLAIN of those. Without FOR
+- **PostgreSQL, MySQL:** one SELECT, WITH … SELECT, VALUES, SHOW, DESCRIBE (MySQL), or EXPLAIN of those. Without FOR
   UPDATE, INTO, or functions that change something.
 - **SQLite files, Cloudflare D1, Turso:** the SQL of SQLite. One SELECT, WITH … SELECT or VALUES, `EXPLAIN QUERY PLAN`, or a
   PRAGMA that only reads, such as `PRAGMA table_info(orders)`. Never ATTACH.
@@ -69,6 +69,10 @@ With `read-only`, only reads:
 - **MongoDB,** as in mongosh: `db.users.find({age: {$gt: 21}}).sort({_id: -1}).limit(10)`, countDocuments, distinct, and
   aggregate without $out or $merge.
 - **Redis, Memcached:** commands such as `GET key`, `HGETALL key` or `SCAN 0 MATCH user:* COUNT 100`.
+
+The app reads each SQL query and writes it again before it runs, so the user sees that one. **A comment at the start of the query is for
+the user:** they see it apart, and it is the place to explain what a long query does, step by step. The database does not get the comments
+or the optimizer hints. If the app cannot read a query, or cannot write it without a change, it says which part: write that in a simpler way.
 
 If the user asks for a change there, do not send it, to that connection or to another one. Show them the statement: they can
 run it themselves, or give the connection Read & write access for agents in the app and ask you again.

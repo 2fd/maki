@@ -118,6 +118,8 @@ enum HelpText {
         If the access of the connection is read-only, only statements that read are allowed, such as one SELECT or EXPLAIN. The others are
         refused with the exit code 4, and nobody is asked. If it is read-write, send a change only when the user asked for that change.
 
+        Before a read in SQL runs, the app writes it again without its comments, and shows them to the user apart. Use them to explain a long query.
+
         With read-write access, everything that you send runs in one transaction, which the app starts and ends: if a statement fails, nothing is saved.
         So do not write BEGIN or COMMIT. A few statements cannot run in one, such as VACUUM in PostgreSQL, and CREATE or ALTER in MySQL. They are
         refused, and --no-transaction runs them without it: the user sees that in red. BigQuery, MongoDB, Redis and Memcached have no transactions.

@@ -108,16 +108,16 @@ struct TransferContentTests {
         #expect(hidden.warnings.contains { $0.message.hasPrefix("Hidden characters in names") })
     }
 
-    @Test func productionAndDestructionComeFirst() {
+    @Test func destructionComesFirst() {
         let production = makeConnection(environment: .production, access: .readWrite)
         let inspection = DumpInspection(format: .sql, objects: ["a"], isDestructive: true, warnings: ["Creates the extension “dblink”."])
         let restore = ApprovalContent(makeRequest(makeRestore("/tmp/a.sql", inspection), on: production))
-        #expect(restore.warnings.map(\.severity) == [.danger, .danger, .danger, .caution, .caution])
-        #expect(restore.warnings[0].message == "Runs on a production database.")
-        #expect(restore.warnings[1].message == "Runs everything in this file, not only what is listed here.")
+        #expect(restore.warnings.map(\.severity) == [.danger, .danger, .caution, .caution])
+        #expect(restore.warnings[0].message == "Runs everything in this file, not only what is listed here.")
         #expect(restore.warnings.contains { $0.message == "Creates the extension “dblink”." })
         let dump = ApprovalContent(makeRequest(.dump(DumpRequest(format: .sql), path: path), on: production))
-        #expect(dump.warnings == [.init(severity: .caution, message: "Runs on a production database.")])
+        // Its badge says that it is production.
+        #expect(dump.warnings.isEmpty)
     }
 
     /// The panel leaves out two texts of the broker. If those change, they must not be said twice, nor get lost.

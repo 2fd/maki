@@ -61,6 +61,7 @@ public actor StoreAuditSink: AuditSink {
         let database = record.database.map { StatementRedactor.redact($0, engine: nil).statement }
         let place = database.map { connection?.engine.databaseTitle($0) ?? $0 }
         details.reason = record.reason.map { StatementRedactor.redact($0, engine: nil).statement }
+        details.comments = record.comments.map { StatementRedactor.redact($0, engine: nil).statement }
         let kind: HistoryKind, statement: String
         let file: HistoryFile?
         switch record.operation {

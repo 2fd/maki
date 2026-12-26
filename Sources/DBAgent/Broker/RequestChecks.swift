@@ -100,6 +100,35 @@ enum RequestChecks {
         return .inside
     }
 
+    private static let maximumComment = 500, maximumComments = 10
+
+    /// What runs instead of the statement of an agent that can only read, already checked, and its comments (RO-9). `nil` if it runs as it is.
+    static func rewritten(_ job: AgentJob, on connection: ConnectionConfig) throws(Refusal) -> (statement: String, comments: String?)? {
+        guard case .query(let statement) = job.operation, connection.agentAccess != .readWrite, ReadRewriter.applies(to: connection.engine) else { return nil }
+        let written: String
+        do { written = try ReadRewriter.rewritten(statement, engine: connection.engine) } catch {
+            let app = AppIdentity.appName
+            switch error {
+            // Most of the time it is a mistake, which the agent can correct.
+            case .unreadable(let reason):
+                let message = "\(app) could not read this statement, so it does not know that it only reads. It was not run.", reason = UntrustedText.singleLine(reason, limit: 300)
+                throw Refusal(error: AgentError(.syntaxError, message, reasons: [reason, "If it is right for the server, write it in a simpler way."]), outcome: .blocked(reasons: [message, reason]))
+            case .notARead(let reason): throw .blocked(.blockedByPolicy, "Agents can only read from this connection, and this statement was not run.", reasons: [reason])
+            case .unstable(let piece):
+                let subject = piece.map { "“\($0)”" } ?? "a part of it"
+                throw .blocked(.unsupported, "\(app) writes each query again before it runs, and could not do it with \(subject) without a change. It was not run. Write that in another way.")
+            }
+        }
+        // The other reader said that the first text was fine. This is the one that the server gets.
+        let assessment = StatementPolicy.assess(written, engine: connection.engine)
+        guard assessment.isAllowedReadOnly else {
+            throw .blocked(.blockedByPolicy, "Agents can only read from this connection, and this statement was not run.", reasons: assessment.readOnlyViolations)
+        }
+        let all = ReadRewriter.comments(in: statement, engine: connection.engine).map { UntrustedText.singleLine($0, limit: maximumComment) }.filter { !$0.isEmpty }
+        let shown = all.prefix(maximumComments) + (all.count > maximumComments ? ["… and \(all.count - maximumComments) more"] : [])
+        return (written, shown.isEmpty ? nil : shown.joined(separator: "\n"))
+    }
+
     static func reference(to object: String, engine: Engine) throws(Refusal) -> ObjectRef {
         do { return try SchemaReader.reference(to: object, engine: engine) } catch { throw .blocked(.malformedRequest, error.localizedDescription) }
     }

@@ -42,6 +42,8 @@ struct ApprovalContent: Sendable {
     /// The worst first.
     let warnings: [StatementWarning]
     let reason: String?
+    /// Of the statement, which is shown without them (RO-9).
+    let comments: String?
 
     init(_ request: ApprovalRequest) {
         requester = Requester(request.peer)
@@ -68,6 +70,7 @@ struct ApprovalContent: Sendable {
         let transfer: TransferContent? = if case .transfer(let transfer) = subject { transfer } else { nil }
         warnings = Self.warnings(of: request, transfer: transfer)
         reason = request.reason
+        comments = request.comments
     }
 
     /// Completes “claude wants to …”. For a dump or a restore, the name of the connection follows it.
@@ -153,8 +156,28 @@ struct ApprovalContent: Sendable {
         case .read: nil
         case .write: Effect(title: "Writes data", tone: .warning)
         case .schemaChange: Effect(title: "Changes the schema", tone: .warning)
-        case .administration: Effect(title: "Changes the server", tone: .warning)
+        // They have little in common: maintenance, settings, permissions, other sessions. So a single one says what it is.
+        case .administration: Effect(title: onlyWarning(of: assessment) ?? "Changes the server or the session", tone: .warning)
         case .unknown: Effect(title: "Unknown effect", tone: .danger)
+        }
+    }
+
+    private static func onlyWarning(of assessment: StatementAssessment) -> String? {
+        let warnings = assessment.warnings.filter { $0.severity != .info }
+        return warnings.count == 1 ? titled(warnings[0].message) : nil
+    }
+
+    /// A title has no period at the end.
+    private static func titled(_ message: String) -> String { (message.hasSuffix(".") ? String(message.dropLast()) : message).revealedName }
+
+    /// A warning that says the same as the title over it. Deleting is not only writing, and a warning for a kind of which there is a worse one is news.
+    private static func isRestated(_ message: String, by assessment: StatementAssessment) -> Bool {
+        guard !assessment.isDestructive else { return false }
+        return switch assessment.kind {
+        case .write: ["Updates rows.", "Inserts rows.", "Updates documents.", "Inserts documents.", "Writes documents.", "Writes a value."].contains(message) || message.hasSuffix(" can write data.")
+        case .schemaChange: ["Creates database objects.", "Changes database objects.", "Renames database objects."].contains(message)
+        case .administration: titled(message) == onlyWarning(of: assessment)
+        case .read, .unknown: false
         }
     }
 
@@ -168,11 +191,12 @@ struct ApprovalContent: Sendable {
         warnings.map { StatementWarning(severity: $0.severity, message: $0.message.revealedName) }
     }
 
+    /// Only what no badge says: production and the lack of a transaction are in red over the statement, and a warning that is always there is not read.
     private static func warnings(of request: ApprovalRequest, transfer: TransferContent?) -> [StatementWarning] {
         let assessment = request.assessment
         var warnings = readable(assessment.warnings)
         switch request.operation {
-        case .query, .schema: break
+        case .query, .schema: warnings.removeAll { isRestated($0.message, by: assessment) }
         case .dump: warnings.removeAll { restatedWarnings.contains($0.message) }
         case .restore:
             // What it deletes or replaces is only a part of this, so on a small screen this is what has to be in view.
@@ -180,14 +204,6 @@ struct ApprovalContent: Sendable {
             warnings = [.init(severity: assessment.isDestructive ? .danger : .caution, message: "Runs everything in this file\(limit).")] + warnings.filter { !restatedWarnings.contains($0.message) }
         }
         if transfer?.hasHiddenCharacters == true { warnings.insert(.init(severity: .caution, message: "Hidden characters in names are shown as codes, such as ⟨U+202E⟩."), at: 0) }
-        if request.transaction == .declined, !(assessment.kind == .read && !assessment.isDestructive) {
-            warnings.insert(.init(severity: .danger, message: "Runs without a transaction: each statement is saved when it ends, and a failure doesn’t undo what ran before."), at: 0)
-        }
-        // Before the others of its severity, because on a small screen the last ones have to be scrolled into view.
-        if request.connection.environment == .production {
-            let isRead = assessment.kind == .read && !assessment.isDestructive
-            warnings.insert(.init(severity: isRead ? .caution : .danger, message: "Runs on a production database."), at: 0)
-        }
         if assessment.kind == .unknown, assessment.warnings.allSatisfy({ $0.severity == .info }) {
             warnings.append(.init(severity: .danger, message: "\(AppIdentity.appName) can’t tell what this statement does."))
         }

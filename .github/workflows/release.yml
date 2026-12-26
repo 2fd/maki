@@ -24,6 +24,8 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       TAG: ${{ github.event.release.tag_name }}
+      # One for the whole job, so that `make build` finds the library that is already built and runs nothing of the crates again.
+      MAKI_RUST_TARGET: ${{ github.workspace }}/.build/rust/target
     steps:
       # By commit and not by tag, which can move: these actions run next to the certificate.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,6 +38,12 @@ jobs:
             exit 1
           fi
           echo "DMG=maki-$version-arm64.dmg" >>"$GITHUB_ENV"
+
+      # Before the certificate is there, so that nothing that cargo runs can reach it.
+      - name: Build the Rust library
+        run: |
+          command -v cargo >/dev/null || { echo "::error::The runner has no Rust. Add a step that installs it, by commit as the others"; exit 1; }
+          scripts/rust.sh
 
       - name: Import the certificate
         env:

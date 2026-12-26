@@ -41,6 +41,17 @@ extension WindowTests {
             #expect(decisions == [.denied(.deniedByUser)])
         }
 
+        /// APR-6. The last one is ⌘W in a Greek keyboard. ⌘Q and the others are of the app where the user was, and answer nothing.
+        @Test(arguments: [(13, "w", true), (47, ".", true), (13, "ς", true), (12, "q", false), (45, "n", false)] as [(UInt16, String, Bool)])
+        func closingTheWindowDenies(_ code: UInt16, _ character: String, _ denies: Bool) throws {
+            var decisions: [ApprovalDecision] = []
+            let model = ApprovalModel(makeRequest(), authenticator: FakeDevice().authenticator(), allowsPassword: true, time: .system, denyOthers: {}, completion: { decisions.append($0) })
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil, characters: character,
+                                                      charactersIgnoringModifiers: character, isARepeat: false, keyCode: code))
+            #expect(panel(for: model).performKeyEquivalent(with: event))
+            #expect(decisions == (denies ? [.denied(.deniedByUser)] : []))
+        }
+
         /// The buttons that show more of the file are the only ones that a key could press.
         @Test func noKeyApprovesARestore() async throws {
             let device = FakeDevice()

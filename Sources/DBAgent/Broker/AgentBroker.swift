@@ -148,6 +148,8 @@ public final class AgentBroker: Sendable {
                 await Task { [policies, alarm = AgentAlarm(.readChangedDatabase, connectionName: trail.record.connectionName, requestID: trail.record.id)] in await policies.pause(because: alarm) }.value
                 refusal.error.reasons.append("Agent access is paused now, until the user turns it on again.")
             }
+            // The server read a text that the requester did not write (RO-9), so a place in it would be another one in theirs.
+            if case .query(let asked) = job.operation, case .query(let sent) = trail.record.operation, asked != sent { refusal.error.server?.position = nil }
             (trail.record.outcome, trail.record.stop) = (refusal.outcome, refusal.stop)
             return (trail, .failure(refusal))
         }
@@ -169,7 +171,8 @@ public final class AgentBroker: Sendable {
         let request = ApprovalRequest(id: trail.record.id, receivedAt: trail.record.date, expiresAt: now.addingTimeInterval(limit / .seconds(1)), peer: peer,
                                       connection: marked, database: plan.database, operation: trail.record.operation,
                                       access: connection.agentAccess, assessment: plan.assessment, reason: trail.record.reason,
-                                      rowLimit: min(job.rowLimit, max(1, policy.maximumRows)), estimate: plan.estimate, guarantee: plan.guarantee, transaction: plan.transaction)
+                                      rowLimit: min(job.rowLimit, max(1, policy.maximumRows)), estimate: plan.estimate, guarantee: plan.guarantee, transaction: plan.transaction,
+                                      comments: trail.record.comments)
         try await Self.report(.waitingForApproval, limit, progress)
         let denial = await prompts.ask(.approval, limit: limit, capacity: policy.maximumQueueLength) { [self] in
             // The request may have waited behind others: asking about something that cannot run any more is useless, and a
@@ -201,7 +204,8 @@ public final class AgentBroker: Sendable {
             var plan = RequestPlan(database: job.database ?? connection.database, assessment: try RequestChecks.assess(job, on: connection))
             plan.transaction = try RequestChecks.transaction(of: job, plan.assessment, on: connection)
             record.transaction = plan.transaction
-            if case .query(let statement) = job.operation, EstimateDesk.isUseful(for: connection) {
+            if let rewritten = try RequestChecks.rewritten(job, on: connection) { (record.operation, record.comments) = (.query(statement: rewritten.statement), rewritten.comments) }
+            if case .query(let statement) = record.operation, EstimateDesk.isUseful(for: connection) {
                 // It could not be asked anyway, and the service would hear about it.
                 guard await prompts.count < policy.maximumQueueLength else { throw .denied(.queueFull) }
                 try await Self.report(.estimating, EstimateDesk.wholeLimit, progress)

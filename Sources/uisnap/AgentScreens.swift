@@ -66,6 +66,11 @@ private func drawApprovals(in studio: Studio) async throws {
         ("write-production", makeRequest("DELETE FROM sessions;", on: writable, reason: "Clean up old sessions."), 0, nil),
         ("transaction", makeRequest("UPDATE orders SET status = 'paid' WHERE id = 42;", on: writable, reason: "Fix the order of Ada.", transaction: .inside), 0, nil),
         ("no-transaction", makeRequest("VACUUM orders;", on: writable, reason: "Free the space of the deleted orders. VACUUM cannot run in a transaction.", transaction: .declined), 0, nil),
+        ("comments", makeRewritten("""
+            -- Orders of the last week by status, to see if the deploy of Tuesday left some of them stuck.
+            SELECT status, count(*) AS orders, sum(total) AS revenue FROM orders /* only paid ones have a total */
+            WHERE created_at >= now() - interval '7 days' GROUP BY status ORDER BY revenue DESC
+            """, on: production, reason: "Look for stuck orders."), 0, nil),
         ("waiting", makeRequest("SELECT id, email FROM users LIMIT 20;", on: local), 3, nil),
         ("long", makeRequest(long, on: local, reason: "Weekly revenue."), 0, nil),
         ("hidden-characters", makeRequest("SELECT * FROM users WHERE role = 'admin\u{202E}' -- only guests\u{2066}", on: local), 0, nil),
@@ -88,6 +93,14 @@ private let peer = PeerIdentity(chain: [
 
 func makeRequest(_ statement: String, on connection: ConnectionConfig, reason: String? = nil, estimate: QueryEstimate? = nil, guarantee: ReadOnlyGuarantee? = nil, transaction: TransactionUse? = nil) -> ApprovalRequest {
     makeRequest(.query(statement: statement), on: connection, assessment: StatementPolicy.assess(statement, engine: connection.engine), reason: reason, estimate: estimate, guarantee: guarantee, transaction: transaction)
+}
+
+/// As an agent that can only read sends it (RO-9).
+private func makeRewritten(_ statement: String, on connection: ConnectionConfig, reason: String) -> ApprovalRequest {
+    let written = (try? ReadRewriter.rewritten(statement, engine: connection.engine)) ?? statement
+    let comments = ReadRewriter.comments(in: statement, engine: connection.engine).map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: "\n")
+    return ApprovalRequest(receivedAt: .now, expiresAt: .now.addingTimeInterval(118), peer: peer, connection: connection, database: connection.database, operation: .query(statement: written),
+                           access: .readOnly, assessment: StatementPolicy.assess(written, engine: connection.engine), reason: reason, rowLimit: 1_000, transaction: .inside, comments: comments)
 }
 
 private func makeRequest(_ operation: AgentOperation, on connection: ConnectionConfig, assessment: StatementAssessment, reason: String?, estimate: QueryEstimate? = nil,

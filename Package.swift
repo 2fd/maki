@@ -5,7 +5,7 @@ import PackageDescription
 let modules: [(name: String, dependencies: [String])] = [
     ("DBCore", []),
     ("DBLanguage", ["DBCore"]),
-    ("DBPolicy", ["DBCore", "DBLanguage"]),
+    ("DBPolicy", ["DBCore", "DBLanguage", "CMakiSQL"]),
     ("DBNet", ["DBCore"]),
     ("DBPostgres", ["DBCore", "DBLanguage", "DBNet"]),
     ("DBMySQL", ["DBCore", "DBLanguage", "DBNet"]),
@@ -31,6 +31,9 @@ let modules: [(name: String, dependencies: [String])] = [
 /// In C: only what Swift cannot call. Their headers and module map are in `include`.
 let shims = ["CSQLiteShim"]
 
+/// In Rust, with a header for Swift. SwiftPM cannot build it: run `scripts/rust.sh` before.
+let rustLibrary = Target.target(name: "CMakiSQL", linkerSettings: [.unsafeFlags(["-L\(Context.packageDirectory)/.build/rust"]), .linkedLibrary("maki_sql")])
+
 let executables: [(name: String, dependencies: [String])] = [
     ("Maki", ["DBApp"]),
     ("makisql", ["DBCore", "DBAgent"]),
@@ -49,7 +52,7 @@ let package = Package(
     name: "Maki",
     platforms: [.macOS(.v26)],
     products: executables.map { .executable(name: $0.name, targets: [$0.name]) },
-    targets: shims.map { .target(name: $0) }
+    targets: [rustLibrary] + shims.map { .target(name: $0) }
         + modules.map { .target(name: $0.name, dependencies: dependencies($0.dependencies),
                                 swiftSettings: $0.name == "DBCore" ? channelSettings : []) }
         + executables.map { .executableTarget(name: $0.name, dependencies: dependencies($0.dependencies)) }

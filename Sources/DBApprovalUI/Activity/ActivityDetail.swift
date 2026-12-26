@@ -26,6 +26,7 @@ struct ActivityDetail: View {
                 request
                 if !item.transferFacts.isEmpty { transfer }
                 if let reason = item.reason { ReasonBlock(reason: reason) }
+                if let comments = item.comments { ReasonBlock(comments: comments) }
                 VStack(alignment: .leading, spacing: 0) {
                     row("Requester", item.requester.map { $0.chain ?? $0.name } ?? "Unknown")
                     if let folder = item.requester?.folder { row("Folder", folder) }

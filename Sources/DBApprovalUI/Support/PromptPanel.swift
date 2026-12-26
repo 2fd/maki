@@ -17,7 +17,7 @@ class PromptPanel: NSPanel, NSWindowDelegate {
     /// - Parameters:
     ///   - content: decides its own size, and the panel follows it.
     ///   - title: only for VoiceOver, because the title bar is empty.
-    ///   - onCancel: Esc and ⌘.
+    ///   - onCancel: Esc, ⌘W and ⌘.
     ///   - onVisibilityChange: whether any part of the panel can be seen. False too when the screen is locked or asleep.
     ///   - onFrontChange: whether the app is active and the panel has the keyboard, which the sensor inside of it needs.
     init(title: String, content: some View, focus: FocusKeeper = .shared, onCancel: @escaping () -> Void, onVisibilityChange: @escaping (Bool) -> Void,
@@ -113,7 +113,8 @@ class PromptPanel: NSPanel, NSWindowDelegate {
         case _ where modifiers != .command: break
         case _ where keys.contains("c"): firstResponder?.tryToPerform(#selector(NSText.copy(_:)), with: self)
         case _ where keys.contains("a"): firstResponder?.tryToPerform(#selector(NSResponder.selectAll(_:)), with: self)
-        case _ where keys.contains("."): onCancel()
+        // Closing the window is an answer too.
+        case _ where keys.contains(".") || keys.contains("w"): onCancel()
         default: break
         }
         return true

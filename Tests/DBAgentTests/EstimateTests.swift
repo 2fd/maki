@@ -153,7 +153,7 @@ struct EstimateTests {
     @Test func aMistakeInTheTextIsToldWhole() async throws {
         let harness = Harness([Self.warehouse()])
         harness.sessions.onEstimate { _ in throw DBError.server(ServerError(message: "Syntax error: Unexpected keyword FROM at [1:8]", code: "invalidQuery", position: 7)) }
-        let error = try #require(await failure { try await harness.query("SELECT FROM t", on: "warehouse") })
+        let error = try #require(await failure { try await harness.query("SELECT a FROM t", on: "warehouse") })
         #expect(error.code == .syntaxError && error.message == "Syntax error: Unexpected keyword FROM at [1:8]" && error.server?.position == 7)
     }
 

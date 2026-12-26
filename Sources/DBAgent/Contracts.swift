@@ -83,6 +83,8 @@ public struct ApprovalRequest: Sendable, Identifiable {
     public let assessment: StatementAssessment
     /// Text written by the requester. Untrusted.
     public let reason: String?
+    /// What the requester wrote in the comments of a statement that was written again without them (RO-9). Untrusted, one in each line.
+    public let comments: String?
     public let rowLimit: Int
     /// What the service said that a statement reads and costs, without running it (BQ-2). `nil` when nobody can tell.
     public let estimate: QueryEstimate?
@@ -93,7 +95,8 @@ public struct ApprovalRequest: Sendable, Identifiable {
 
     public init(id: UUID = UUID(), receivedAt: Date, expiresAt: Date, peer: PeerIdentity, connection: ConnectionConfig, database: String?,
                 operation: AgentOperation, access: AgentAccess, assessment: StatementAssessment, reason: String?, rowLimit: Int,
-                estimate: QueryEstimate? = nil, guarantee: ReadOnlyGuarantee? = nil, transaction: TransactionUse? = nil) {
+                estimate: QueryEstimate? = nil, guarantee: ReadOnlyGuarantee? = nil, transaction: TransactionUse? = nil,
+                comments: String? = nil) {
         self.id = id
         self.receivedAt = receivedAt
         self.expiresAt = expiresAt
@@ -108,6 +111,7 @@ public struct ApprovalRequest: Sendable, Identifiable {
         self.estimate = estimate
         self.guarantee = guarantee
         self.transaction = transaction
+        self.comments = comments
     }
 
     /// Hash of everything that decides what runs and where, and of what the user was told that it costs. Recomputed right before execution
@@ -265,10 +269,12 @@ public struct AuditRecord: Sendable, Hashable, Codable, Identifiable {
     public var usage: Usage?
     /// The one of `ApprovalRequest`.
     public var transaction: TransactionUse?
+    /// The ones of `ApprovalRequest`.
+    public var comments: String?
     /// - Parameter wasAnswered: `nil` decides it from the outcome.
     public init(id: UUID, date: Date, peer: PeerIdentity, connectionID: UUID?, connectionName: String, database: String? = nil, operation: AgentOperation, reason: String?,
                 outcome: AuditOutcome, duration: TimeInterval?, wasAnswered: Bool? = nil, transfer: AgentTransfer? = nil, stop: Stop? = nil,
-                usage: Usage? = nil, transaction: TransactionUse? = nil) {
+                usage: Usage? = nil, transaction: TransactionUse? = nil, comments: String? = nil) {
         self.id = id
         self.date = date
         self.peer = peer
@@ -288,6 +294,7 @@ public struct AuditRecord: Sendable, Hashable, Codable, Identifiable {
         self.stop = stop
         self.usage = usage
         self.transaction = transaction
+        self.comments = comments
     }
 }
 

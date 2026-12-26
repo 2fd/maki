@@ -3,12 +3,16 @@ import SwiftUI
 
 /// Text of the requester, set apart from the words of the app (APR-2).
 struct ReasonBlock: View {
-    let reason: String
+    private let title: String
+    private let text: String
+
+    init(reason: String) { (title, text) = ("Reason given by the requester", reason) }
+    init(comments: String) { (title, text) = ("Comments of the requester in the query", comments) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xSmall) {
-            Text("Reason given by the requester").font(Typography.labelFont).foregroundStyle(Palette.textSecondary)
-            Text(reason)
+            Text(title).font(Typography.labelFont).foregroundStyle(Palette.textSecondary)
+            Text(text)
                 .font(.system(size: 13))
                 .foregroundStyle(Palette.text)
                 .textSelection(.enabled)
