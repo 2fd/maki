@@ -28,13 +28,15 @@ extension WindowTests {
             try await Task.sleep(for: .milliseconds(200))
         }
 
-        /// The background of a badge over the usual one, with the strength of `ThemeColor.tint`.
+        /// The background of a badge over the usual one, with the strength of `ThemeColor.tint`. Not with `blended`, which mixes them in another colour space.
         private func badge(_ color: ThemeColor, _ dark: Bool, in hidden: HiddenWindow) throws -> NSColor {
-            var found: NSColor?
+            var found: (top: NSColor, bottom: NSColor)?
             hidden.window.effectiveAppearance.performAsCurrentDrawingAppearance {
-                if let color = color.nsColor.usingColorSpace(.deviceRGB) { found = Palette.surface.nsColor.usingColorSpace(.deviceRGB)?.blended(withFraction: dark ? 0.15 : 0.13, of: color) }
+                if let top = color.nsColor.usingColorSpace(.sRGB), let bottom = Palette.surface.nsColor.usingColorSpace(.sRGB) { found = (top, bottom) }
             }
-            return try #require(found)
+            let (top, bottom) = try #require(found), strength = dark ? 0.15 : 0.13
+            func mixed(_ part: (NSColor) -> CGFloat) -> CGFloat { part(bottom) + strength * (part(top) - part(bottom)) }
+            return NSColor(srgbRed: mixed(\.redComponent), green: mixed(\.greenComponent), blue: mixed(\.blueComponent), alpha: 1)
         }
 
         @Test(arguments: [false, true]) func aSelectedDocumentHasNoColoursOfItsOwn(_ dark: Bool) async throws {

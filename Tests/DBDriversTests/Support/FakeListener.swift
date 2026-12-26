@@ -93,18 +93,5 @@ extension FixedWidthInteger {
     init(bigEndianBytes bytes: some Sequence<UInt8>) { self = bytes.reduce(0) { $0 << 8 | Self($1) } }
 }
 
-/// A port that was free a moment ago, so it refuses connections.
-func closedPort() throws -> Int {
-    let descriptor = socket(AF_INET, SOCK_STREAM, 0)
-    defer { close(descriptor) }
-    var address = sockaddr_in()
-    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-    address.sin_family = sa_family_t(AF_INET)
-    address.sin_addr.s_addr = INADDR_LOOPBACK.bigEndian
-    var length = socklen_t(address.sin_len)
-    let isBound = withUnsafeMutableBytes(of: &address) { bytes in
-        bytes.withMemoryRebound(to: sockaddr.self) { bind(descriptor, $0.baseAddress, length) == 0 && getsockname(descriptor, $0.baseAddress, &length) == 0 }
-    }
-    guard isBound else { throw Peer.Ended() }
-    return Int(UInt16(bigEndian: address.sin_port))
-}
+/// Where nothing listens: only root can take it. One that was free a moment ago could already be the server of another test, because macOS gives them in order.
+let closedPort = 1

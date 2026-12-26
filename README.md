@@ -211,7 +211,7 @@ scripts/dev.sh check-package              # Package.swift y scripts/modules.txt 
 scripts/dev.sh run uisnap .build/snaps    # las pantallas principales, en claro y oscuro
 ```
 
-Con SwiftPM, corré un módulo por vez: `swift test --filter DBPolicyTests`. `swift test` sin filtro pone todo en un solo proceso, y los tests con límite de tiempo fallan. Las imágenes de las hojas y de los demás estados las dejan los tests de cada módulo de interfaz en `$DEV_OUT/snapshots`.
+Con SwiftPM, corré un módulo por vez: `swift test --filter DBPolicyTests`. `swift test` sin filtro pone todo en un solo proceso, y los tests con límite de tiempo fallan. Con una pantalla real, además, un evento de AppKit puede terminar ahí el proceso con código 0 antes del último test: mirá que esté el resumen. `scripts/dev.sh` evita las dos cosas, y detiene el programa de tests que no termina en 10 minutos (`DEV_TEST_LIMIT`, en segundos). Las imágenes de las hojas y de los demás estados las dejan los tests de cada módulo de interfaz en `$DEV_OUT/snapshots`.
 
 Los íconos se dibujan con `scripts/dev.sh run uisnap --icon prod Resources/AppIcon-prod.icns` (o `nightly`).
 

@@ -33,6 +33,8 @@ struct DatabaseRestorer {
         try checkTarget()
         try matchPages(of: source)
         do { try copy(source.handle, objects: objects.count) } catch let error as DBError { throw error.adding("The database is as it was.") }
+        // It cannot be undone any more, so to say that it was cancelled would be false.
+        target.interruption.end()
         try target.checkFile()
         progress(DumpProgress(completedObjects: objects.count, totalObjects: objects.count, bytes: input.size, totalBytes: input.size))
         return DumpReport(objects: objects.count, items: nil, bytes: input.size, warnings: source.warnings)

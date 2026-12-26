@@ -8,7 +8,7 @@ struct Visit {
     let server: ServerInfo
     let guarantee: ReadOnlyGuarantee
 
-    init(_ config: ConnectionConfig, as purpose: SessionPurpose = .interactive(readOnly: false), with factory: SessionFactory = SessionFactory(connectTimeout: .seconds(2))) async throws {
+    init(_ config: ConnectionConfig, as purpose: SessionPurpose = .interactive(readOnly: false), with factory: SessionFactory = SessionFactory()) async throws {
         let session = try await factory.openSession(for: config, purpose: purpose)
         (server, guarantee) = (await session.serverInfo, await session.readOnlyGuarantee)
         await session.close()
@@ -38,16 +38,15 @@ struct Visit {
     }
 
     @Test func saysThatNothingListens() async throws {
-        let port = try closedPort()
-        let error = try await failure { try await Visit(makeConfig(.postgres, at: HostPort(host: "127.0.0.1", port: port))) }
-        #expect(error == .connection("Nothing accepts connections at 127.0.0.1:\(port)."))
+        let error = try await failure { try await Visit(makeConfig(.postgres, at: HostPort(host: "127.0.0.1", port: closedPort))) }
+        #expect(error == .connection("Nothing accepts connections at 127.0.0.1:\(closedPort)."))
     }
 
     @Test(arguments: Engine.allCases.filter(\.hasServers))
     func aServerThatNeverAnswersHasALimit(engine: Engine) async throws {
         let server = try await FakeListener { peer in while true { _ = try await peer.readSome() } }
         let started = ContinuousClock.now
-        let error = try await failure { try await Visit(makeConfig(engine, at: server.endpoint)) }
+        let error = try await failure { try await Visit(makeConfig(engine, at: server.endpoint), with: SessionFactory(connectTimeout: .seconds(2))) }
         #expect(started.duration(to: .now) < .seconds(8))
         guard case .timeout(let message) = error else { return #expect(error == .timeout("")) }
         #expect(message.contains(server.endpoint.description) || message == "The servers did not answer in time.")

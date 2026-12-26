@@ -70,14 +70,15 @@ final class HiddenWindow {
         return bitmap.representation(using: .png, properties: [:]) ?? Data()
     }
 
-    /// How many pixels of a row of a list have each of these colours.
+    /// How many pixels of a row of a list have each of these colours. In sRGB, as the colours are drawn: `deviceRGB` would change them to the profile of the
+    /// screen, if there is one.
     func pixels(of colors: [NSColor], inRow row: Int, of list: NSTableView) throws -> [Int] {
         let frame = try #require(window.contentView?.superview), image = try #require(NSBitmapImageRep(data: png()))
         var rect = list.convert(list.rect(ofRow: row), to: frame).intersection(frame.bounds)
         if !frame.isFlipped { rect.origin.y = frame.bounds.height - rect.maxY }
         var wanted: [(red: Int, green: Int, blue: Int)] = []
         window.effectiveAppearance.performAsCurrentDrawingAppearance {
-            wanted = colors.compactMap { $0.usingColorSpace(.deviceRGB) }.map { (Int($0.redComponent * 255), Int($0.greenComponent * 255), Int($0.blueComponent * 255)) }
+            wanted = colors.compactMap { $0.usingColorSpace(.sRGB) }.map { (Int($0.redComponent * 255), Int($0.greenComponent * 255), Int($0.blueComponent * 255)) }
         }
         let bytes = try #require(image.bitmapData), step = image.bitsPerPixel / 8
         var counts = [Int](repeating: 0, count: wanted.count)

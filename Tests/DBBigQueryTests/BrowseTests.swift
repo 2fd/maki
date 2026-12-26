@@ -1,6 +1,7 @@
 import DBCore
 import struct DBCore.SortOrder
 @testable import DBBigQuery
+import Synchronization
 import Testing
 
 /// BQ-5 and BQ-6: tables are listed for free, and what costs money says it first.
@@ -56,14 +57,27 @@ import Testing
         #expect(try await session.browse(first).rows.count == 100)
     }
 
-    /// Two calls at the same time: the second one started before anybody could see the cost.
-    @Test func anOfferIsForWhoSawIt() async throws {
-        let desk = try desk(), session = try await desk.connect(), request = BrowseRequest(object: Self.report)
-        await withTaskGroup(of: Void.self) { group in
-            for _ in 0..<8 { group.addTask { #expect(await message { try await session.browse(request) }.contains("Nothing ran yet")) } }
+    /// Some calls wait for the network while another one gets the cost: they started before anybody could see it.
+    @Test(arguments: [false, true]) func anOfferIsForWhoSawIt(_ isCount: Bool) async throws {
+        let desk = try desk { $0.statements["SELECT COUNT(*) FROM `acme.sales`.`report`"] = Statement(rows: [#"{"f":[{"v":"250"}]}"#]) }
+        let session = try await desk.connect(), (arrivals, arrived) = AsyncStream.makeStream(of: Void.self), isOpen = Atomic(false)
+        let ask: @Sendable () async throws -> Int = {
+            isCount ? try await session.count(Self.report, filter: .none).value : try await session.browse(BrowseRequest(object: Self.report)).rows.count
         }
+        desk.server.change { $0.wait = { call in
+            guard call.path.hasSuffix("tables/report") else { return }
+            arrived.yield()
+            while !isOpen.load(ordering: .acquiring) { try? await Task.sleep(for: .milliseconds(1)) }
+        } }
+        let early = (0..<8).map { _ in Task { await message { try await ask() } } }
+        var waiting = arrivals.makeAsyncIterator()
+        for _ in early { await waiting.next() }
+        desk.server.change { $0.wait = nil }
+        #expect(await message { try await ask() }.contains("Nothing ran yet"))
+        isOpen.store(true, ordering: .releasing)
+        for call in early { #expect(await call.value.contains("Nothing ran yet")) }
         #expect(desk.server.jobIDs.isEmpty)
-        #expect(try await session.browse(request).rows.count == 250)
+        #expect(try await ask() == 250)
     }
 
     /// A page in the middle, when its job is not known.

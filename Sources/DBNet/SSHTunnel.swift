@@ -125,21 +125,28 @@ public final class SSHTunnel: Sendable {
 
 private enum LocalPort {
     /// A loopback port that was free a moment ago. If another process takes it first, `SSHTunnel.open` tries another one.
+    ///
+    /// At random, and not the one that macOS would give. It gives them in order, with one count for sockets and another one for Network.framework. When one
+    /// of them is right behind the other, the port that a socket just left is the next one of somebody else, and so are the ones of the next attempts.
     static func pickFree() throws(DBError) -> Int {
+        for _ in 0..<100 {
+            let port = Int.random(in: 49152...65535)
+            if isFree(port) { return port }
+        }
+        throw .tunnel("No local port is available.")
+    }
+
+    private static func isFree(_ port: Int) -> Bool {
         let descriptor = socket(AF_INET, SOCK_STREAM, 0)
-        guard descriptor >= 0 else { throw .tunnel("No local port is available.") }
+        guard descriptor >= 0 else { return false }
         defer { Darwin.close(descriptor) }
         var address = sockaddr_in()
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = UInt16(port).bigEndian
         address.sin_addr.s_addr = INADDR_LOOPBACK.bigEndian
-        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        let isBound = withUnsafeMutablePointer(to: &address) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                bind(descriptor, $0, length) == 0 && getsockname(descriptor, $0, &length) == 0
-            }
+        return withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0 }
         }
-        guard isBound else { throw .tunnel("No local port is available.") }
-        return Int(UInt16(bigEndian: address.sin_port))
     }
 }

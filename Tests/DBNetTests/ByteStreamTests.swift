@@ -233,10 +233,8 @@ private func until(_ condition: () async -> Bool) async throws {
     }
 
     @Test func explainsARefusedConnection() async throws {
-        var server: TestServer? = try await TestServer { _, _ in }
-        let endpoint = try #require(server?.endpoint)
-        server = nil
-        try await Task.sleep(for: .milliseconds(100))
+        // Only root can take this port. The one of a server that is gone can be the one of another test.
+        let endpoint = HostPort(host: "127.0.0.1", port: 1)
         for mode in [TLSMode.disable, .prefer, .require] {
             await #expect(throws: DBError.connection("Nothing accepts connections at \(endpoint).")) {
                 try await ByteStream.connect(to: endpoint, tls: TLSConfig(mode: mode), tlsServerName: "x", timeout: .seconds(10))

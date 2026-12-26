@@ -34,6 +34,7 @@ extension BigQuerySession {
     /// The first time that rows cost money, it throws what they cost, and runs nothing. Asking for the same again is how the user says yes.
     func browse(_ request: BrowseRequest) async throws -> ResultSet {
         guard request.limit > 0, request.offset >= 0 else { throw DBError.unsupported("The page has no rows.") }
+        let start = ContinuousClock.now
         return try await perform { [self, desk] call in
             let table = try await desk.service.table(desk.path(of: request.object))
             let isFiltered = request.filter.isActive
@@ -44,12 +45,13 @@ extension BigQuerySession {
             whole.object.schema = "\(table.path.project).\(table.path.dataset)"
             let query = try SQLBuilder(dialect: .bigquery).browse(whole, columns: table.fields.map(\.columnInfo))
             let subject = table.isView ? "A view" : table.isExternal ? "A table that is not in BigQuery" : isFiltered ? "A filter" : "An order"
-            return try await rowsOfPaidQuery(query, subject, offset: request.offset, limit: request.limit, call)
+            return try await rowsOfPaidQuery(query, subject, offset: request.offset, limit: request.limit, since: start, call)
         }
     }
 
     func count(_ object: ObjectRef, filter: RowFilter) async throws -> RowCount {
-        try await perform { [self, desk] call in
+        let start = ContinuousClock.now
+        return try await perform { [self, desk] call in
             let table = try await desk.service.table(desk.path(of: object), withSize: true)
             if table.hasFreeRows, !filter.isActive, let rows = table.rows {
                 let (count, isTooLarge) = rows.addingReportingOverflow(table.rowsArriving ?? 0)
@@ -57,17 +59,17 @@ extension BigQuerySession {
             }
             let whole = ObjectRef(schema: "\(table.path.project).\(table.path.dataset)", name: table.path.name)
             let query = try SQLBuilder(dialect: .bigquery).count(whole, filter: filter, columns: table.fields.map(\.columnInfo))
-            guard case .int(let value)? = try await rowsOfPaidQuery(query, "Counting these rows", offset: 0, limit: 1, call).rows.first?.first else { throw CellReader.malformed }
+            guard case .int(let value)? = try await rowsOfPaidQuery(query, "Counting these rows", offset: 0, limit: 1, since: start, call).rows.first?.first else { throw CellReader.malformed }
             return RowCount(value: Int(clamping: value), isEstimate: false)
         }
     }
 
-    private func rowsOfPaidQuery(_ query: String, _ subject: String, offset: Int, limit: Int, _ call: RunningCall) async throws -> ResultSet {
+    /// - Parameter start: When the user asked, before anything that can wait for the network.
+    private func rowsOfPaidQuery(_ query: String, _ subject: String, offset: Int, limit: Int, since start: ContinuousClock.Instant, _ call: RunningCall) async throws -> ResultSet {
         guard purpose.isInteractive else { throw DBError.unsupported("\(subject) needs a query, which costs money. Send the query itself.") }
         if offset > 0, let known = paidQueries[query], let job = known.job, let date = known.date, .now - date < desk.runner.pace.freshness {
             return try await desk.rows(of: job, from: offset, limit: limit)
         }
-        let start = ContinuousClock.now
         let statement = try await desk.gate.check(query, looksAtNames: true)
         let estimate = statement.estimate(payer: desk.place.payingProject, byteLimit: desk.runner.byteLimit)
         // An offer made since then answered another call, so nobody has seen it when they asked for this one.

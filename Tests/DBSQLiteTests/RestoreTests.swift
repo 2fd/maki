@@ -78,17 +78,29 @@ import Testing
         let fixture = try DumpFixture("""
             CREATE TABLE big (a); INSERT INTO big SELECT hex(randomblob(400)) FROM (WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100000) SELECT i FROM n);
             """)
-        let target = try makeFile(fixture.folder, "CREATE TABLE mine (a); INSERT INTO mine VALUES (1)", name: "target.db"), isStarted = Atomic(false)
+        let target = try makeFile(fixture.folder, "CREATE TABLE mine (a); INSERT INTO mine VALUES (1)", name: "target.db"), canceller = Canceller()
         let work = Task {
             try await fixture.restore(fixture.path, as: .sqliteDatabase, into: target, options: RestoreOptions(replacesExisting: true), progress: { progress in
-                if progress.current == "Replacing the database" { isStarted.store(true, ordering: .relaxed) }
+                if progress.current == "Replacing the database" { canceller.cancel() }
             })
         }
-        for _ in 0..<5_000 where !isStarted.load(ordering: .relaxed) { try await Task.sleep(for: .milliseconds(1)) }
-        work.cancel()
+        canceller.watch(work)
         await #expect(throws: DBError.cancelled) { try await work.value }
         #expect(try OtherApp(target).values("mine", "a") == ["1"])
         #expect(fixture.folder.names == ["shop.db", "target.db"])
+    }
+
+    /// The database already has the new contents, and nobody can undo it: “cancelled” would mean that it is as it was.
+    @Test func aCancellationThatComesTooLateIsNotOne() async throws {
+        let fixture = try DumpFixture(), canceller = Canceller(), target = try makeFile(fixture.folder, "CREATE TABLE mine (a)", name: "target.db")
+        let work = Task {
+            try await fixture.restore(fixture.path, as: .sqliteDatabase, into: target, options: RestoreOptions(replacesExisting: true), progress: { progress in
+                if progress.current == "Replacing the database", progress.bytes == progress.totalBytes { canceller.cancel() }
+            })
+        }
+        canceller.watch(work)
+        #expect(try await work.value.objects == 9)
+        #expect(try contents(target) == contents(fixture.path))
     }
 
     // MARK: Inspection
@@ -242,13 +254,12 @@ import Testing
     }
 
     @Test func canBeCancelled() async throws {
-        let fixture = try DumpFixture("CREATE TABLE x (a)"), isStarted = Atomic(false)
+        let fixture = try DumpFixture("CREATE TABLE x (a)"), canceller = Canceller()
         let file = try fixture.folder.write(Data(("CREATE TABLE y (a);\n" + String(repeating: "INSERT INTO y VALUES ('\(String(repeating: "x", count: 200))');\n", count: 100_000)).utf8), to: "file.sql")
         let work = Task {
-            try await fixture.restore(file, as: .sql, into: fixture.path, progress: { if $0.bytes > 0 { isStarted.store(true, ordering: .relaxed) } })
+            try await fixture.restore(file, as: .sql, into: fixture.path, progress: { if $0.bytes > 0 { canceller.cancel() } })
         }
-        for _ in 0..<5_000 where !isStarted.load(ordering: .relaxed) { try await Task.sleep(for: .milliseconds(1)) }
-        work.cancel()
+        canceller.watch(work)
         await #expect(throws: DBError.cancelled) { try await work.value }
         #expect(try OtherApp(fixture.path).texts("SELECT name FROM sqlite_schema") == ["x"])
     }

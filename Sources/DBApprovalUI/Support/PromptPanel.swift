@@ -8,6 +8,8 @@ class PromptPanel: NSPanel, NSWindowDelegate {
     private static let levelBelowDialogs = NSWindow.Level.floating
 
     private let focus: FocusKeeper
+    /// Of each screen, without the menu bar and the Dock.
+    private let areas: () -> [CGRect]
     private let onCancel: () -> Void
     private let onVisibilityChange: (Bool) -> Void
     private let onFrontChange: (Bool) -> Void
@@ -17,12 +19,14 @@ class PromptPanel: NSPanel, NSWindowDelegate {
     /// - Parameters:
     ///   - content: decides its own size, and the panel follows it.
     ///   - title: only for VoiceOver, because the title bar is empty.
+    ///   - areas: where the panel can be. The tests have a screen of their own.
     ///   - onCancel: Esc, ⌘W and ⌘.
     ///   - onVisibilityChange: whether any part of the panel can be seen. False too when the screen is locked or asleep.
     ///   - onFrontChange: whether the app is active and the panel has the keyboard, which the sensor inside of it needs.
-    init(title: String, content: some View, focus: FocusKeeper = .shared, onCancel: @escaping () -> Void, onVisibilityChange: @escaping (Bool) -> Void,
-         onFrontChange: @escaping (Bool) -> Void = { _ in }) {
+    init(title: String, content: some View, focus: FocusKeeper = .shared, areas: @escaping () -> [CGRect] = { NSScreen.screens.map(\.visibleFrame) },
+         onCancel: @escaping () -> Void, onVisibilityChange: @escaping (Bool) -> Void, onFrontChange: @escaping (Bool) -> Void = { _ in }) {
         self.focus = focus
+        self.areas = areas
         self.onCancel = onCancel
         self.onVisibilityChange = onVisibilityChange
         self.onFrontChange = onFrontChange
@@ -143,8 +147,7 @@ class PromptPanel: NSPanel, NSWindowDelegate {
     }
 
     private func keepOnScreen() {
-        let areas = NSScreen.screens.map(\.visibleFrame)
-        guard let allowed = PanelPlacement.clamped(frame, to: areas), allowed.origin != frame.origin else { return }
+        guard let allowed = PanelPlacement.clamped(frame, to: areas()), allowed.origin != frame.origin else { return }
         setFrameOrigin(allowed.origin)
     }
 

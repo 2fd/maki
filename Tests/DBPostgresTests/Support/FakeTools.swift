@@ -10,8 +10,11 @@ final class TemporaryFolder: Sendable {
 
     init() throws {
         let root = ProcessInfo.processInfo.environment["TMPDIR"] ?? NSTemporaryDirectory()
-        path = URL(filePath: root).appending(path: "dbq-tests-\(UUID().uuidString)").path(percentEncoded: false)
-        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        // With a short name: the temporary folder of macOS is already half of what the path of a socket can have.
+        guard var template = URL(filePath: root).appending(path: "dbq.XXXXXX").path(percentEncoded: false).cString(using: .utf8), mkdtemp(&template) != nil else {
+            throw TestFailure("There is no temporary folder.")
+        }
+        path = String(decoding: template.dropLast().map(UInt8.init(bitPattern:)), as: UTF8.self)
     }
 
     deinit { try? FileManager.default.removeItem(atPath: path) }

@@ -13,13 +13,6 @@ import Testing
 
     private static let endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n"
 
-    /// Waits until the session is busy with something else, so that a cancellation has something to stop.
-    private func start(_ sql: String, _ session: SQLiteSession) async throws -> Task<[ResultSet], any Error> {
-        let work = Task { try await session.execute(sql, options: ExecuteOptions()) }
-        try await Task.sleep(for: .milliseconds(100))
-        return work
-    }
-
     @Test(arguments: [SessionPurpose.agent(readOnly: true), .interactive(readOnly: false)]) func cancelStopsAQuery(_ purpose: SessionPurpose) async throws {
         let session = try await open(path, purpose)
         for _ in 0..<3 {

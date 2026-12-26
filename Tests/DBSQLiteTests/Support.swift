@@ -2,6 +2,7 @@ import CSQLiteShim
 import DBCore
 import Foundation
 import SQLite3
+import Synchronization
 import System
 import Testing
 @testable import DBSQLite
@@ -90,6 +91,36 @@ extension DatabaseSession {
         try #require(try await execute(sql, options: ExecuteOptions(rowLimit: rowLimit, timeout: timeout)).last)
     }
     func value(_ sql: String) async throws -> DBValue { try #require(try await one(sql).rows.first?.first) }
+}
+
+/// Starts a statement and returns once SQLite works on it, so that there is something to cancel: a cancellation that comes before stops nothing.
+func start(_ sql: String, _ session: SQLiteSession, timeout: Duration? = nil) async throws -> Task<[ResultSet], any Error> {
+    let isWorking = Atomic(false), limit = ContinuousClock.now + .seconds(60)
+    session.interruption.observe { isWorking.store(true, ordering: .relaxed) }
+    defer { session.interruption.observe(nil) }
+    let work = Task { try await session.execute(sql, options: ExecuteOptions(timeout: timeout)) }
+    while !isWorking.load(ordering: .relaxed), .now < limit { try await Task.sleep(for: .milliseconds(1)) }
+    let hasStarted = isWorking.load(ordering: .relaxed)
+    try #require(hasStarted, "the statement did not start")
+    return work
+}
+
+/// Cancels a task from inside of its own work, at the point that the test chooses. From outside, a busy Mac does it at any other point.
+final class Canceller: Sendable {
+    private let action = Mutex<(@Sendable () -> Void)?>(nil)
+    private let isReady = DispatchSemaphore(value: 0)
+
+    func watch(_ work: Task<some Sendable, any Error>) {
+        action.withLock { $0 = { work.cancel() } }
+        isReady.signal()
+    }
+
+    /// The work can get here before `Task` returns.
+    func cancel() {
+        isReady.wait()
+        isReady.signal()
+        action.withLock { $0 }?()
+    }
 }
 
 func message(_ body: () async throws -> Void) async -> String {

@@ -101,7 +101,6 @@ import Testing
     /// In a sandbox where nobody can listen, it must fail without leaving anything behind.
     @Test func theSocketIsOnlyForTheUser() async throws {
         let folder = try TemporaryFolder()
-        // Short enough for a socket, unlike most temporary folders of tests.
         let root = "\(folder.path)/s"
         try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
         guard let listener = try? UnixToolListener(in: root) else {
@@ -132,7 +131,7 @@ import Testing
         #expect(UnixToolListener.privateFolder(root.path + "/") == root.path)
         // Before the app makes it, with a long name, and when others could write in it.
         #expect(UnixToolListener.privateFolder("\(root.path)/none") == UnixToolListener.temporaryFolder)
-        let long = "\(root.path)/\(String(repeating: "x", count: 60))"
+        let long = "\(root.path)/\(String(repeating: "x", count: 90))"
         try FileManager.default.createDirectory(atPath: long, withIntermediateDirectories: true)
         #expect(UnixToolListener.privateFolder(long) == UnixToolListener.temporaryFolder)
         #expect(chmod(root.path, 0o777) == 0)

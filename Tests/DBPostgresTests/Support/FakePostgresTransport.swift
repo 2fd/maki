@@ -41,10 +41,11 @@ final class SSLRequestFramer: NWProtocolFramerImplementation {
             framer.markFailed(error: .posix(.EPROTO))
             return 0
         }
-        framer.writeOutput(data: Data("S".utf8))
-        framer.markReady()
+        // Before the client can go on. What it sends while the server is still here could stay without a reader.
         framer.passThroughInput()
+        framer.writeOutput(data: Data("S".utf8))
         framer.passThroughOutput()
+        framer.markReady()
         return 0
     }
 

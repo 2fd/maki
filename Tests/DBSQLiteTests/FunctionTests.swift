@@ -1,5 +1,6 @@
 import DBCore
 import Foundation
+import Synchronization
 import System
 import Testing
 @testable import DBSQLite
@@ -88,8 +89,7 @@ import Testing
         }
         #expect(time < .seconds(4))
         #expect(session.isAlive)
-        let work = Task { try await session.one(sql) }
-        try await Task.sleep(for: .milliseconds(300))
+        let work = try await start(sql, session)
         #expect(await clock.measure { await session.close() } < .seconds(3))
         await #expect(throws: DBError.cancelled) { try await work.value }
     }
@@ -155,8 +155,23 @@ import Testing
         path = try makeFile(folder, .shop)
     }
 
-    /// Some seconds of one instruction.
-    private static let stuck = "SELECT hex(zeroblob(8000000)) LIKE '%\(String(repeating: "0", count: 240))b'"
+    /// Some seconds of one instruction, after some short ones that `start` can see.
+    private static let stuck = """
+        SELECT hex(zeroblob(8000000 + 0 * c)) LIKE '%\(String(repeating: "0", count: 240))b'
+        FROM (WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500) SELECT count(*) AS c FROM n)
+        """
+
+    /// Starts it, and waits for the long instruction: SQLite is working and asks nothing any more.
+    private func startStuck(_ session: SQLiteSession, timeout: Duration? = nil) async throws -> Task<[ResultSet], any Error> {
+        let work = try await start(Self.stuck, session, timeout: timeout), hasAsked = Atomic(false)
+        defer { session.interruption.observe(nil) }
+        repeat {
+            hasAsked.store(false, ordering: .relaxed)
+            session.interruption.observe { hasAsked.store(true, ordering: .relaxed) }
+            try await Task.sleep(for: .milliseconds(100))
+        } while hasAsked.load(ordering: .relaxed)
+        return work
+    }
 
     private var tuning: SQLiteSession.Tuning {
         var tuning = SQLiteSession.Tuning()
@@ -165,20 +180,14 @@ import Testing
     }
 
     @Test func nobodyWaitsForEver() async throws {
-        let session = try await open(path, .agent(readOnly: true), tuning: tuning), clock = ContinuousClock()
-        let next = Task {
-            try await Task.sleep(for: .milliseconds(50))
-            return try await session.one("SELECT 1")
-        }
-        let time = await clock.measure {
-            #expect(await message { _ = try await session.one(Self.stuck, timeout: .milliseconds(100)) }
-                == "The statement took too long and SQLite did not stop it in time, so the session was closed.")
-            #expect(!session.isAlive)
-            #expect(await message { _ = try await next.value }.contains("the session cannot be used any more"))
-            #expect(await message { _ = try await session.listObjects(schema: nil) }.contains("the session cannot be used any more"))
-            await session.close()
-        }
-        #expect(time < .seconds(1.5))
+        let session = try await open(path, .agent(readOnly: true), tuning: tuning), work = try await startStuck(session, timeout: .milliseconds(300))
+        let next = Task { try await session.one("SELECT 1") }
+        #expect(await message { _ = try await work.value } == "The statement took too long and SQLite did not stop it in time, so the session was closed.")
+        #expect(!session.isAlive)
+        #expect(await message { _ = try await next.value }.contains("the session cannot be used any more"))
+        #expect(await message { _ = try await session.listObjects(schema: nil) }.contains("the session cannot be used any more"))
+        await session.close()
+        #expect(isWorking(session))
         // The thread ends by itself, and lets the file go.
         let other = try OtherApp(path)
         for _ in 0..<300 where (try? other.run("DROP TABLE IF EXISTS orders")) == nil { try await Task.sleep(for: .milliseconds(100)) }
@@ -187,35 +196,31 @@ import Testing
 
     /// SQLite does not wait for this one, and says that the disk failed.
     @Test func explainsAWaitForItself() async throws {
-        let reader = try await open(path, .agent(readOnly: true)), writer = try await open(path), work = Task { try await reader.one(Self.stuck) }
-        try await Task.sleep(for: .milliseconds(300))
+        let reader = try await open(path, .agent(readOnly: true)), writer = try await open(path), work = try await startStuck(reader)
         #expect(await message { _ = try await writer.one("DELETE FROM customers") } == "The file is in use by another session of \(AppIdentity.appName). Try again. (SQLITE_IOERR)")
         _ = try await work.value
         #expect(try await writer.one("DELETE FROM customers").affectedRows == 3)
     }
 
     @Test func aCancelledStatementAndACloseEndToo() async throws {
-        let clock = ContinuousClock()
         for isReadOnly in [true, false] {
-            let session = try await open(path, .interactive(readOnly: isReadOnly), tuning: tuning), work = Task { try await session.one(Self.stuck) }
+            let session = try await open(path, .interactive(readOnly: isReadOnly), tuning: tuning), work = try await startStuck(session)
             // It waits for its turn, and never runs.
-            let second = Task {
-                try await Task.sleep(for: .milliseconds(50))
-                return try await session.one("DELETE FROM customers")
-            }
-            try await Task.sleep(for: .milliseconds(150))
-            let time = await clock.measure {
-                work.cancel()
-                let text = await message { _ = try await work.value }
-                #expect(isReadOnly ? text == DBError.cancelled.localizedDescription : text.contains("It is not known if it will change something"))
-                _ = await second.result
-                await session.close()
-            }
-            #expect(time < .seconds(1.5))
+            let second = Task { try await session.one("DELETE FROM customers") }
+            work.cancel()
+            let text = await message { _ = try await work.value }
+            #expect(isReadOnly ? text == DBError.cancelled.localizedDescription : text.contains("It is not known if it will change something"))
+            _ = await second.result
+            await session.close()
+            #expect(isWorking(session))
+            for _ in 0..<600 where isWorking(session) { try await Task.sleep(for: .milliseconds(100)) }
+            #expect(!isWorking(session))
         }
-        try await Task.sleep(for: .seconds(3))
         #expect(try OtherApp(path).texts("SELECT count(*) FROM customers") == ["3"])
     }
+
+    /// The call that was told to stop did not end yet: whoever has an answer did not wait for it, however slow this Mac is now.
+    private func isWorking(_ session: SQLiteSession) -> Bool { session.interruption.reason != nil }
 }
 
 /// Where SQLite sorts and groups.

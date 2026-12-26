@@ -18,9 +18,11 @@ extension WindowTests {
             }
         }
 
+        private static let screen = CGRect(x: 0, y: 0, width: 1_440, height: 900)
+
+        /// On a screen of its own: with the real one, where a panel ends would depend on the Mac.
         private func panel(for model: ApprovalModel) -> PromptPanel {
-            let panel = PromptPanel(title: "Test", content: ApprovalView(model, availableHeight: 800), onCancel: { model.deny() }, onVisibilityChange: { _ in })
-            return panel
+            PromptPanel(title: "Test", content: ApprovalView(model, availableHeight: 800), areas: { [Self.screen] }, onCancel: { model.deny() }, onVisibilityChange: { _ in })
         }
 
         @Test func noKeyApprovesAndEscDenies() async throws {
@@ -100,18 +102,20 @@ extension WindowTests {
             #expect(origin == CGPoint(x: 430, y: 296))
         }
 
-        @Test func thePanelFollowsItsContentAndKeepsItsTop() async throws {
+        /// The top moves only if the panel would not fit under it.
+        @Test(arguments: [false, true]) func thePanelFollowsItsContentAndKeepsItsTop(_ isAtTheBottom: Bool) async throws {
             let device = FakeDevice()
             let model = ApprovalModel(makeRequest(), authenticator: device.authenticator(), allowsPassword: true, time: .system, completion: { _ in })
             let panel = panel(for: model)
             #expect(panel.frame.width == ApprovalView.width && panel.frame.height > 250)
+            panel.setFrameOrigin(isAtTheBottom ? CGPoint(x: 300, y: 0) : PanelPlacement.origin(for: panel.frame.size, in: Self.screen))
             let before = panel.frame
             model.visibilityChanged(true)
             try await eventually("the sensor is on") { device.isSensorOn }
             try device.answer(.rejected)
             // There is one more line under the sensor.
             try await eventually("it grows") { panel.frame.height > before.height }
-            #expect(panel.frame.maxY == before.maxY && panel.frame.minX == before.minX)
+            #expect(panel.frame.minX == before.minX && (isAtTheBottom ? panel.frame.minY == 0 : panel.frame.maxY == before.maxY))
         }
 
         /// The title bar takes no space: the content starts at the top of the window.

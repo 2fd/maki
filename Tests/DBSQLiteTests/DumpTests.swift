@@ -163,15 +163,14 @@ struct DumpFixture {
             CREATE TABLE big (a); INSERT INTO big SELECT hex(randomblob(400)) FROM (WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200000) SELECT i FROM n);
             """)
         let session = try await open(fixture.path, .agent(readOnly: true), tuning: fixture.tuning), file = try makeOutput(fixture.folder, "copy")
-        let isStarted = Atomic(false)
+        let canceller = Canceller()
         let work = Task {
             try await session.dump(DumpRequest(format: format), to: DumpWriter(file), progress: { progress in
                 let isWorking = progress.current == "big" || progress.current?.hasPrefix("Making") == true || progress.current?.hasPrefix("Writing") == true
-                if isWorking { isStarted.store(true, ordering: .relaxed) }
+                if isWorking { canceller.cancel() }
             })
         }
-        for _ in 0..<5_000 where !isStarted.load(ordering: .relaxed) { try await Task.sleep(for: .milliseconds(2)) }
-        work.cancel()
+        canceller.watch(work)
         await #expect(throws: DBError.cancelled) { try await work.value }
         #expect(fixture.folder.names == ["copy", "shop.db"])
         // Nothing holds the file.

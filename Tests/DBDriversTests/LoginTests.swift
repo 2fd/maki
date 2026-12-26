@@ -98,7 +98,7 @@ import Testing
 
     @Test func postgresGoesOnToTheNextServer() async throws {
         let server = try await FakePostgres(), session: any DatabaseSession
-        var config = makeConfig(.postgres, at: HostPort(host: "127.0.0.1", port: try closedPort()))
+        var config = makeConfig(.postgres, at: HostPort(host: "127.0.0.1", port: closedPort))
         config.hosts.append(server.listener.endpoint)
         session = try await SessionFactory().openSession(for: config, purpose: interactive)
         #expect(await (session as? PostgresSession)?.serverAddress == server.listener.endpoint)
@@ -120,7 +120,7 @@ import Testing
         #expect(server.databases == ["shop", "archive"])
         #expect(try ssh.launches.count == 2)
 
-        try await ssh.drop()
+        try await ssh.drop(under: session)
         #expect(try await session.value(of: "SELECT 1") == "1")
         #expect(await session.currentDatabase == "archive")
         #expect(await session.isAlive)

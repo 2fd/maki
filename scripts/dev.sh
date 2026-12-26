@@ -13,15 +13,19 @@
 #   scripts/dev.sh test-signing          test how build-app.sh chooses its certificate
 #   scripts/dev.sh embed-skill           write skills/makisql/SKILL.md into the sources, after a change in it
 #
-# DEV_OUT       output folder (default .build/dev). Use a different one per concurrent worker.
-# DEV_CONFIG    debug (default) or release
-# DEV_CHANNEL   prod (default) or nightly
+# DEV_OUT         output folder (default .build/dev). Use a different one per concurrent worker.
+# DEV_CONFIG      debug (default) or release
+# DEV_CHANNEL     prod (default) or nightly
+# DEV_TEST_LIMIT  seconds that a test program can take before it is stopped (default 600, 0 for no limit)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
 OUT="${DEV_OUT:-.build/dev}"; CONFIG="${DEV_CONFIG:-debug}"; CHANNEL="${DEV_CHANNEL:-prod}"; OUT="$OUT/$CONFIG"
 case "$CHANNEL" in prod) ;; nightly) OUT="$OUT-nightly" ;; *) echo "unknown channel: $CHANNEL" >&2; exit 2 ;; esac
 [[ "$OUT" = /* ]] || OUT="$ROOT/$OUT"
 mkdir -p "$OUT"
+export DEV_TEST_LIMIT="${DEV_TEST_LIMIT:-600}"
+# Swift Testing starts every test of a module at once. Hundreds of them share a few threads, so the time limits of each one also count the work of the others.
+export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.ncpu)}"
 DEVELOPER="$(xcode-select -p)"; PLATFORM="$DEVELOPER/Platforms/MacOSX.platform/Developer"
 TESTING_PLUGINS="$DEVELOPER/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
@@ -98,7 +102,23 @@ run_tests() {
   build "$m"
   while IFS= read -r f; do sources+=("$f"); done < <(find "$dir" -name '*.swift' | sort)
   local gen="$OUT/$m-tests"; mkdir -p "$gen"
-  printf 'import Testing\nawait Testing.__swiftPMEntryPoint() as Never\n' > "$gen/main.swift"
+  cat >"$gen/main.swift" <<'SWIFT'
+import Foundation
+import Testing
+
+// Nothing inside can stop a test that hangs, and “test-all” would wait for it for ever. macOS keeps a report with what each thread was doing.
+if let limit = ProcessInfo.processInfo.environment["DEV_TEST_LIMIT"].flatMap(Double.init), limit > 0 {
+    Thread.detachNewThread {
+        Thread.sleep(forTimeInterval: limit)
+        fputs("The tests did not end in \(Int(limit)) seconds, so they were stopped.\n", stderr)
+        abort()
+    }
+}
+// With a real screen, AppKit stops the run loop of the main thread when an event arrives. The one of an `await` here would return, and Swift
+// would end the process with status 0 before its last test.
+Task { await Testing.__swiftPMEntryPoint() as Never }
+while true { CFRunLoopRun() }
+SWIFT
   # shellcheck disable=SC2046
   swiftc "${FLAGS[@]}" $(headers "$m") -module-name "${m}Tests" -F "$PLATFORM/Library/Frameworks" -I "$PLATFORM/usr/lib" -L "$PLATFORM/usr/lib" \
     -plugin-path "$TESTING_PLUGINS" -Xlinker -rpath -Xlinker "$PLATFORM/Library/Frameworks" -Xlinker -rpath -Xlinker "$PLATFORM/usr/lib" \
@@ -129,6 +149,13 @@ run_shards() {
   if [[ $failed -eq 0 ]]; then echo "Test run with $tests tests in $suites suites passed in $shards processes."; else echo "Test run with $tests tests in $suites suites failed in $shards processes."; return 1; fi
 }
 
+# The tests of a log that started and did not end, on one line.
+unfinished() {
+  awk '/ Test .* started\.$/ && !/ Test (run|case) / { sub(/^[^ ]+ Test /, ""); sub(/ started\.$/, ""); started[$0] = 1 }
+    / Test .* (passed|failed) after / { sub(/^[^ ]+ Test /, ""); sub(/( with [0-9]+ test cases?)? (passed|failed) after .*/, ""); delete started[$0] }
+    END { for (name in started) print name }' "$1" | sort | paste -sd' ' -
+}
+
 all() { grep -vE '^#|^$' scripts/modules.txt | cut -d'|' -f1; }
 case "${1:-}" in
   build) shift; if [[ $# -eq 0 ]]; then set -- $(all); fi; build "$@" ;;
@@ -141,7 +168,8 @@ case "${1:-}" in
       # AppKit can end a test process early with status 0, so the summary line is what counts.
       summary="$(grep -E "Test run with .* (passed|failed)" "$log" | tail -1)"
       if [[ $code -eq 0 && "$summary" == *passed* ]]; then echo "ok    $2: ${summary#*with }"
-      else echo "FAIL  $2: ${summary:-no summary, exit $code} ($log)"; exit 1; fi
+      elif [[ -n "$summary" ]]; then echo "FAIL  $2: $summary ($log)"; exit 1
+      else echo "FAIL  $2: no summary, exit $code. It was running: $("$0" unfinished "$log") ($log)"; exit 1; fi
     ' "$ROOT/scripts/dev.sh" "$OUT/logs" || failed=1
     if MAKI_RUST_TARGET="${MAKI_RUST_TARGET:-$OUT/rust}" scripts/rust.sh --test >"$OUT/logs/rust.log" 2>&1; then echo "ok    Rust/maki-sql"; else echo "FAIL  Rust/maki-sql ($OUT/logs/rust.log)"; failed=1; fi
     for script in signing app; do
@@ -154,6 +182,7 @@ case "${1:-}" in
       else echo "FAIL  icon $channel is old. Run: scripts/dev.sh run uisnap --icon $channel Resources/AppIcon-$channel.icns"; failed=1; fi
     done
     exit $failed ;;
+  unfinished) unfinished "$2" ;;
   test-signing) exec scripts/signing-tests.sh ;;
   embed-skill)
     # As a source and not as a resource: a bundle of resources would have to be found, copied and signed with each executable.
@@ -165,5 +194,5 @@ case "${1:-}" in
     actual="$(CLANG_MODULE_CACHE_PATH="$OUT/ModuleCache" swift package --disable-sandbox dump-package 2>/dev/null | jq -r '.targets[] | select(.type != "test") | "\(.name):\([.dependencies[].byName[0]] | sort | join(" "))"' | LC_ALL=C sort)"
     LC_ALL=C sort <<<"$expected" >"$OUT/expected.txt"; echo "$actual" >"$OUT/actual.txt"
     diff "$OUT/expected.txt" "$OUT/actual.txt" && echo "Package.swift matches modules.txt" ;;
-  *) sed -n '2,17p' "$0"; exit 2 ;;
+  *) sed -n '2,19p' "$0"; exit 2 ;;
 esac

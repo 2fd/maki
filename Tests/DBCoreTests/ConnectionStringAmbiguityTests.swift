@@ -103,9 +103,8 @@ struct ConnectionStringAmbiguityTests {
         }
         for piece in ["@", "@a/", "@a?k=v", "a&b=", "://", "postgres://", "%", ",", "[", "'", "\n", "a.", "a=b\n", "::", "host=a "] {
             for prefix in ["postgres://", "", "host=", "'"] {
-                let text = prefix + String(repeating: piece, count: 60_000 / piece.utf8.count)
-                let elapsed = processorTime { _ = ConnectionStringParser.canParse(text) }
-                #expect(elapsed < .seconds(3), "\(prefix)\(piece)")
+                let growth = Growth.of(prefix, piece) { _ = ConnectionStringParser.canParse($0) }
+                #expect(growth < Growth.limit, "\(prefix)\(piece)")
             }
         }
     }

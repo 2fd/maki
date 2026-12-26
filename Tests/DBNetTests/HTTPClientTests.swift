@@ -189,8 +189,8 @@ private func failure(_ operation: () async throws -> Any) async -> DBError? {
     }
 
     @Test func nothingListens() async throws {
-        let url: URL
-        do { url = try await HTTPTestServer { _, _ in }.url() }
+        // Only root can take this port. The one of a server that is gone can be the one of another test.
+        let url = try #require(URL(string: "http://127.0.0.1:1/"))
         #expect(await failure { try await client.send(HTTPRequest(.post, url, body: Data("x".utf8))) } == .connection("Nothing accepts connections at “127.0.0.1”."))
     }
 

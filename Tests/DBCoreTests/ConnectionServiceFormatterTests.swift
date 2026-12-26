@@ -111,9 +111,8 @@ struct ConnectionPasteHostileTests {
     ])
     func longTextIsFast(_ piece: String) {
         for prefix in ["", "psql ", "mongodb://h/?", "jdbc:bigquery://;", "libsql://a.turso.io/?", "{\"type\":\"database_id\",", "TURSO_DATABASE_URL="] {
-            let text = prefix + String(repeating: piece, count: 60_000 / piece.utf8.count)
-            let elapsed = processorTime { _ = ConnectionStringParser.canParse(text) }
-            #expect(elapsed < .seconds(3), "\(prefix)\(piece) took \(elapsed)")
+            let growth = Growth.of(prefix, piece) { _ = ConnectionStringParser.canParse($0) }
+            #expect(growth < Growth.limit, "\(prefix)\(piece)")
         }
     }
 }

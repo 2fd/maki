@@ -74,6 +74,8 @@ final class FakeBigQuery: HTTPExchanging {
         var forbidden: Set<String> = []
         /// Takes the place of the answer, by call. It gets the real one, which already happened.
         var interruptions: [@Sendable (Call, HTTPResponse) throws -> HTTPResponse?] = []
+        /// Before the answer.
+        var wait: (@Sendable (Call) async -> Void)?
         /// Tokens that stopped working.
         var revoked: Set<String> = []
         var expiresIn = 3599
@@ -109,14 +111,15 @@ final class FakeBigQuery: HTTPExchanging {
         }
         let parts = request.url.path(percentEncoded: false).dropFirst("/bigquery/v2/projects/".count).split(separator: "/").map(String.init)
         let query = Dictionary((URLComponents(url: request.url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") }) { $1 }
-        let (call, response, interruptions) = memory.withLock { memory in
+        let (call, response, interruptions, wait) = memory.withLock { memory in
             let scopes = memory.tokens[request.bearerToken ?? ""] ?? []
             let call = Call(method: request.method.rawValue, path: parts.dropFirst().joined(separator: "/"), query: query, scopes: scopes, headers: request.headers, body: String(decoding: request.body ?? Data(), as: UTF8.self))
             memory.calls.append(call)
             let isKnown = !scopes.isEmpty && !memory.state.revoked.contains(request.bearerToken ?? "")
             let response = isKnown ? Self.answer(call, project: parts[0], &memory) : Self.error(401, "authError", "Request had invalid authentication credentials.")
-            return (call, response, memory.state.interruptions)
+            return (call, response, memory.state.interruptions, memory.state.wait)
         }
+        await wait?(call)
         for interruption in interruptions { if let other = try interruption(call, response) { return other } }
         return response
     }

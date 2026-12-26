@@ -62,6 +62,9 @@ final class FakeLibSQL: Sendable {
         path = "\(ProcessInfo.processInfo.environment["TMPDIR"] ?? NSTemporaryDirectory())/libsql-\(UUID().uuidString).db"
         engine = try RealSQLite("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;", path: path)
         try engine.script(sql)
+        // Without a read, the connection to an empty file does not have the log open. Then the last stream that closes takes the file for itself to put the log
+        // away, and who reads at that moment is told that the file is locked, or that a table is not there.
+        _ = try engine.texts("SELECT count(*) FROM sqlite_schema")
         state = Mutex(State(rules: rules))
         let server = try await LoopbackServer { [weak self] request, peer in try await self?.answer(request, peer) }
         box.server.withLock { $0 = server }

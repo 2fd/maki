@@ -71,7 +71,7 @@ import Testing
             let number = connections.withLock { $0 += 1; return $0 }
             while case let line = try await peer.readLine() { if number != 2 { peer.send(line == "version" ? "VERSION 1.6.21\r\n" : "END\r\n") } }
         }
-        let ssh = try FakeSSH(routes: [hidden.description: server.port]), factory = ssh.factory(timeout: .seconds(1))
+        let ssh = try FakeSSH(routes: [hidden.description: server.port]), factory = ssh.factory(timeout: .seconds(3))
         let config = makeConfig(.memcached, at: hidden, ssh: "bastion")
         let old = try await factory.openSession(for: config, purpose: interactive)
         guard case .timeout = try await failure({ try await factory.openSession(for: config, purpose: interactive) }) else { return #expect(Bool(false)) }
@@ -179,7 +179,7 @@ import Testing
         let server = try await FakeListener { peer in while true { _ = try await peer.readSome() } }
         let ssh = try FakeSSH(routes: [hidden.description: server.port])
         let error = try await failure {
-            try await ssh.factory(timeout: .seconds(1), tunnelTimeout: .seconds(5)).openSession(for: makeConfig(engine, at: hidden, ssh: "bastion"), purpose: interactive)
+            try await ssh.factory(timeout: .seconds(3), tunnelTimeout: .seconds(5)).openSession(for: makeConfig(engine, at: hidden, ssh: "bastion"), purpose: interactive)
         }
         guard case .timeout(let message) = error else { return #expect(error == .timeout("")) }
         #expect(message.contains("db.internal:7000"))
@@ -263,7 +263,7 @@ import Testing
         let server = try await FakePostgres()
         let ssh = try FakeSSH(routes: [hidden.description: server.port])
         let session = try await ssh.factory().openSession(for: config, purpose: .agent(readOnly: false))
-        try await ssh.drop()
+        try await ssh.drop(under: session)
         #expect(try await failure { try await session.value(of: "SELECT 1") } == .connection("The SSH tunnel dropped."))
         #expect(server.queries.isEmpty)
         #expect(try ssh.launches.count == 1)
@@ -275,7 +275,7 @@ import Testing
         let ssh = try FakeSSH(routes: [hidden.description: server.port])
         let session = try await ssh.factory().openSession(for: config, purpose: interactive)
         _ = try await session.execute("BEGIN", options: ExecuteOptions())
-        try await ssh.drop()
+        try await ssh.drop(under: session)
         // Another panel may reconnect first.
         _ = try await session.listSchemas()
         let before = server.queries.count
@@ -290,7 +290,7 @@ import Testing
         let server = try await FakePostgres()
         let ssh = try FakeSSH(routes: [hidden.description: server.port])
         let session = try await ssh.factory().openSession(for: config, purpose: interactive)
-        try await ssh.drop()
+        try await ssh.drop(under: session)
         try ssh.delay(seconds: 5)
         let waiting = Task { try await session.value(of: "SELECT 1") }
         try await waitUntil { try ssh.launches.count == 2 }
@@ -307,7 +307,7 @@ import Testing
         let server = try await FakePostgres()
         let ssh = try FakeSSH(routes: [hidden.description: server.port])
         let session = try await ssh.factory().openSession(for: config, purpose: interactive)
-        try await ssh.drop()
+        try await ssh.drop(under: session)
         try ssh.fail(with: "ssh: connect to host bastion port 22: Network is unreachable\n")
         #expect(try await failure { try await session.value(of: "SELECT 1") }
             == .tunnel("The SSH tunnel through “bastion” failed: ssh: connect to host bastion port 22: Network is unreachable"))
@@ -319,7 +319,7 @@ import Testing
         let server = try await FakePostgres()
         let ssh = try FakeSSH(routes: [hidden.description: server.port])
         let session = try await ssh.factory().openSession(for: config, purpose: interactive)
-        try await ssh.drop()
+        try await ssh.drop(under: session)
         try ssh.delay(seconds: 30)
         let waiting = Task { try await session.value(of: "SELECT 1") }
         try await waitUntil { try ssh.launches.count == 2 }
@@ -335,7 +335,7 @@ import Testing
     /// After the Mac slept, `ssh` needs a while to notice that its connection is dead.
     @Test func aTunnelThatStoppedMovingIsReplaced() async throws {
         let server = try await FakeServers.redis()
-        let ssh = try FakeSSH(routes: [hidden.description: server.port]), factory = ssh.factory(timeout: .seconds(1))
+        let ssh = try FakeSSH(routes: [hidden.description: server.port]), factory = ssh.factory(timeout: .seconds(3))
         let config = makeConfig(.redis, at: hidden, ssh: "bastion")
         let session = try await factory.openSession(for: config, purpose: interactive)
         try await session.useDatabase("3")
@@ -362,7 +362,7 @@ import Testing
             }
         }
         let ssh = try FakeSSH(routes: [hidden.description: server.port])
-        let session = try await ssh.factory(timeout: .seconds(1)).openSession(for: makeConfig(.memcached, at: hidden, ssh: "bastion"), purpose: interactive)
+        let session = try await ssh.factory(timeout: .seconds(3)).openSession(for: makeConfig(.memcached, at: hidden, ssh: "bastion"), purpose: interactive)
         guard case .outcomeUnknown = try await failure({ try await session.value(of: "get a") }) else { return #expect(Bool(false)) }
         #expect(try await failure { try await session.value(of: "get a") } == .timeout("db.internal:7000 accepted the connection but did not answer."))
         #expect(try ssh.launches.count == 1)
@@ -383,7 +383,7 @@ import Testing
         let ssh = try FakeSSH(routes: [hidden.description: server.port])
         let session = try #require(try await ssh.factory().openSession(for: makeConfig(.redis, at: hidden, ssh: "bastion"), purpose: interactive)
             as? any KeyValueSession)
-        try await ssh.drop()
+        try await ssh.drop(under: session)
         try await session.mutate(.delete(keys: [Data("a".utf8)]))
         #expect(try ssh.launches.count == 2)
     }

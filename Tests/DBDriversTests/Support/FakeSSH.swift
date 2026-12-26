@@ -63,6 +63,15 @@ final class FakeSSH: Sendable {
         try await waitUntil { try running.isEmpty }
     }
 
+    /// The session knows it too. Until then, what is sent goes to a connection that ends without an answer, and nobody can say if it ran.
+    func drop(under session: any DatabaseSession) async throws {
+        try await drop()
+        try await waitUntil {
+            do { try await session.ping() } catch { return error as? DBError == .connection("The SSH tunnel dropped.") }
+            return false
+        }
+    }
+
     /// The processes stay, but nothing moves.
     func freeze() throws { for launch in try running { kill(launch.pid, SIGSTOP) } }
 
