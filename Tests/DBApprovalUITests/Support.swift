@@ -163,6 +163,10 @@ func makePeer(_ names: [String] = [AppIdentity.cliName, "zsh", "claude", "zsh", 
                  workingDirectory: folder)
 }
 
+/// An agent that lasts longer than one request, and the terminal of the user.
+let lastingAgent = PeerAnchor(process: .init(pid: 3_998, startedAt: 1, path: "/opt/claude"), name: "claude")
+let lastingTerminal = PeerAnchor(process: .init(pid: 3_999, startedAt: 1, path: "/bin/zsh"), name: "zsh", isTerminal: true)
+
 func makeConnection(_ name: String = "Shop", engine: Engine = .postgres, database: String? = "shop", environment: ConnectionEnvironment = .local,
                     access: AgentAccess = .readOnly, alias: String = "shop") -> ConnectionConfig {
     ConnectionConfig(name: name, engine: engine, hosts: [HostPort(host: "db.example.com", port: engine.defaultPort ?? 0)], username: "ada", password: "hunter2",
@@ -321,7 +325,6 @@ struct BrokenBackend: VaultBackend {
 actor FakePending: PendingApprovals {
     private(set) var denials: [DenialReason] = []
     private var observers: [AsyncStream<Int>.Continuation] = []
-    private var onDeny: (@Sendable () async -> Void)?
 
     func pendingRequests() async -> AsyncStream<Int> {
         let (stream, continuation) = AsyncStream.makeStream(of: Int.self)
@@ -330,10 +333,8 @@ actor FakePending: PendingApprovals {
     }
     func denyPending(_ reason: DenialReason) async {
         denials.append(reason)
-        await onDeny?()
     }
     func set(count: Int) { for observer in observers { observer.yield(count) } }
-    func onDeny(_ body: @escaping @Sendable () async -> Void) { onDeny = body }
 }
 
 @MainActor

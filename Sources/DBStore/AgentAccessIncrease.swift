@@ -7,6 +7,8 @@ public struct AgentAccessIncrease: Sendable, Hashable {
         case access
         /// BigQuery can read more for each query (BQ-3).
         case byteLimit
+        /// The approval window suggests a longer time, so the same finger approves more (APR-9).
+        case duration
         /// Agents had a login of their own, and now they have another one or the one of the user (D13).
         case login
     }
@@ -31,6 +33,7 @@ public struct AgentAccessIncrease: Sendable, Hashable {
         if new.agentAccess.exceeds(access(of: old)) { parts.insert(.access) }
         // Only BigQuery has the limit. What another kind of connection says about it was never in use.
         if new.serviceKind == .bigquery, new.maximumBytesPerQuery > (old?.serviceKind == .bigquery ? old?.maximumBytesPerQuery : nil) ?? QueryLimits.defaultBytesPerQuery { parts.insert(.byteLimit) }
+        if new.suggestedDuration > old?.suggestedDuration ?? .once { parts.insert(.duration) }
         if let known = old?.agentCredentials, known != new.agentCredentials { parts.insert(.login) }
         return parts
     }

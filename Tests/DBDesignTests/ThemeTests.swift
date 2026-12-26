@@ -12,7 +12,7 @@ struct ThemeTests {
     ]
 
     @Test(arguments: texts) func textIsReadableOnEverySurface(name: String, color: ThemeColor) {
-        for surface in [Palette.surface, Palette.surfaceAlternate, Palette.surfaceBar] {
+        for surface in [Palette.surface, Palette.surfaceAlternate, Palette.surfaceBar, Palette.surfaceSubject] {
             #expect(contrast(color.light, surface.light) >= 4.5, "\(name) in light mode")
             #expect(contrast(color.dark, surface.dark) >= 4.5, "\(name) in dark mode")
         }

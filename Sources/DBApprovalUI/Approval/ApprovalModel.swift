@@ -32,8 +32,9 @@ final class ApprovalModel {
     private(set) var statement: StatementText?
     private(set) var secondsLeft: Int
     private(set) var decision: ApprovalDecision?
-    /// "Deny all" was chosen and the broker is taking back the other requests.
-    private(set) var isDenyingAll = false
+    /// For how long the user approves it, and up to what.
+    private(set) var duration: ApprovalDuration
+    private(set) var level: AgentAction
     /// Requests behind this one.
     var waitingCount = 0
     /// Runs when the user closes a panel whose request is already answered.
@@ -43,24 +44,21 @@ final class ApprovalModel {
     @ObservationIgnored private let authenticator: BiometricAuthenticator
     @ObservationIgnored private let allowsPassword: Bool
     @ObservationIgnored private let time: Timekeeper
-    @ObservationIgnored private let denyOthers: @MainActor () async -> Void
     @ObservationIgnored private var completion: (@MainActor (ApprovalDecision) -> Void)?
     @ObservationIgnored private var isOnScreen = false
     @ObservationIgnored private var work: [Task<Void, Never>] = []
 
-    /// - Parameters:
-    ///   - denyOthers: denies the requests that wait. It returns once they cannot be shown any more.
-    ///   - completion: runs once, with the answer.
+    /// - Parameter completion: runs once, with the answer.
     init(_ request: ApprovalRequest, authenticator: BiometricAuthenticator, allowsPassword: Bool, time: Timekeeper,
-         isReplacement: Bool = false, denyOthers: @escaping @MainActor () async -> Void, completion: @escaping @MainActor (ApprovalDecision) -> Void) {
+         isReplacement: Bool = false, completion: @escaping @MainActor (ApprovalDecision) -> Void) {
         content = ApprovalContent(request)
         self.isReplacement = isReplacement
         self.authenticator = authenticator
         self.allowsPassword = allowsPassword
         machine = ApprovalMachine(request)
         secondsLeft = machine.secondsLeft(at: time.now())
+        (duration, level) = (machine.duration, machine.level)
         self.time = time
-        self.denyOthers = denyOthers
         self.completion = completion
         work.append(Task { [weak self, time] in
             while (try? await time.sleep(.seconds(1))) != nil {
@@ -101,21 +99,22 @@ final class ApprovalModel {
 
     func usePassword() { flow.usePassword() }
 
+    func choose(_ duration: ApprovalDuration) {
+        machine.choose(duration)
+        (self.duration, level) = (machine.duration, machine.level)
+    }
+
+    func choose(_ level: AgentAction) {
+        guard level != self.level else { return }
+        machine.choose(level)
+        (duration, self.level) = (machine.duration, machine.level)
+    }
+
     /// Also what Esc does.
     func deny() {
         if decision == nil { send(.deniedByUser) } else { onClose?() }
     }
 
-    /// The others go first: answering this one would bring the next one to the screen (APR-7).
-    func denyAll() {
-        guard decision == nil, !isDenyingAll else { return }
-        isDenyingAll = true
-        flow.stop()
-        Task {
-            await denyOthers()
-            send(.deniedByUser)
-        }
-    }
 
     func withdraw() { send(.withdrawn) }
 

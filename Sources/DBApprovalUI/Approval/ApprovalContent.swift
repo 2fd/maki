@@ -61,6 +61,14 @@ struct ApprovalContent: Sendable {
     let reason: String?
     /// Of the statement, which is shown without them (RO-9).
     let comments: String?
+    /// What the user can choose. With only one there is nothing to choose.
+    let durations: [ApprovalDuration]
+    /// See `ApprovalRequest.levels`.
+    let levels: [AgentAction]
+    /// What the connection says about each action, whatever the user approved before.
+    let permissions: AgentAccess
+    /// Who an approval for a while is for.
+    private let anchor: PeerAnchor?
 
     init(_ request: ApprovalRequest) {
         requester = Requester(request.peer)
@@ -90,6 +98,23 @@ struct ApprovalContent: Sendable {
         warnings = Self.warnings(of: request, transfer: transfer)
         reason = request.reason
         comments = request.comments
+        durations = request.durations
+        levels = request.levels
+        permissions = request.connection.agentAccess
+        anchor = request.peer.anchor
+    }
+
+    /// Cut, because a process can call itself a whole sentence.
+    private var anchorName: String { anchor.map { Requester.short($0.name) } ?? requester.shortName }
+
+
+    /// What more than once means, in the help of the menu.
+    func explanation(of duration: ApprovalDuration, upTo level: AgentAction) -> String? {
+        guard duration != .once, let anchor else { return nil }
+        let who = anchor.isTerminal ? "every command in this terminal" : "\(anchorName), and what it runs,", end = anchor.isTerminal ? "it closes" : "it quits"
+        let what = "Lets \(who) \(level.verbs) data in \(database.map { "“\(engine.databaseTitle($0))” of " } ?? "")“\(connectionName)” without asking you"
+        let time = duration.limit.map { "for \($0.formatted(.units(allowed: [.hours, .minutes], width: .wide).locale(Locale(identifier: "en_US")))), or until \(end)" } ?? "until \(end)"
+        return "\(what) \(time)."
     }
 
     /// Completes “claude wants to …”. For a dump or a restore, the name of the connection follows it.

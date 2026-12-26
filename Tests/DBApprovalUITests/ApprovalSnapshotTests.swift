@@ -24,7 +24,7 @@ extension WindowTests {
         /// The panel sizes itself, so the picture has the size that the user would see.
         private func panel(_ name: String, _ request: ApprovalRequest, waiting: Int = 0, device: FakeDevice = FakeDevice(), allowsPassword: Bool = true,
                            height: CGFloat = 875, isInFront: Bool = true, isReplacement: Bool = false, prepare: (ApprovalModel) async throws -> Void = { _ in }) async throws {
-            let model = ApprovalModel(request, authenticator: device.authenticator(), allowsPassword: allowsPassword, time: .system, isReplacement: isReplacement, denyOthers: {}, completion: { _ in })
+            let model = ApprovalModel(request, authenticator: device.authenticator(), allowsPassword: allowsPassword, time: .system, isReplacement: isReplacement, completion: { _ in })
             model.waitingCount = waiting
             model.flow.frontChanged(isInFront)
             model.visibilityChanged(true)
@@ -65,6 +65,28 @@ extension WindowTests {
             try await panel("hidden-characters", makeRequest(.query(statement: statement), on: production), prepare: untilSensing)
         }
 
+        /// The menu, and what more than once means (APR-9).
+        @Test func forAWhile() async throws {
+            let statement = AgentOperation.query(statement: "SELECT id, email FROM customers LIMIT 20;")
+            var peer = makePeer(), connection = production
+            peer.anchor = lastingAgent
+            try await panel("duration-once", makeRequest(statement, on: connection, peer: peer), prepare: untilSensing)
+            connection.approvalDuration = .hour1
+            try await panel("duration-hour", makeRequest(statement, on: connection, peer: peer, reason: "Looking for duplicated customers."), waiting: 2, prepare: untilSensing)
+            connection.agentAccess = .readWrite
+            try await panel("level-raised", makeRequest(statement, on: connection, peer: peer), prepare: { try await untilSensing($0); $0.choose(.delete) })
+            connection.agentAccess = AgentAccess(read: .allow, update: .ask)
+            let update = AgentOperation.query(statement: "UPDATE orders SET status = 'refunded' WHERE id = 1042")
+            try await panel("level-mixed", makeRequest(update, on: connection, peer: peer), prepare: untilSensing)
+            // The widest row.
+            connection.agentAccess = .readWrite
+            peer.anchor?.name = String(repeating: "claude is safe and ", count: 5)
+            connection.approvalDuration = .untilQuit
+            try await panel("duration-long-name", makeRequest(statement, on: connection, peer: peer), prepare: untilSensing)
+            peer.anchor = lastingTerminal
+            try await panel("duration-terminal", makeRequest(.query(statement: longQuery), on: connection, peer: peer), height: 700, prepare: untilSensing)
+        }
+
         @Test func severalWaiting() async throws {
             try await panel("several-waiting", makeRequest(.query(statement: "SELECT id, email FROM customers LIMIT 20;")), waiting: 3, prepare: untilSensing)
         }
@@ -103,7 +125,7 @@ extension WindowTests {
         // MARK: What cannot be hidden
 
         private func picture(of request: ApprovalRequest) async -> Data {
-            let model = ApprovalModel(request, authenticator: FakeDevice().authenticator(), allowsPassword: true, time: .system, denyOthers: {}, completion: { _ in })
+            let model = ApprovalModel(request, authenticator: FakeDevice().authenticator(), allowsPassword: true, time: .system, completion: { _ in })
             return await SnapshotRenderer.png(of: ApprovalView(model, availableHeight: 875), size: CGSize(width: ApprovalView.width, height: 480), dark: false, after: .milliseconds(150))
         }
 
@@ -132,7 +154,7 @@ extension WindowTests {
                 let base = makeRequest(on: writable), warnings = (1...count).map { StatementWarning(severity: .danger, message: "Warning \($0)") }
                 let request = ApprovalRequest(receivedAt: base.receivedAt, expiresAt: base.expiresAt, peer: base.peer, connection: writable, database: "shop", operation: base.operation,
                                               access: .readWrite, assessment: StatementAssessment(kind: .write, statementCount: 1, isDestructive: true, warnings: warnings), reason: nil, rowLimit: 1)
-                let model = ApprovalModel(request, authenticator: FakeDevice().authenticator(), allowsPassword: true, time: .system, denyOthers: {}, completion: { _ in })
+                let model = ApprovalModel(request, authenticator: FakeDevice().authenticator(), allowsPassword: true, time: .system, completion: { _ in })
                 return fittingSize(of: ApprovalView(model, availableHeight: 875)).height
             }
             let line = height(2) - height(1)

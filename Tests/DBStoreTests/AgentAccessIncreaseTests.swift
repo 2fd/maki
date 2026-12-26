@@ -27,6 +27,27 @@ import Testing
         ConnectionConfig(name: "Warehouse", engine: .bigquery, service: .bigQuery(BigQueryProject(project: "acme")), limits: limit.map { QueryLimits(bytesPerQuery: $0) })
     }
 
+    // MARK: Approval for a while (APR-9)
+
+    @Test func suggestingALongerTimeNeedsTheUser() async throws {
+        let authorizer = Authorizer(), repository = repository(authorizer)
+        var saved = try await repository.add(makeConnection())
+        var raised = saved
+        raised.suggestedDuration = .hour1
+        await #expect(throws: ConnectionRepositoryError.accessNotAuthorized) { try await repository.update(raised) }
+        authorizer.allows = true
+        saved = try await repository.update(raised)
+        #expect(authorizer.requests.map(\.parts) == [[.duration], [.duration]] && saved.suggestedDuration == .hour1)
+        for (duration, asks) in [(ApprovalDuration.minutes15, false), (.once, false), (.untilQuit, true)] {
+            let count = authorizer.requests.count
+            saved.suggestedDuration = duration
+            saved = try await repository.update(saved)
+            #expect(authorizer.requests.count == count + (asks ? 1 : 0), "\(duration)")
+        }
+        let count = authorizer.requests.count
+        #expect(try await repository.duplicate(saved.id).suggestedDuration == .once && authorizer.requests.count == count)
+    }
+
     // MARK: Limit
 
     @Test func aHigherLimitNeedsTheUser() async throws {
@@ -124,7 +145,7 @@ import Testing
         var saved = warehouse()
         saved.agentCredentials = AgentCredentials(authentication: .google(GoogleCredentials(source: .authorizedUser, impersonatedAccount: "agent@acme.iam.gserviceaccount.com")))
         saved = try await repository.add(saved)
-        (saved.agentCredentials, saved.agentAccess, saved.limits) = (nil, .readWrite, QueryLimits(bytesPerQuery: 9 * Self.gibibyte))
+        (saved.agentCredentials, saved.agentAccess, saved.limits, saved.approvalDuration) = (nil, .readWrite, QueryLimits(bytesPerQuery: 9 * Self.gibibyte), .hour1)
         try await repository.update(saved)
         #expect(authorizer.requests.map(\.parts) == [Set(AgentAccessIncrease.Part.allCases)])
         #expect(authorizer.requests.first?.current == .readOnly)

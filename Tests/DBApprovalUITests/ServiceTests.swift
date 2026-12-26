@@ -245,6 +245,7 @@ struct AlarmTests {
         #expect(try await ask { $0.limits = QueryLimits(bytesPerQuery: 5 << 30) } == "let each query read up to 5 GiB in “Warehouse”")
         #expect(try await ask { $0.agentCredentials = nil } == "let agents log in as you do in “Warehouse”")
         #expect(try await ask { $0.agentCredentials?.password = "other" } == "change the login of agents in “Warehouse”")
+        #expect(try await ask { $0.suggestedDuration = .hours2 } == "suggest approving “For 2 Hours” in “Warehouse”")
         #expect(try await ask { ($0.agentAccess, $0.agentCredentials, $0.limits) = (.readWrite, nil, QueryLimits(bytesPerQuery: 5 << 30)) }
             == "change the CLI mode (read: ask, update: ask, delete: ask), let each query read up to 5 GiB, and let agents log in as you do in “Warehouse”")
     }
@@ -254,7 +255,7 @@ extension WindowTests {
     @MainActor @Suite
     struct ServiceSnapshotTests {
         private func panel(_ name: String, _ request: ApprovalRequest, height: CGFloat = 875) async throws {
-            let model = ApprovalModel(request, authenticator: FakeDevice().authenticator(), allowsPassword: true, time: .system, denyOthers: {}, completion: { _ in })
+            let model = ApprovalModel(request, authenticator: FakeDevice().authenticator(), allowsPassword: true, time: .system, completion: { _ in })
             model.flow.frontChanged(true)
             model.visibilityChanged(true)
             try await eventually("the sensor is on") { model.flow.phase == .sensing }

@@ -11,6 +11,8 @@ struct ConnectionFields: Hashable {
     var group = ""
     var alias = ""
     var agentAccess = AgentAccess.readOnly
+    /// The one that the approval window suggests (APR-9).
+    var approvalDuration = ApprovalDuration.once
     /// `nil` until the user picks one: it follows the environment.
     var safeMode: SafeMode?
     /// Of BigQuery.
@@ -29,6 +31,7 @@ struct ConnectionFields: Hashable {
         group = config.group ?? ""
         alias = config.alias
         agentAccess = config.agentAccess
+        approvalDuration = config.suggestedDuration
         safeMode = config.safeMode
         limit = LimitFields(config.limits)
         if let login = config.agentCredentials {
@@ -96,7 +99,7 @@ struct ConnectionFields: Hashable {
         let settings = ConnectionConfig(id: id, name: effectiveName, engine: server.kind.engine, hosts: [HostPort(host: "", port: 0)],
                                         environment: effectiveEnvironment, color: color, group: nonEmpty(trimmed(group)),
                                         alias: effectiveAlias(among: aliases), agentAccess: agentAccess, safeMode: effectiveSafeMode,
-                                        agentCredentials: agentCredentials, limits: limit.limits)
+                                        agentCredentials: agentCredentials, limits: limit.limits, approvalDuration: approvalDuration == .once ? nil : approvalDuration)
         return server.apply(to: settings)
     }
 

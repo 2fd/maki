@@ -1,39 +1,23 @@
+import DBCore
 import DBDesign
 import SwiftUI
 
-/// The answers: the sensor in the middle, and the ways to refuse under it.
+/// The sensor, or why it cannot be used. The other ways to answer are over it, in `ApprovalChoice`.
 struct ApprovalFooter: View {
     let model: ApprovalModel
 
     var body: some View {
         VStack(spacing: Spacing.medium) {
-            if model.unavailableProblem == nil {
+            if let problem = model.unavailableProblem {
+                UnavailableNotice(problem: problem)
+                Button("Close", action: model.deny).keyboardShortcut(.cancelAction).controlSize(.large).frame(maxWidth: .infinity, alignment: .leading)
+            } else {
                 if model.isReplacement { note("arrow.triangle.2.circlepath", ApprovalModel.replacementNote) }
                 if let text = model.longStatementNote { note("arrow.up.and.down.text.horizontal", text) }
+                SensorView(flow: model.flow, action: model.content.approvalAction)
             }
-            if let problem = model.unavailableProblem { UnavailableNotice(problem: problem) } else { SensorView(flow: model.flow, action: model.content.approvalAction) }
-            HStack(spacing: Spacing.medium) {
-                if model.unavailableProblem != nil {
-                    Button("Close", action: model.deny).keyboardShortcut(.cancelAction)
-                    Spacer()
-                } else {
-                    HStack(spacing: Spacing.small) {
-                        Button("Deny", action: model.deny).keyboardShortcut(.cancelAction).help("Deny this request (Esc or ⌘W)")
-                        // The help of the button says it too.
-                        Text("or ESC").foregroundStyle(Palette.textSecondary).accessibilityHidden(true)
-                    }
-                    if model.waitingCount > 0 {
-                        Button("Deny all \((model.waitingCount + 1).formatted())", action: model.denyAll)
-                        Text("\(model.waitingCount.formatted()) more waiting").foregroundStyle(Palette.textSecondary)
-                    }
-                    Spacer()
-                    Countdown(model: model)
-                }
-            }
-            .controlSize(.large)
-            .disabled(model.isDenyingAll)
-            .font(.system(size: 12))
         }
+        .frame(maxWidth: .infinity)
         .padding(Spacing.large)
     }
 
@@ -48,8 +32,55 @@ struct ApprovalFooter: View {
     }
 }
 
+/// What is approved (APR-10) and for how long (APR-9), which approve nothing by themselves, and at the other end the way to refuse. It goes over the
+/// line between what is asked and the sensor.
+struct ApprovalChoice: View {
+    static let height = LevelPicker.size.height
+
+    let model: ApprovalModel
+
+    private var explanation: String { model.content.explanation(of: model.duration, upTo: model.level) ?? "Only this request." }
+
+    var body: some View {
+        HStack(spacing: Spacing.medium) {
+            LevelPicker(level: model.level, levels: model.content.levels, access: model.content.permissions) { model.choose($0) }
+            if model.content.durations.count > 1 {
+                DurationMenu(durations: model.content.durations, duration: Binding { model.duration } set: { model.choose($0) }, explanation: explanation)
+            }
+            Spacer(minLength: 0)
+            deny
+        }
+        .frame(height: Self.height)
+    }
+
+    /// Only this request. Then the next one comes to the screen.
+    private var deny: some View {
+        let waiting = switch model.waitingCount {
+        case 0: ""
+        case 1: ". There is another one behind it"
+        case let count: ". There are \(count.formatted()) more behind it"
+        }
+        return Button("Deny", action: model.deny).buttonStyle(RaisedStyle()).keyboardShortcut(.cancelAction).help("Deny this request (Esc or ⌘W)\(waiting)")
+    }
+}
+
+/// Like the controls next to it. The buttons of macOS let see what is behind them.
+private struct RaisedStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(Palette.text)
+            .padding(.horizontal, Spacing.large)
+            .frame(height: LevelPicker.size.height)
+            .background { RaisedFill(cornerRadius: LevelPicker.cornerRadius) }
+            .overlay { ControlOutline() }
+            .overlay { RoundedRectangle(cornerRadius: LevelPicker.cornerRadius).fill(.black.opacity(configuration.isPressed ? 0.12 : 0)) }
+            .contentShape(.rect)
+    }
+}
+
 /// In a view of its own, so that each second redraws only this.
-private struct Countdown: View {
+struct Countdown: View {
     private static let urgent = 20
 
     let model: ApprovalModel

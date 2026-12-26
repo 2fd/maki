@@ -11,9 +11,9 @@ public struct ApprovalView: View {
     static let width: CGFloat = 580
     private static let statementHeight: CGFloat = 340
     /// What is left for the notes once everything else has a reasonable size.
-    private static let heightWithoutNotes: CGFloat = 540, costHeight: CGFloat = 105, guaranteeHeight: CGFloat = 50
+    private static let heightWithoutNotes: CGFloat = 530, costHeight: CGFloat = 105, guaranteeHeight: CGFloat = 50
     /// The requester, the target and the answers. Then the notes, when they have to scroll.
-    private static let usualHeight: CGFloat = 350, shortNotesHeight: CGFloat = 112
+    private static let usualHeight: CGFloat = 340, shortNotesHeight: CGFloat = 112
     private static let rowHeight: CGFloat = 19, readableRows = 6
 
     private let model: ApprovalModel
@@ -26,7 +26,7 @@ public struct ApprovalView: View {
 
     /// A panel that answers nothing, for screenshots.
     public init(previewing request: ApprovalRequest, waitingRequests: Int = 0, authenticator: BiometricAuthenticator, allowsPassword: Bool = true) {
-        let model = ApprovalModel(request, authenticator: authenticator, allowsPassword: allowsPassword, time: .system, denyOthers: {}, completion: { _ in })
+        let model = ApprovalModel(request, authenticator: authenticator, allowsPassword: allowsPassword, time: .system, completion: { _ in })
         model.waitingCount = waitingRequests
         model.flow.frontChanged(true)
         model.visibilityChanged(true)
@@ -34,10 +34,17 @@ public struct ApprovalView: View {
     }
 
     private var content: ApprovalContent { model.content }
+    /// What the controls over the line take of each side.
+    private var choiceRoom: CGFloat { model.unavailableProblem == nil ? ApprovalChoice.height / 2 : 0 }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            RequesterHeader(content: content).padding(Spacing.large)
+            HStack(alignment: .top, spacing: Spacing.medium) {
+                RequesterHeader(content: content)
+                // A request that could not be asked about is denied already. The name of the requester is cut before this.
+                if model.unavailableProblem == nil { Countdown(model: model).font(.system(size: 12)).fixedSize().padding(.top, 3) }
+            }
+            .padding(Spacing.large)
             Divider()
             VStack(alignment: .leading, spacing: Spacing.medium) {
                 TargetRow(content: content, isCrowded: isCrowded)
@@ -55,9 +62,13 @@ public struct ApprovalView: View {
                 }
             }
             .padding(Spacing.large)
+            .padding(.bottom, choiceRoom)
+            .background(Palette.surfaceSubject)
             .layoutPriority(-1)
             Divider()
-            ApprovalFooter(model: model)
+                .overlay { if model.unavailableProblem == nil { ApprovalChoice(model: model).padding(.horizontal, Spacing.large) } }
+                .zIndex(1)
+            ApprovalFooter(model: model).padding(.top, choiceRoom)
         }
         .frame(width: Self.width)
         .frame(maxHeight: availableHeight)
@@ -116,7 +127,7 @@ private struct RequesterHeader: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: Spacing.medium) {
-            ProcessIcon(process: content.requester.outermost, size: 44)
+            ProcessIcon(process: content.requester.process, host: content.requester.outermost, size: 44)
             VStack(alignment: .leading, spacing: Spacing.xSmall) {
                 // A process can call itself a whole sentence, with the name of another connection. So its name is alone and cut by its
                 // width, and the connection is shown under this, away from any text of the requester.
@@ -167,7 +178,7 @@ private struct TargetRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: Spacing.small) {
-            EngineIcon(content.kind, size: 24)
+            EngineIcon(content.kind, size: 24).opaque(in: .rect(cornerRadius: 6))
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .top, spacing: Spacing.small) {
                     ViewThatFits(in: .horizontal) {
@@ -175,9 +186,9 @@ private struct TargetRow: View {
                         VStack(alignment: .leading, spacing: 1) { connection }
                     }
                     Spacer(minLength: 0)
-                    EnvironmentBadge(content.environment)
-                    if content.isDangerous { DangerousBadge() }
-                    StatusPill(content.access.title, tone: content.access.tone, symbol: content.access.symbol)
+                    EnvironmentBadge(content.environment).opaque(in: .capsule)
+                    if content.isDangerous { DangerousBadge().opaque(in: .capsule) }
+                    StatusPill(content.access.title, tone: content.access.tone, symbol: content.access.symbol).opaque(in: .capsule)
                 }
                 // The requester can choose the database, so it has a line of its own. It is as wide as the panel, because some services only
                 // have a long identifier.
@@ -185,7 +196,7 @@ private struct TargetRow: View {
                     Text(content.place).font(.system(size: 12)).foregroundStyle(Palette.text).lineLimit(1).truncationMode(.middle).help(content.place)
                     if let transaction = content.transaction {
                         Spacer(minLength: 0)
-                        StatusPill(transaction.title, tone: transaction.tone, symbol: transaction.symbol).fixedSize().help(transaction.explanation)
+                        StatusPill(transaction.title, tone: transaction.tone, symbol: transaction.symbol).opaque(in: .capsule).fixedSize().help(transaction.explanation)
                     }
                 }
                 if let detail = content.placeDetail { Text(detail).font(.system(size: 11)).foregroundStyle(Palette.textSecondary).lineLimit(1) }
@@ -275,6 +286,7 @@ private struct WarningBox: View {
         .padding(.horizontal, Spacing.medium)
         .padding(.vertical, 10)
         .background(tone.color.tint, in: .rect(cornerRadius: Metrics.cornerRadius))
+        .opaque(in: .rect(cornerRadius: Metrics.cornerRadius))
     }
 
     private var tone: Tone {
@@ -305,4 +317,9 @@ private extension StatementWarning {
         case .danger: .danger
         }
     }
+}
+
+private extension View {
+    /// The labels let see what is behind them, and over the color of the subject they would be harder to read.
+    func opaque(in shape: some Shape) -> some View { background(Palette.surfaceBar, in: shape) }
 }

@@ -37,6 +37,15 @@ struct StubInspector: PeerInspecting {
     func process(of descriptor: Int32) -> Int32? { process() }
 }
 
+/// The time and the processes that the approvals for a while depend on (APR-9).
+final class Later: Sendable {
+    private let state = Mutex<(time: Duration, ended: Set<Int32>)>((.zero, []))
+    var time: Duration { state.withLock { $0.time } }
+    var ended: Set<Int32> { state.withLock { $0.ended } }
+    func pass(_ time: Duration) { state.withLock { $0.time += time } }
+    func end(_ pid: Int32) { _ = state.withLock { $0.ended.insert(pid) } }
+}
+
 /// Collects values from callbacks.
 final class Recorder<Value: Sendable>: Sendable {
     private let state = Mutex<[Value]>([])
@@ -61,6 +70,8 @@ struct Harness: Sendable {
     /// Where the copies of the restores are.
     let copies = TemporaryFolder()
     let audit = StubAudit()
+    /// Time that the test adds to the one of the approvals for a while.
+    let later = Later()
     let broker: AgentBroker
     let server: AgentServer
 
@@ -72,7 +83,8 @@ struct Harness: Sendable {
         lock = StubLock(isLocked: isLocked)
         let store = PrivateCopies(folder: copies.url, maximumBytes: 50_000_000, clones: clones) { _ in freeSpace }
         let transfers = TransferDesk(dumps: dumps, copies: store, pace: .init(news: .milliseconds(10), heartbeat: .milliseconds(200)))
-        broker = AgentBroker(connections: directory, policies: policies, authority: authority, lock: lock, sessions: sessions, transfers: transfers, audit: audit)
+        broker = AgentBroker(connections: directory, policies: policies, authority: authority, lock: lock, sessions: sessions, transfers: transfers, audit: audit,
+                             standing: StandingApprovals(now: { [later] in .now + later.time }, isRunning: { [later] in !later.ended.contains($0.pid) }))
         server = AgentServer(broker: broker, inspector: inspector, limits: limits)
     }
 

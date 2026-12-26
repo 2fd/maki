@@ -39,8 +39,14 @@ struct ActivityDetails: Codable, Hashable, Sendable {
     var denial: DenialReason?
     /// The user approved it, however it ended. `nil` in entries of versions that did not keep it.
     var wasApproved: Bool?
-    /// The CLI mode of the connection allowed it, so the user was not asked. `nil` is no.
+    /// The user was not asked. `nil` is no.
     var wasAllowed: Bool?
+    /// Because of an approval for a while, and not of the CLI mode of the connection (APR-9). `nil` is no.
+    var wasApprovedBefore: Bool?
+    /// `nil` for once, and in entries of versions that knew nothing else.
+    var approvedFor: ApprovalDuration?
+    /// Only with `approvedFor`.
+    var approvedUpTo: AgentAction?
     /// It could run, and the user stopped it before its end.
     var wasStopped: Bool?
     var transfer: Transfer?
@@ -68,6 +74,9 @@ struct ActivityDetails: Codable, Hashable, Sendable {
         denial = try? container.decodeIfPresent(DenialReason.self, forKey: .denial)
         wasApproved = try? container.decodeIfPresent(Bool.self, forKey: .wasApproved)
         wasAllowed = try? container.decodeIfPresent(Bool.self, forKey: .wasAllowed)
+        wasApprovedBefore = try? container.decodeIfPresent(Bool.self, forKey: .wasApprovedBefore)
+        approvedFor = try? container.decodeIfPresent(ApprovalDuration.self, forKey: .approvedFor)
+        approvedUpTo = try? container.decodeIfPresent(AgentAction.self, forKey: .approvedUpTo)
         wasStopped = try? container.decodeIfPresent(Bool.self, forKey: .wasStopped)
         transfer = try? container.decodeIfPresent(Transfer.self, forKey: .transfer)
         usage = try? container.decodeIfPresent(AuditRecord.Usage.self, forKey: .usage)

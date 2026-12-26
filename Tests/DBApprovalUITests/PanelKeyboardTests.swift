@@ -106,7 +106,7 @@ extension WindowTests {
         @Test func thePasswordButtonStandsOut() async throws {
             let device = FakeDevice()
             device.problem = .notAvailable
-            let model = ApprovalModel(makeRequest(), authenticator: device.authenticator(), allowsPassword: true, time: .system, denyOthers: {}, completion: { _ in })
+            let model = ApprovalModel(makeRequest(), authenticator: device.authenticator(), allowsPassword: true, time: .system, completion: { _ in })
             model.visibilityChanged(true)
             #expect(model.flow.phase == .passwordOffered(.notAvailable))
             // A window without the keyboard draws all its buttons grey.
@@ -116,9 +116,9 @@ extension WindowTests {
             let view = try #require(panel.contentView), bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
             view.cacheDisplay(in: view.bounds, to: bitmap)
             try save(try #require(bitmap.representation(using: .png, properties: [:])), as: "approval-password-key-window")
-            // In the middle of the panel, over the row with "Deny".
+            // In the middle of the panel, at the bottom.
             let scale = CGFloat(bitmap.pixelsHigh) / view.bounds.height
-            let colors = stride(from: 60, to: 110, by: 2).compactMap { bitmap.colorAt(x: bitmap.pixelsWide / 2 - Int(70 * scale), y: bitmap.pixelsHigh - Int(CGFloat($0) * scale))?.usingColorSpace(.sRGB) }
+            let colors = stride(from: 18, to: 60, by: 2).compactMap { bitmap.colorAt(x: bitmap.pixelsWide / 2 - Int(70 * scale), y: bitmap.pixelsHigh - Int(CGFloat($0) * scale))?.usingColorSpace(.sRGB) }
             #expect(colors.contains { $0.saturationComponent > 0.5 }, "The button is as grey as the others")
         }
     }

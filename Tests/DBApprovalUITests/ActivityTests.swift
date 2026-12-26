@@ -91,6 +91,19 @@ struct ActivityTests {
         #expect(item.outcome.title == title && item.explanation == explanation && !item.entry.wasAnswered)
     }
 
+    /// An approval for a while, and what ran because of it (APR-9).
+    @Test func theLogSaysWhatAnApprovalCovered() async throws {
+        for (duration, level, text) in [(ApprovalDuration.once, AgentAction.read, "You approved it and it ran."), (.minutes15, .read, "You approved it (and other reads for 15 minutes) and it ran."),
+                                        (.untilQuit, .delete, "You approved it (and other reads, updates and deletes until the requester quits) and it ran.")] {
+            var record = makeRecord(on: shop, outcome: .succeeded(rows: 1))
+            (record.approvedFor, record.approvedUpTo) = (duration, level)
+            #expect(try await recorded(record).explanation == text)
+        }
+        var later = makeRecord(on: shop, outcome: .succeeded(rows: 1), wasAnswered: false)
+        (later.wasAllowed, later.wasApprovedBefore) = (true, true)
+        #expect(try await recorded(later).explanation == "An earlier approval allowed it and it ran.")
+    }
+
     @Test func outcomesCanBeToldApartAtAGlance() async throws {
         var symbols: [String] = []
         for outcome in [AuditOutcome.succeeded(rows: 1), .failed(message: "no"), .blocked(reasons: ["no"]), .denied(.deniedByUser), .denied(.expired), .denied(.requesterDisconnected), .running, .outcomeUnknown(message: "no")] {

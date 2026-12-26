@@ -17,7 +17,7 @@ extension WindowTests {
         private let tables = ["public.orders", "public.order_items", "public.customers", "public.addresses", "public.payments", "public.refunds", "public.products", "public.product_images", "audit.events", "audit.sessions"]
 
         private func model(_ request: ApprovalRequest) -> ApprovalModel {
-            let model = ApprovalModel(request, authenticator: FakeDevice().authenticator(), allowsPassword: true, time: .system, denyOthers: {}, completion: { _ in })
+            let model = ApprovalModel(request, authenticator: FakeDevice().authenticator(), allowsPassword: true, time: .system, completion: { _ in })
             model.flow.frontChanged(true)
             model.visibilityChanged(true)
             return model

@@ -88,8 +88,8 @@ private func drawApprovals(in studio: Studio) async throws {
 }
 
 private let peer = PeerIdentity(chain: [
-    PeerProcess(pid: 4_003, name: AppIdentity.cliName), PeerProcess(pid: 4_002, name: "zsh"), PeerProcess(pid: 4_001, name: "claude"), PeerProcess(pid: 4_000, name: "Terminal"),
-], workingDirectory: "/Users/ada/dev/shop-api")
+    PeerProcess(pid: 4_003, name: AppIdentity.cliName), PeerProcess(pid: 4_002, name: "zsh"), PeerProcess(pid: 4_001, name: "claude"), PeerProcess(pid: 4_000, name: "Terminal", path: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"),
+], workingDirectory: "/Users/ada/dev/shop-api", anchor: PeerAnchor(process: .init(pid: 4_001, startedAt: 1), name: "claude"))
 
 func makeRequest(_ statement: String, on connection: ConnectionConfig, reason: String? = nil, estimate: QueryEstimate? = nil, guarantee: ReadOnlyGuarantee? = nil, transaction: TransactionUse? = nil) -> ApprovalRequest {
     makeRequest(.query(statement: statement), on: connection, assessment: StatementPolicy.assess(statement, engine: connection.engine), reason: reason, estimate: estimate, guarantee: guarantee, transaction: transaction)

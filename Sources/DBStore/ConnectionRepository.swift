@@ -102,7 +102,7 @@ public final class ConnectionRepository {
         }
     }
 
-    /// The copy is a new connection, so agents can only read, and only after asking (D3), and its queries the usual limit (BQ-3).
+    /// The copy is a new connection, so agents can only read, and only after asking (D3), each time (APR-9), and its queries the usual limit (BQ-3).
     @discardableResult
     public func duplicate(_ id: ConnectionConfig.ID) async throws -> ConnectionConfig {
         try await loadIfNeeded()
@@ -111,6 +111,7 @@ public final class ConnectionRepository {
         copy.name += " copy"
         copy.alias = ConnectionAlias.unique(copy.alias, among: all.map(\.alias))
         copy.agentAccess = copy.agentAccess.limited(to: .readOnly)
+        copy.approvalDuration = nil
         if copy.maximumBytesPerQuery > QueryLimits.defaultBytesPerQuery { copy.limits = nil }
         return try await add(copy)
     }

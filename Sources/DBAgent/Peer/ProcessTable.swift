@@ -8,12 +8,21 @@ protocol ProcessTable: Sendable {
     /// As given by whoever started the process, and it can rewrite them. They may have secrets: never show or keep them whole.
     func arguments(of pid: Int32) -> [String]
     func workingDirectory(of pid: Int32) -> String?
+    func origin(of pid: Int32) -> ProcessOrigin?
 }
 
 struct ProcessSummary: Sendable {
     var parent: Int32
     /// At most 15 bytes of the name of the executable.
     var command: String
+}
+
+/// When a process started, and what it has to do with a terminal.
+struct ProcessOrigin: Sendable {
+    /// Microseconds since 1970. With the number of the process, it is never the one of another process.
+    var startedAt: UInt64
+    var leadsSession: Bool
+    var hasTerminal: Bool
 }
 
 struct KernelProcessTable: ProcessTable {
@@ -23,6 +32,15 @@ struct KernelProcessTable: ProcessTable {
         let size = Int32(MemoryLayout<proc_bsdshortinfo>.size)
         guard proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size else { return nil }
         return ProcessSummary(parent: Int32(truncatingIfNeeded: info.pbsi_ppid), command: withUnsafeBytes(of: info.pbsi_comm) { Self.text($0) })
+    }
+
+    /// Only of the processes of the same user.
+    func origin(of pid: Int32) -> ProcessOrigin? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return ProcessOrigin(startedAt: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec, leadsSession: info.pbi_flags & UInt32(PROC_FLAG_SLEADER) != 0,
+                             hasTerminal: info.pbi_flags & UInt32(PROC_FLAG_CONTROLT) != 0)
     }
 
     func executablePath(of pid: Int32) -> String? {

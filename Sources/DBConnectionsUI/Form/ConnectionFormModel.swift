@@ -89,6 +89,10 @@ public final class ConnectionFormModel: Identifiable {
     var testState: Test { test }
     /// The user will have to confirm it with Touch ID on save (SEC-2).
     var raisesAgentAccess: Bool { agentAccess.exceeds(original?.agentAccess ?? .readOnly) }
+    /// So does suggesting to approve for longer (APR-9).
+    var raisesDuration: Bool { fields.approvalDuration > original?.suggestedDuration ?? .once }
+    /// Only what asks can be approved for a while.
+    var hasDuration: Bool { agentAccess.canAsk && kind != .bigquery }
     /// Why the user cannot change anything here, so agents cannot either (MODE-8).
     enum ReadOnlyReason: Hashable {
         case safeMode, file
@@ -412,6 +416,8 @@ public final class ConnectionFormModel: Identifiable {
         focusRequest = FormField.allCases.first { fieldProblems[$0] != nil }
         var config = fields.config(id: connectionID, among: otherAliases)
         config?.agentAccess = agentAccess
+        // Nothing that the form does not show changes.
+        if !hasDuration { config?.approvalDuration = original?.approvalDuration }
         return config
     }
 }

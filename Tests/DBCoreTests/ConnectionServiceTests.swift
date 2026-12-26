@@ -20,6 +20,7 @@ import Testing
         config.authentication = .google(GoogleCredentials(source: .serviceAccount(key), impersonatedAccount: "reader@sales.iam.gserviceaccount.com", quotaProject: "quota-project"))
         config.agentCredentials = AgentCredentials(username: "agent", password: "agent-secret", authentication: .awsIAM(AWSIdentity(profile: "prod", region: "eu-west-1")))
         config.limits = QueryLimits(bytesPerQuery: 5)
+        config.approvalDuration = .hour1
         return config
     }()
     static let key = ServiceAccountKey(email: "app@sales.iam.gserviceaccount.com", keyID: "k3y1d", privateKey: "PRIVATE-KEY-TEXT")
@@ -121,7 +122,7 @@ import Testing
         let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Self.full)) as? [String: Any]
         let place: Set = ["engine", "hosts", "usesSRV", "service", "database", "ssh", "options"]
         let login: Set = ["username", "password", "authentication", "tls", "agentCredentials"]
-        let app: Set = ["id", "name", "environment", "color", "group", "alias", "agentAccess", "safeMode", "limits"]
+        let app: Set = ["id", "name", "environment", "color", "group", "alias", "agentAccess", "safeMode", "limits", "approvalDuration"]
         #expect(Set(try #require(encoded).keys) == place.union(login).union(app))
     }
 

@@ -35,17 +35,6 @@ struct BrokerTests {
         #expect(await reply.value == .connectionFailed)
     }
 
-    @Test func denyAllShowsNoneOfTheOthers() async throws {
-        let replies = (1...4).map { send("SELECT \($0)") }
-        try await eventually("all wait") { harness.presenter.current?.waitingCount == 3 }
-        harness.presenter.current?.denyAll()
-        for reply in replies { #expect(await reply.value == .denied) }
-        #expect(harness.presenter.shown.count == 1)
-        #expect(log.records.withLock { $0.map(\.outcome) } == Array(repeating: .denied(.deniedByUser), count: 4))
-        try await eventually("the panel is closed") { harness.presenter.current == nil }
-        #expect(harness.device.asking.isEmpty)
-    }
-
     @Test func aRequesterThatLeavesLetsTheNextOneIn() async throws {
         let first = send("SELECT 1")
         try await eventually("the first is shown") { harness.presenter.current != nil }

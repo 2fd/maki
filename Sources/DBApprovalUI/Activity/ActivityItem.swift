@@ -97,7 +97,12 @@ struct ActivityItem: Identifiable, Hashable, Sendable {
     private var wasApproved: Bool { wasAllowed || (details?.wasApproved ?? [.succeeded, .failed, .outcomeUnknown, .running].contains(entry.status)) }
     private var wasAllowed: Bool { details?.wasAllowed == true }
     /// Who decided that it could run. It starts a sentence.
-    private var approval: String { wasAllowed ? "It was allowed without asking you" : "You approved it" }
+    private var approval: String {
+        if details?.wasApprovedBefore == true { return "An earlier approval allowed it" }
+        if wasAllowed { return "It was allowed without asking you" }
+        guard let duration = details?.approvedFor, let level = details?.approvedUpTo, duration != .once else { return "You approved it" }
+        return "You approved it (and other \(level.nouns) \(duration == .untilQuit ? "until the requester quits" : duration.displayName.lowercased()))"
+    }
 
     private var wasStopped: Bool { details?.wasStopped == true }
 

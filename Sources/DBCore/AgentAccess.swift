@@ -78,6 +78,13 @@ public struct AgentAccess: Sendable, Hashable {
         }
     }
 
+    /// What it allows once the user approved up to `level` (APR-9): that action and the ones before it. What is denied stays so.
+    public func approved(upTo level: AgentAction) -> AgentAccess {
+        var access = self
+        for action in AgentAction.allCases where action <= level && access[action] == .ask { access[action] = .allow }
+        return access
+    }
+
     /// The most that an action can have now.
     public func limit(of action: AgentAction) -> AgentPermission {
         switch action {
@@ -91,6 +98,8 @@ public struct AgentAccess: Sendable, Hashable {
     public var isDangerous: Bool { update == .allow }
 
     public var canChange: Bool { update != .deny }
+    /// The user approves something.
+    public var canAsk: Bool { AgentAction.allCases.contains { self[$0] == .ask } }
 
     /// The most that agents can do, with or without an approval. `nil` when they cannot use the connection.
     public var highest: AgentAction? { AgentAction.allCases.last { self[$0] != .deny } }

@@ -88,6 +88,18 @@ extension WindowTests {
             let model = try await settings(folder.url)
             try await snapshot("settings", size: size) { AgentSettingsView(model) {} }
 
+            let keeper = FakeKeeper([
+                StandingApproval(id: UUID(), requester: lastingAgent, level: .delete, connectionName: "Shop production", database: "shop", remaining: .seconds(2_500)),
+                StandingApproval(id: UUID(), requester: lastingTerminal, level: .read, connectionName: "Shop staging", database: "shop", remaining: nil),
+            ])
+            model.connect(to: keeper)
+            model.lookAtStanding()
+            #expect(model.standing.map(\.end) == ["42 min left", "until it closes"] && model.standing.map(\.what) == ["Can read, update and delete", "Can read"] && model.standing.map(\.who) == ["claude (3998)", "A terminal (zsh 3999)"])
+            try await snapshot("settings-standing", size: CGSize(width: 520, height: 1_060)) { AgentSettingsView(model) {} }
+            model.endStanding(model.standing[1].id)
+            model.endStanding(model.standing[0].id)
+            #expect(model.standing.isEmpty)
+
             model.install(in: model.suggestedFolder)
             model.installSkill()
             model.store.connect(to: FakePending())

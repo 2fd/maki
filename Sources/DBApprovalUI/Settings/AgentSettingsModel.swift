@@ -3,6 +3,14 @@ import DBCore
 import Foundation
 import Observation
 
+/// What the user approved for a while (APR-9). `AgentBroker` is the real one.
+public protocol StandingApprovalKeeping: AnyObject, Sendable {
+    func standingApprovals() -> [StandingApproval]
+    func endStandingApproval(_ id: StandingApproval.ID)
+}
+
+extension AgentBroker: StandingApprovalKeeping {}
+
 /// Settings > CLI mode (SET-3).
 @MainActor @Observable
 public final class AgentSettingsModel {
@@ -28,6 +36,9 @@ public final class AgentSettingsModel {
     let skill: SkillInstaller
     private(set) var skillState: SkillInstaller.State
     private(set) var skillProblem: String?
+    /// The newest first.
+    private(set) var standing: [StandingApproval] = []
+    @ObservationIgnored private weak var keeper: (any StandingApprovalKeeping)?
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let usualFolders: [URL]
@@ -51,6 +62,16 @@ public final class AgentSettingsModel {
     }
 
     var policy: AgentPolicy { store.policy }
+
+    public func connect(to keeper: some StandingApprovalKeeping) { self.keeper = keeper }
+
+    /// They end by themselves, so the screen asks again from time to time.
+    func lookAtStanding() { standing = keeper?.standingApprovals() ?? [] }
+
+    func endStanding(_ id: StandingApproval.ID) {
+        keeper?.endStandingApproval(id)
+        lookAtStanding()
+    }
 
     func load() async {
         await store.load()

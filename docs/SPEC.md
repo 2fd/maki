@@ -15,7 +15,7 @@ Este documento es la guía de construcción. Cada feature tiene un ID; el códig
 | # | Decisión | Motivo |
 |---|---|---|
 | D1 | La app es la única que conoce credenciales y abre conexiones. `makisql` solo habla con la app por un Unix socket. | Un agente nunca ve un password ni puede saltearse la aprobación. |
-| D2 | Una aprobación por ejecución, salvo para las acciones que la conexión tiene en `Allow`. No hay "permitir por 10 minutos" en v1. | Es lo pedido: ver cada query y confirmarla, o decidir de antemano y por conexión cuáles no. |
+| D2 | Una aprobación por ejecución, salvo para las acciones que la conexión tiene en `Allow`. Una acción que pregunta se puede aprobar por un rato, para el mismo agente o terminal (APR-9), y cubre las menores (APR-10). | Es lo pedido: ver cada query y confirmarla, o decidir de antemano cuáles no. |
 | D3 | El acceso de agentes es el **CLI mode** de cada conexión: una matriz de `Read`, `Update` y `Delete` por `Deny`, `Ask` y `Allow` (ver CLI mode, en la sección 5). Las nuevas nacen con `Read` en `Ask` y lo demás en `Deny`. | Default seguro y sin fricción, y borrar no viene junto con cambiar. |
 | D4 | Lo que está en `Deny` se rechaza **sin** mostrar la ventana. Con cualquier acceso, tampoco la muestra un comando que el parser de la app no puede leer: vuelve como error de sintaxis, con su posición. | Evita aprobar algo por cansancio. |
 | D5 | Read-only se aplica dos veces: clasificador propio y restricción del motor (transacción `READ ONLY`), donde el servidor la ofrece (ver D14). Ante la duda, se rechaza. | Ninguna de las dos capas alcanza sola. |
@@ -238,14 +238,25 @@ Disposición: barra lateral a la izquierda, tabs y contenido al centro, inspecto
 
 ### Ventana de aprobación
 - **APR-1** Panel flotante, sobre todas las apps y espacios, con el Touch ID integrado en la propia ventana (`LAAuthenticationView`), al estilo de 1Password. El sensor está dentro del panel solo mientras la app está al frente; si no, macOS lo pide en su propio diálogo.
-- **APR-0** Solo aparece si la acción del pedido está en `Ask`.
-- **APR-2** Muestra: quién pide (proceso y cadena de padres, por ejemplo `claude › zsh › Terminal`), conexión, entorno, base, la acción que se aprueba (`Read-only`, `Read`, `Update` o `Delete`), quién garantiza el read-only (D14), **la sentencia completa con resaltado**, lo que lee y cuesta donde se cobra (BQ-2) y el motivo. El motivo se rotula como texto provisto por quien pide.
+- **APR-0** Solo aparece si la acción del pedido está en `Ask` y no la cubre una aprobación anterior (APR-9).
+- **APR-2** Muestra: quién pide (proceso y cadena de padres, por ejemplo `claude › zsh › Terminal`), con el logo del agente si se conoce y, en la esquina, el ícono de la app donde corre; si no se conoce, solo el ícono (el logo sale del nombre y, como él, no prueba nada), conexión, entorno, base, la acción que se aprueba (`Read-only`, `Read`, `Update` o `Delete`), quién garantiza el read-only (D14), **la sentencia completa con resaltado**, lo que lee y cuesta donde se cobra (BQ-2) y el motivo. El motivo se rotula como texto provisto por quien pide.
 - **APR-3** La sentencia mostrada es exactamente la que se ejecuta. Los caracteres invisibles, bidireccionales y de control se muestran escapados y con aviso. Si no entra en pantalla, se indica cuántas líneas y caracteres tiene y cuántas filas faltan, y se puede recorrer.
 - **APR-4** Avisos: escribe datos, destructiva, sin `WHERE`, varias sentencias, función desconocida. Lo que ya dice una etiqueta (producción, sin transacción) o el título del cuadro (`Writes data`) no se repite como aviso: uno que aparece siempre deja de leerse.
 - **APR-5** Confirmar exige biometría. Si no hay biometría disponible (sin sensor, tapa cerrada, bloqueada), usa el password de macOS; esa alternativa se puede desactivar. Ningún clic ni tecla aprueba por sí solo.
-- **APR-6** Esc, ⌘W o Deny rechazan, y la ventana dice `or ESC` al lado del botón. Vence a los 120 s (configurable). Si el CLI se corta, el pedido se cancela y la ventana se cierra. Bloquear la app también los rechaza (LOCK-6).
-- **APR-7** Los pedidos se muestran de a uno, en orden, con contador de pendientes y "Deny all". El sensor se activa tras una pausa breve, para que un dedo apoyado no apruebe el siguiente; la pausa es de 2 s si el pedido toma el lugar de otro que se cerró sin respuesta. Máximo 20 en cola.
-- **APR-8** La aprobación es de un solo uso y queda atada al hash de sentencia, conexión, destino, base y modo, y en SQLite también al archivo que estaba en esa ruta al recibir el pedido. Si algo cambió mientras esperaba, se rechaza.
+- **APR-6** Esc, ⌘W o Deny rechazan el pedido en pantalla. Vence a los 120 s (configurable), con la cuenta atrás en la esquina superior derecha. Si el CLI se corta, el pedido se cancela y la ventana se cierra. Bloquear la app también los rechaza (LOCK-6).
+- **APR-7** Los pedidos se muestran de a uno, en orden. `Deny` rechaza solo el que se ve, y su ayuda dice cuántos esperan. Para rechazarlos todos está la pausa (SEC-5). El sensor se activa tras una pausa breve, para que un dedo apoyado no apruebe el siguiente; la pausa es de 2 s si el pedido toma el lugar de otro que se cerró sin respuesta. Máximo 20 en cola.
+- **APR-8** Salvo APR-9, la aprobación es de un solo uso. Siempre queda atada al hash de sentencia, conexión, destino, base y modo, y en SQLite también al archivo que estaba en esa ruta al recibir el pedido. Si algo cambió mientras esperaba, se rechaza.
+- **APR-9** Al aprobar un pedido, un menú deja elegir por cuánto tiempo: `Once`, `For 15 Minutes`, `For 30 Minutes`, `For 1 Hour`, `For 2 Hours` o `Until Quit`. La conexión dice cuál aparece elegida (`Once` si no se cambia), y elegir no aprueba nada. Qué permite cada opción, y a quién, está en la ayuda del menú.
+  - **Para quién.** El proceso más cercano que pide y que no es un shell ni algo que solo corre otro comando (`timeout`, `nice`): el agente. Si el usuario escribió el comando, el shell de esa pestaña. Se reconoce por su número, la hora en que empezó y su ejecutable, nunca por el nombre. Así, el agente y el usuario tienen cada uno el suyo aunque compartan la pestaña. Si no hay un proceso que dure más que el pedido, solo se ofrece `Once`.
+  - **Qué cubre.** Esa base de esa conexión, hasta el nivel elegido (APR-10), con las reglas de `Allow` (MODE-4, MODE-6): una lectura que nadie lee antes corre en una sesión de solo lectura, salvo que también esté aprobado borrar. Si la app no puede escribirla de nuevo (RO-9), se pregunta. También cubre los pedidos que ya esperaban. No cubre dumps, restores ni BigQuery, donde cada consulta tiene un precio (BQ-2).
+  - **Cuándo termina.** Al cumplirse el tiempo, contado desde la aprobación y no desde el último uso; al cerrarse ese proceso; al cambiar la conexión o su CLI mode; al pausar el CLI mode; al salir de la app, porque vive solo en memoria; o a mano, en Settings > CLI mode. Bloquear la app no lo termina: con la app bloqueada nada corre sin desbloquearla antes (LOCK-5).
+  - **Qué no hay.** `Forever`, `Until Logout` y `Until Restart`: el proceso termina antes, y tendrían que valer para todo un programa. Para no preguntar nunca está `Allow`.
+  - **Qué no cubre.** Un agente que escribe en la terminal del usuario (`tmux send-keys`) usa lo que el usuario aprobó para esa terminal.
+- **APR-10** Un control de tres segmentos unidos, `Read`, `Update` y `Delete`, muestra qué nivel se aprueba. Aprobar `Delete` cubre `Update` y `Read`; aprobar `Update` cubre `Read`; aprobar `Read` solo cubre `Read`.
+  - Empieza en la acción que necesita el pedido. Se puede subir a una mayor si la conexión la tiene en `Ask`, y nunca bajar de lo que el pedido necesita.
+  - Está en el margen izquierdo, con el menú de APR-9 al lado, y `Deny` en el derecho, los tres sobre la línea que separa lo que se pide, con un fondo propio, del Touch ID. Un solo resaltado va de `Read` al nivel elegido, y cubre también lo que ya está en `Allow`. El texto es azul, o rojo si el nivel es `Delete`. `Deny` va apagado y tachado, y no se puede elegir.
+  - `Once` es solo para el pedido en pantalla. Por eso, subir el nivel pasa a `For 15 Minutes`, y volver a `Once` baja el nivel al del pedido.
+  - Dos aprobaciones conviven si la menor dura más: al vencer la de borrar, la de leer sigue.
 
 ### Read-only
 - **RO-1** SQL: una sola sentencia. Se permiten `SELECT`, `WITH … SELECT`, `VALUES`, `SHOW`, `DESCRIBE` y `EXPLAIN` de algo permitido. Las últimas tres no modifican datos y sirven para explorar.
@@ -266,8 +277,8 @@ Disposición: barra lateral a la izquierda, tabs y contenido al centro, inspecto
 
 ### Límites y registro
 - **SEC-1** Socket en `~/Library/Application Support/dev.frami.maki/agent.sock`, carpeta `0700`, socket `0600`, y se verifica que el UID del otro extremo sea el propio.
-- **SEC-2** Subir cualquier permiso del CLI mode de una conexión, o relajar la política de aprobación, exige biometría.
-- **SEC-3** Registro de actividad: cada pedido con fecha, proceso, conexión, base, sentencia, motivo, decisión, duración, filas y, donde se cobra, lo leído. Lo que corrió sin preguntar se registra igual, y el registro lo dice. Nunca los datos devueltos. Guarda 10.000 entradas por cada resultado de los pedidos que el usuario respondió, y 1.000 de los demás. Lo aprobado se anota antes de ejecutarse y otra vez al terminar: si la app se cierra en el medio, queda registrado con el aviso de que pudo haberse ejecutado. Salir con una sentencia aprobada en curso pregunta antes.
+- **SEC-2** Subir cualquier permiso del CLI mode de una conexión, que su ventana de aprobación sugiera más tiempo (APR-9), o relajar la política de aprobación, exige biometría.
+- **SEC-3** Registro de actividad: cada pedido con fecha, proceso, conexión, base, sentencia, motivo, decisión, duración, filas y, donde se cobra, lo leído. Lo que corrió sin preguntar se registra igual, y el registro dice si fue por el CLI mode o por una aprobación anterior. Nunca los datos devueltos. Guarda 10.000 entradas por cada resultado de los pedidos que el usuario respondió, y 1.000 de los demás. Lo aprobado se anota antes de ejecutarse y otra vez al terminar: si la app se cierra en el medio, queda registrado con el aviso de que pudo haberse ejecutado. Salir con una sentencia aprobada en curso pregunta antes.
 - **SEC-4** Tamaño máximo de mensaje 4 MB; respuestas recortadas por filas y por bytes, con aviso explícito.
 - **SEC-5** Interruptor general "Pause CLI mode" en el menú de la app.
 
@@ -290,7 +301,7 @@ Estos puntos son parte del trabajo de cada módulo que nombran, aunque la tarea 
 ## 6. Settings
 - **SET-1** General: apariencia, filas por página, confirmaciones, bloqueo de la app (LOCK-1), chequeo automático de actualizaciones (UPD-1, solo en `prod`). La sección de bloqueo llega como una vista inyectada, igual que la pestaña CLI mode.
 - **SET-2** Editor: fuente, tamaño, ancho de tab.
-- **SET-3** CLI mode: pausa general, vencimiento, password como alternativa, límite de filas, instalar CLI, ver actividad.
+- **SET-3** CLI mode: pausa general, vencimiento, password como alternativa, límite de filas, lo aprobado por un rato y cómo terminarlo (APR-9), instalar CLI, ver actividad.
 
 ## 7. Arquitectura
 

@@ -108,7 +108,6 @@ struct ApprovalTests {
         #expect(!harness.device.isSensorOn)
         // Keys and clicks that come late change nothing.
         model?.deny()
-        model?.denyAll()
         #expect(await answer.value == .denied(.deniedByUser))
         #expect(harness.presenter.dismissals == 1)
         #expect(harness.device.contexts.allSatisfy { $0.method == nil || $0.isInvalidated })
@@ -273,24 +272,6 @@ struct ApprovalTests {
         _ = await later.value
     }
 
-    /// The broker takes back the request on screen too, but it was the user who refused it.
-    @Test func denyAllIsAnAnswer() async {
-        let harness = ApprovalHarness(), broker = FakePending()
-        harness.coordinator.connect(to: broker)
-        let answer = await harness.ask(harness.request())
-        await broker.onDeny {
-            answer.cancel()
-            _ = await answer.value
-        }
-        harness.presenter.current?.denyAll()
-        _ = await answer.value
-        await settle()
-        let next = await harness.ask(harness.request("SELECT 2"))
-        #expect(harness.presenter.current?.content.subject == .statement("SELECT 2") && harness.presenter.current?.isReplacement == false)
-        next.cancel()
-        _ = await next.value
-    }
-
     // MARK: Behind another app
 
     /// macOS stops the sensor of a window unless the app is active, and then nothing would ever answer.
@@ -445,21 +426,22 @@ struct ApprovalTests {
         #expect(await answer.value == .denied(.requesterDisconnected))
     }
 
-    // MARK: Deny all
+    // MARK: The ones that wait
 
-    @Test func denyAllTellsTheBrokerBeforeItAnswers() async {
+    /// The broker also counts the ones that did not get here. Denying one says nothing about the others.
+    @Test func denyingOneLeavesTheOthers() async {
         let harness = ApprovalHarness(), broker = FakePending()
         harness.coordinator.connect(to: broker)
         await settle()
         await broker.set(count: 5)
         let answer = await harness.ask(harness.request()), other = await harness.ask(harness.request("SELECT 2"))
         #expect(harness.presenter.current?.waitingCount == 4)
-        await harness.clock.advance(.seconds(1))
-        harness.presenter.current?.denyAll()
-        #expect(!harness.device.isSensorOn)
+        harness.presenter.current?.deny()
         #expect(await answer.value == .denied(.deniedByUser))
+        await settle()
+        #expect(harness.presenter.current?.content.subject == .statement("SELECT 2") && harness.presenter.current?.isReplacement == false)
+        #expect(await broker.denials.isEmpty)
+        harness.presenter.current?.deny()
         #expect(await other.value == .denied(.deniedByUser))
-        #expect(await broker.denials == [.deniedByUser])
-        #expect(harness.presenter.shown.count == 1)
     }
 }

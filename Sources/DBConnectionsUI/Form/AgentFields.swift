@@ -18,12 +18,25 @@ struct AgentFields: View {
                 if model.agentAccess.isDangerous { InlineMessage("Dangerous: agents can change data here without asking you.", tone: .danger) }
                 if model.raisesAgentAccess { InlineMessage("macOS will ask you to confirm this when you save.", tone: .info) }
             }
+            if model.hasDuration { duration }
             if model.agentAccess.needsReadOnlySession(for: .read) { FormRow("Protection") { GuaranteeText(kind: model.kind, guarantee: model.guarantee) } }
             if model.kind.hasLogin, hasAgents || hasProblemsOfLogin { login }
             if hasAgents || model.problems[.alias] != nil { alias }
             FormRow("Safe mode") {
                 OptionList(label: "Safe mode", selection: Binding { model.fields.effectiveSafeMode } set: { model.fields.safeMode = $0 }, options: SafeMode.allCases.map { ($0, $0.displayName, $0.explanation) })
             }
+        }
+    }
+
+    private var duration: some View {
+        FormRow("Approve") {
+            Picker("Approve", selection: $model.fields.approvalDuration) {
+                ForEach(ApprovalDuration.groups, id: \.self) { group in Section { ForEach(group, id: \.self) { Text($0.displayName).tag($0) } } }
+            }
+            .labelsHidden()
+            .fixedSize()
+            HintText("What the approval window suggests, for any action that asks. You can change it there each time. \(model.fields.approvalDuration.explanation)")
+            if model.raisesDuration { InlineMessage("macOS will ask you to confirm this when you save.", tone: .info) }
         }
     }
 
@@ -188,6 +201,16 @@ extension AgentAccess {
         if free.isEmpty { return "\(able) You approve each request." }
         let names = free.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
         return "\(able) They \(names) without asking you\(asked ? ", and you approve the rest" : "")."
+    }
+}
+
+extension ApprovalDuration {
+    var explanation: String {
+        switch self {
+        case .once: "Each request asks."
+        case .minutes15, .minutes30, .hour1, .hours2: "Meanwhile, the same agent or terminal does not ask again for that action or a lower one, unless it quits before."
+        case .untilQuit: "The same agent or terminal does not ask again for that action or a lower one until it quits."
+        }
     }
 }
 

@@ -89,13 +89,15 @@ public struct ConnectionConfig: Codable, Sendable, Hashable, Identifiable {
     /// `nil` when agents log in as the user does.
     public var agentCredentials: AgentCredentials?
     public var limits: QueryLimits?
+    /// `nil` is `.once`. See `suggestedDuration`.
+    public var approvalDuration: ApprovalDuration?
 
     public init(id: UUID = UUID(), name: String, engine: Engine, hosts: [HostPort] = [], usesSRV: Bool = false, username: String? = nil,
                 password: String? = nil, database: String? = nil, tls: TLSConfig = TLSConfig(), ssh: SSHConfig? = nil,
                 options: [String: String] = [:], environment: ConnectionEnvironment = .local, color: ConnectionColor = .gray,
                 group: String? = nil, alias: String = "", agentAccess: AgentAccess = .readOnly, safeMode: SafeMode = .off,
                 service: ConnectionService? = nil, authentication: Authentication? = nil, agentCredentials: AgentCredentials? = nil,
-                limits: QueryLimits? = nil) {
+                limits: QueryLimits? = nil, approvalDuration: ApprovalDuration? = nil) {
         precondition(!hosts.isEmpty || service?.hasHost == false, "a connection needs at least one host")
         self.id = id
         self.name = name
@@ -118,6 +120,7 @@ public struct ConnectionConfig: Codable, Sendable, Hashable, Identifiable {
         self.authentication = authentication
         self.agentCredentials = agentCredentials
         self.limits = limits
+        self.approvalDuration = approvalDuration
     }
 
     /// `nil` for a service without a host.

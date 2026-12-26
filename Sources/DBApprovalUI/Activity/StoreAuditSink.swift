@@ -81,6 +81,8 @@ public actor StoreAuditSink: AuditSink {
         // The user can only answer by approving or denying, and an approval for something else is not one for this.
         details.wasApproved = record.wasAnswered && ![.denied(.deniedByUser), .denied(.approvalMismatch)].contains(record.outcome)
         if record.wasAllowed { details.wasAllowed = true }
+        if record.wasApprovedBefore { details.wasApprovedBefore = true }
+        if record.approvedFor != .once { (details.approvedFor, details.approvedUpTo) = (record.approvedFor, record.approvedUpTo) }
         var status: HistoryStatus, rows: Int?, message: String?
         switch record.outcome {
         case .succeeded(let count): (status, rows, message) = (.succeeded, count, nil)

@@ -31,6 +31,7 @@ public final class AgentBroker: Sendable {
     private let audit: any AuditSink
     private let prompts = PromptQueue()
     private let running = Mutex<[UUID: Running]>([:])
+    private let standing: StandingApprovals
 
     /// - Parameter copies: for the files of the restores (DMP-6).
     public convenience init(connections: any ConnectionDirectory, policies: any AgentPolicyProviding, authority: any ApprovalAuthority, lock: any AppLockGate,
@@ -39,7 +40,7 @@ public final class AgentBroker: Sendable {
     }
 
     init(connections: any ConnectionDirectory, policies: any AgentPolicyProviding, authority: any ApprovalAuthority, lock: any AppLockGate,
-         sessions: any SessionProviding, transfers: TransferDesk, audit: any AuditSink) {
+         sessions: any SessionProviding, transfers: TransferDesk, audit: any AuditSink, standing: StandingApprovals = StandingApprovals()) {
         self.connections = connections
         self.policies = policies
         self.authority = authority
@@ -48,6 +49,7 @@ public final class AgentBroker: Sendable {
         estimates = EstimateDesk(sessions: sessions)
         self.transfers = transfers
         self.audit = audit
+        self.standing = standing
     }
 
     /// Requests that wait for the user, including the one on screen: the current number and every change (APR-7).
@@ -55,8 +57,9 @@ public final class AgentBroker: Sendable {
 
     /// Denies everything that waits for the user. Call it for "Deny all" (`.deniedByUser`), when the user pauses agent access
     /// (`.agentAccessPaused`), and when the app locks (`.appLocked`, LOCK-6). Requests that wait for the app to be unlocked
-    /// keep waiting in the last case. Statements already approved go on.
+    /// keep waiting in the last case. Statements already approved go on. A pause also ends the approvals for a while (APR-9).
     public func denyPending(_ reason: DenialReason) async {
+        if reason == .agentAccessPaused { standing.endAll() }
         await prompts.denyAll(reason == .appLocked ? .approval : nil, reason: reason)
     }
 
@@ -68,6 +71,11 @@ public final class AgentBroker: Sendable {
         request.stop.set()
         request.task.cancel()
     }
+
+    /// What the user approved for a while and still counts (APR-9), the newest first.
+    public func standingApprovals() -> [StandingApproval] { standing.all }
+    /// What already runs goes on.
+    public func endStandingApproval(_ id: StandingApproval.ID) { standing.end(id) }
 
     /// What a crash left on the disk. Nothing may run yet.
     func removeLeftovers() { transfers.copies.removeLeftovers() }
@@ -164,20 +172,15 @@ public final class AgentBroker: Sendable {
         trail.record.connectionID = connection.id
         trail.record.connectionName = connection.name
         let policy = await policies.currentPolicy()
-        let plan = try await plan(job, with: file, on: connection, policy, &trail.record, progress)
-        trail.record.database = plan.database
-        let marked = try await marked(connection)
-
-        let limit = Self.approvalLimit(policy), now = Date()
-        let request = ApprovalRequest(id: trail.record.id, receivedAt: trail.record.date, expiresAt: now.addingTimeInterval(limit / .seconds(1)), peer: peer,
-                                      connection: marked, database: plan.database, operation: trail.record.operation,
-                                      access: connection.agentAccess, assessment: plan.assessment, reason: trail.record.reason,
-                                      rowLimit: min(job.rowLimit, max(1, policy.maximumRows)), estimate: plan.estimate, guarantee: plan.guarantee, transaction: plan.transaction,
-                                      comments: trail.record.comments)
-        if request.needsApproval {
-            try await askForApproval(of: request, policy, limit, &trail, progress)
-        } else {
-            trail.record.wasAllowed = true
+        let scope = StandingApprovals.Scope(peer, on: connection, database: job.database ?? connection.database, trail.record.operation)
+        var request: ApprovalRequest, plan: RequestPlan, isCovered: Bool
+        repeat {
+            // Without asking, it may need a session that can only read (MODE-4), and then the statement is another one. So this is done again when the
+            // answer to another request that waited covers this one too.
+            (request, plan, isCovered) = try await prepare(job, with: file, on: connection, level: scope.flatMap(standing.level), policy, &trail.record, from: peer, progress)
+        } while try await waitsAgain(request, isCovered: isCovered, policy, &trail, progress)
+        if !request.needsApproval {
+            (trail.record.wasAllowed, trail.record.wasApprovedBefore) = (true, connection.agentAccess[request.assessment.action] == .ask)
             await authority.willRunWithoutAsking(request)
         }
         // Before anything is sent, so that the log has it even if the app crashes.
@@ -192,20 +195,86 @@ public final class AgentBroker: Sendable {
         return .transfer(try await transfers.run(request, work, timeout: job.timeout.map { min($0, AgentJob.maximumTransferTimeout) }, stop, progress))
     }
 
-    /// Returns when the user approved exactly this request.
-    private func askForApproval(of request: ApprovalRequest, _ policy: AgentPolicy, _ limit: Duration, _ trail: inout Trail, _ progress: @escaping Progress) async throws(Refusal) {
+    /// Asks the user if it has to. Returns true if they answered another request, and that answer covers this one.
+    private func waitsAgain(_ request: ApprovalRequest, isCovered: Bool, _ policy: AgentPolicy, _ trail: inout Trail, _ progress: @escaping Progress) async throws(Refusal) -> Bool {
+        guard request.needsApproval else { return false }
+        return try await askForApproval(of: request, isCovered: isCovered, policy, &trail, progress) == .givenBefore
+    }
+
+    /// Everything that is known before asking the user.
+    /// - Parameter level: what the user approved for a while. It is as if the connection allowed it, with the same rules (MODE-4, MODE-6). If it cannot run
+    ///   like that, because nobody reads it first, the user can still approve it alone.
+    /// - Returns: also whether that approval counts for this request.
+    private func prepare(_ job: AgentJob, with file: RequestFile?, on connection: ConnectionConfig, level: AgentAction?, _ policy: AgentPolicy, _ record: inout AuditRecord,
+                         from peer: PeerIdentity, _ progress: @escaping Progress) async throws(Refusal) -> (ApprovalRequest, RequestPlan, isCovered: Bool) {
+        guard let level else {
+            let (request, plan) = try await prepare(job, with: file, on: connection, access: connection.agentAccess, policy, &record, from: peer, progress)
+            return (request, plan, true)
+        }
+        let before = record
+        do throws(Refusal) {
+            let (request, plan) = try await prepare(job, with: file, on: connection, access: connection.agentAccess.approved(upTo: level), policy, &record, from: peer, progress)
+            return (request, plan, true)
+        } catch {
+            guard case .blocked = error.outcome else { throw error }
+            record = before
+            let (request, plan) = try await prepare(job, with: file, on: connection, access: connection.agentAccess, policy, &record, from: peer, progress)
+            return (request, plan, false)
+        }
+    }
+
+    private func prepare(_ job: AgentJob, with file: RequestFile?, on connection: ConnectionConfig, access: AgentAccess, _ policy: AgentPolicy, _ record: inout AuditRecord,
+                         from peer: PeerIdentity, _ progress: @escaping Progress) async throws(Refusal) -> (ApprovalRequest, RequestPlan) {
+        var effective = connection
+        effective.agentAccess = access
+        let plan = try await plan(job, with: file, on: effective, policy, &record, progress)
+        record.database = plan.database
+        let marked = try await marked(connection)
+        let request = ApprovalRequest(id: record.id, receivedAt: record.date, expiresAt: Date().addingTimeInterval(Self.approvalLimit(policy) / .seconds(1)), peer: peer,
+                                      connection: marked, database: plan.database, operation: record.operation,
+                                      access: access, assessment: plan.assessment, reason: record.reason,
+                                      rowLimit: min(job.rowLimit, max(1, policy.maximumRows)), estimate: plan.estimate, guarantee: plan.guarantee, transaction: plan.transaction,
+                                      comments: record.comments)
+        return (request, plan)
+    }
+
+    private enum Approval: Sendable, Equatable {
+        /// Exactly this request.
+        case given(ApprovalDuration, upTo: AgentAction)
+        /// The answer to another request that waited covers this one too.
+        case givenBefore
+    }
+
+    /// - Parameter isCovered: whether what the user approved for a while counts for it.
+    private func askForApproval(of request: ApprovalRequest, isCovered: Bool, _ policy: AgentPolicy, _ trail: inout Trail, _ progress: @escaping Progress) async throws(Refusal) -> Approval {
+        let limit = Self.approvalLimit(policy), scope = StandingApprovals.Scope(request), turn = standing.turn
+        let needed = request.assessment.action, answer = Mutex<Approval>(.given(.once, upTo: needed))
         try await Self.report(.waitingForApproval, limit, progress)
         let denial = await prompts.ask(.approval, limit: limit, capacity: policy.maximumQueueLength) { [self] in
             // The request may have waited behind others: asking about something that cannot run any more is useless, and a
             // locked app must not show it.
             if let reason = await reasonToStop(request) { return reason }
-            return switch await authority.requestApproval(for: request) {
-            case .denied(let reason): reason
-            case .approved(let digest): digest == request.digest ? nil : .approvalMismatch
+            if isCovered, let level = scope.flatMap(standing.level), level >= needed {
+                answer.withLock { $0 = .givenBefore }
+                return nil
+            }
+            switch await authority.requestApproval(for: request) {
+            case .denied(let reason): return reason
+            case .approved(let digest, let duration, let chosen):
+                let level = chosen ?? needed
+                guard digest == request.digest, request.durations.contains(duration), request.levels.contains(level), duration != .once || level == needed else { return .approvalMismatch }
+                answer.withLock { $0 = .given(duration, upTo: level) }
+                // Here, because the next question comes right after this one, and may not be needed any more. An answer that comes too late is dropped.
+                if let scope, let requester = request.peer.anchor, !Task.isCancelled { standing.add(scope, upTo: level, for: requester, duration, in: turn) }
+                return nil
             }
         }
+        let approval = answer.withLock { $0 }
+        if denial == nil, case .givenBefore = approval { return approval }
         trail.record.wasAnswered = [nil, .deniedByUser, .approvalMismatch].contains(denial)
         if let denial { throw .denied(denial) }
+        if case .given(let duration, let level) = approval { (trail.record.approvedFor, trail.record.approvedUpTo) = (duration, level) }
+        return approval
     }
 
     /// Everything that is checked without the user. It completes `record` with what the user will see.
@@ -344,7 +413,7 @@ public final class AgentBroker: Sendable {
         guard !Task.isCancelled else { return .requesterDisconnected }
         guard await !policies.currentPolicy().isPaused else { return .agentAccessPaused }
         let current = try? await connections.allConnections().first { $0.id == request.connection.id }
-        guard let current, !request.access.exceeds(current.agentAccess),
+        guard let current, !request.connection.agentAccess.exceeds(current.agentAccess),
               current.relevantToAgents == request.connection.relevantToAgents else { return .connectionChanged }
         return await lock.isLocked() ? .appLocked : nil
     }
@@ -406,7 +475,7 @@ private extension [ResultSet] {
     }
 }
 
-private extension ConnectionConfig {
+extension ConnectionConfig {
     /// Everything that the user saw or that decides where the statement goes. What only matters inside the app is left out, and
     /// so are the access, which is compared apart, and the mark of a file, which only a request has.
     var relevantToAgents: ConnectionConfig {
@@ -415,6 +484,7 @@ private extension ConnectionConfig {
         copy.group = nil
         copy.safeMode = .off
         copy.agentAccess = .off
+        copy.approvalDuration = nil
         return copy
     }
 }

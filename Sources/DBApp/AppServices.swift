@@ -134,6 +134,7 @@ final class AppServices {
         updater = surroundings.updates.map { Updater($0, settings: settings, lock: lock) { windows.show(.updates) } }
         agents = AgentService(broker: broker, socketPath: surroundings.folder.appending(path: "agent.sock").path(percentEncoded: false))
         agentSettings = AgentSettingsModel(store: policies, tool: CommandLineTool(executable: surroundings.commandLineTool))
+        agentSettings.connect(to: broker)
         activity = AgentActivityModel(history: history, sink: audit, running: approvedRequests)
         pasteRouter = PasteRouter(connections: connections) { [windows, connections] in
             guard let key = NSApplication.shared.keyWindow, let window = windows.window(.connections) else { return nil }

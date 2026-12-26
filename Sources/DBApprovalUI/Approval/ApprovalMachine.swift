@@ -1,4 +1,5 @@
 import DBAgent
+import DBCore
 import Foundation
 
 /// The answer to one request. It is given once, and it only approves what `digest` stands for (APR-6, APR-8).
@@ -14,11 +15,33 @@ struct ApprovalMachine: Sendable {
 
     let digest: Data
     let expiresAt: Date
+    /// What the user has chosen until now (APR-9, APR-10). The finger approves it.
+    private(set) var duration: ApprovalDuration
+    private(set) var level: AgentAction
+    private let needed: AgentAction
+    private let durations: [ApprovalDuration], levels: [AgentAction]
     private(set) var decision: ApprovalDecision?
 
     init(_ request: ApprovalRequest) {
         digest = request.digest
         expiresAt = request.expiresAt
+        (durations, levels, needed) = (request.durations, request.levels, request.assessment.action)
+        duration = durations.contains(request.connection.suggestedDuration) ? request.connection.suggestedDuration : .once
+        level = needed
+    }
+
+    /// Once is only for the request, so the level goes back to what it needs.
+    mutating func choose(_ duration: ApprovalDuration) {
+        guard durations.contains(duration) else { return }
+        self.duration = duration
+        if duration == .once { level = needed }
+    }
+
+    /// More than the request needs is for the ones that come later, so it takes the shortest time if there was none.
+    mutating func choose(_ level: AgentAction) {
+        guard levels.contains(level) else { return }
+        self.level = level
+        if level != needed, duration == .once { duration = durations.first { $0 != .once } ?? .once }
     }
 
     mutating func handle(_ event: Event, at now: Date) {
@@ -26,7 +49,7 @@ struct ApprovalMachine: Sendable {
         let hasExpired = now >= expiresAt
         switch event {
         // A finger that comes too late does not count.
-        case .authenticated: decision = hasExpired ? .denied(.expired) : .approved(digest: digest)
+        case .authenticated: decision = hasExpired ? .denied(.expired) : .approved(digest: digest, duration: duration, upTo: level == needed ? nil : level)
         case .authenticationUnavailable: decision = .denied(.authenticationUnavailable)
         case .deniedByUser: decision = .denied(.deniedByUser)
         case .withdrawn: decision = .denied(.requesterDisconnected)

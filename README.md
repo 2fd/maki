@@ -191,7 +191,7 @@ Lo que quedó afuera aparece como aviso al terminar. Antes de un restore, la app
 ## Modelo de seguridad
 
 1. Las conexiones se guardan en un único ítem del Keychain. También está ahí la clave que cifra el cache de schemas en disco. `makisql` habla con la app por un socket local y nunca recibe credenciales.
-2. Cada pedido de un agente se aprueba una sola vez, con Touch ID, y corre exactamente la sentencia o el archivo que se mostró.
+2. Cada pedido de un agente se aprueba con Touch ID, y corre exactamente la sentencia o el archivo que se mostró. También podés aprobar por un rato, o hasta que se cierre, lo que ese agente o esa terminal pida después: solo leer, también cambiar, o también borrar.
 3. El CLI mode se elige por conexión: `Read`, `Update` y `Delete` pueden estar en `Deny`, `Ask` o `Allow`. Ninguno tiene más permiso que el anterior. El valor inicial es `Read` en `Ask` y lo demás en `Deny`. Subir cualquiera exige Touch ID. Si vos solo podés leer en esa conexión, `Update` y `Delete` quedan en `Deny`.
 4. Qué hace cada sentencia lo decide un clasificador propio. Ante la duda, pide `Delete`. Que una lectura no cambie nada lo garantiza también, según la conexión, [el servidor](#quién-garantiza-el-read-only).
 5. Todo pedido queda en el registro de actividad, sin los datos devueltos. "Pause CLI mode" los rechaza a todos.

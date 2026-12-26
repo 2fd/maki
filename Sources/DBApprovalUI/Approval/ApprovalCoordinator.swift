@@ -38,7 +38,6 @@ public final class ApprovalCoordinator: ApprovalAuthority {
     private let policies: any AgentPolicyProviding
     private let time: Timekeeper
     private let presenter: any ApprovalPresenter
-    private weak var pending: (any PendingApprovals)?
     private var counting: Task<Void, Never>?
     private var pendingCount = 0
     private var entries: [Entry] = []
@@ -59,10 +58,8 @@ public final class ApprovalCoordinator: ApprovalAuthority {
         self.presenter = presenter
     }
 
-    /// The broker needs the coordinator to be created, so it comes later. Without it there is no count, and "Deny all"
-    /// reaches only the requests that are already here.
+    /// The broker needs the coordinator to be created, so it comes later. Without it, the ones that did not get here are not counted.
     public func connect(to pending: some PendingApprovals) {
-        self.pending = pending
         counting?.cancel()
         counting = Task { [weak self, weak pending] in
             guard let counts = await pending?.pendingRequests() else { return }
@@ -92,7 +89,6 @@ public final class ApprovalCoordinator: ApprovalAuthority {
         guard let next = entries.first, shown?.id != next.id else { return }
         let isReplacement = lastUnanswered.map { time.now().timeIntervalSince($0) < Self.replacementWindow } ?? false
         let model = ApprovalModel(next.request, authenticator: authenticator, allowsPassword: next.allowsPassword, time: time, isReplacement: isReplacement,
-                                  denyOthers: { [weak self] in await self?.denyOthers(than: next.id) },
                                   completion: { [weak self] in self?.answer(next.id, $0) })
         // It may have expired while it waited.
         guard entries.first?.id == next.id else { return }
@@ -105,7 +101,7 @@ public final class ApprovalCoordinator: ApprovalAuthority {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         let entry = entries.remove(at: index)
         if let shown, shown.id == id {
-            let isUnanswered = [.denied(.requesterDisconnected), .denied(.expired)].contains(decision) && !shown.model.isDenyingAll
+            let isUnanswered = [.denied(.requesterDisconnected), .denied(.expired)].contains(decision)
             lastUnanswered = isUnanswered ? time.now() : nil
             // The user has to know why nothing could be approved, so that panel stays until they close it.
             if decision != .denied(.authenticationUnavailable) {
@@ -126,11 +122,6 @@ public final class ApprovalCoordinator: ApprovalAuthority {
 
     private func withdraw(_ id: Int) {
         if let shown, shown.id == id { shown.model.withdraw() } else { answer(id, .denied(.requesterDisconnected)) }
-    }
-
-    private func denyOthers(than id: Int) async {
-        await pending?.denyPending(.deniedByUser)
-        for entry in entries where entry.id != id { answer(entry.id, .denied(.deniedByUser)) }
     }
 
     private func countChanged(_ count: Int) {

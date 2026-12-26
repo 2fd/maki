@@ -21,6 +21,7 @@ public struct AgentSettingsView: View {
     public var body: some View {
         Form {
             access
+            if !model.standing.isEmpty { standing }
             approval
             tool
             SkillSection(model: model)
@@ -28,6 +29,9 @@ public struct AgentSettingsView: View {
         }
         .formStyle(.grouped)
         .task { await model.load() }
+        .task {
+            repeat { model.lookAtStanding() } while (try? await Task.sleep(for: .seconds(2))) != nil
+        }
         // The files may have changed meanwhile, for example to make place for the skill.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.lookAtFiles() }
         .fileImporter(isPresented: $isChoosingFolder, allowedContentTypes: [.folder]) { result in
@@ -56,6 +60,25 @@ public struct AgentSettingsView: View {
         }
     }
 
+    // MARK: Approved for a while
+
+    private var standing: some View {
+        Section {
+            ForEach(model.standing) { approval in
+                LabeledContent {
+                    Button("End") { model.endStanding(approval.id) }.accessibilityLabel("End the approval of \(approval.who) in \(approval.connectionName)")
+                } label: {
+                    Text(approval.who).lineLimit(1).truncationMode(.middle)
+                    Text("\(approval.what) · \(approval.place) · \(approval.end)").lineLimit(2)
+                }
+            }
+        } header: {
+            Text("Approved for a while")
+        } footer: {
+            SettingsFootnote("These do not ask you again. They also end if you pause the CLI mode, change the connection, or quit \(AppIdentity.appName).")
+        }
+    }
+
     // MARK: Approval
 
     private var approval: some View {
@@ -79,7 +102,7 @@ public struct AgentSettingsView: View {
         } header: {
             Text("Approval")
         } footer: {
-            SettingsFootnote("You approve each request, one by one, unless the CLI mode of its connection allows it. Changes that give agents more freedom need Touch ID.")
+            SettingsFootnote("You approve each request, one by one, unless the CLI mode of its connection allows it or you approved it for a while. Changes that give agents more freedom need Touch ID.")
         }
         .disabled(model.isChangingPolicy || model.store.loadProblem != nil)
     }

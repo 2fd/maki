@@ -15,6 +15,8 @@ public enum Palette {
     public static let surfaceAlternate = ThemeColor(0xF4F5F5, 0x292929)
     /// Headers, gutters and bars around the data.
     public static let surfaceBar = ThemeColor(0xF7F7F8, 0x262627)
+    /// What a question is about, apart from the bars around it: darker than them in light, and lighter in dark. A `tint` over it needs `surfaceBar` between them.
+    public static let surfaceSubject = ThemeColor(0xE8E8EB, 0x353538)
     /// Lines between things. Decorative: never the only sign of a control.
     public static let separator = ThemeColor(0xE2E2E4, 0x3A3A3C)
     /// The outline of a field or a control.

@@ -11,11 +11,38 @@ public struct PeerProcess: Sendable, Hashable, Codable {
     public init(pid: Int32, name: String, path: String? = nil) { self.pid = pid; self.name = name; self.path = path }
 }
 
+/// The program that an approval for a while is for (APR-9): the agent, or the shell of the terminal where the user typed the command. It is the
+/// closest process that does not end with each command.
+public struct PeerAnchor: Sendable, Hashable {
+    /// What tells it apart. The name does not: a process can call itself anything.
+    public struct Process: Sendable, Hashable {
+        public var pid: Int32
+        /// Microseconds since 1970. The system uses the numbers of the processes again.
+        public var startedAt: UInt64
+        /// A process can go on as another program.
+        public var path: String?
+        public init(pid: Int32, startedAt: UInt64, path: String? = nil) { self.pid = pid; self.startedAt = startedAt; self.path = path }
+    }
+
+    public var process: Process
+    public var name: String
+    public var isTerminal: Bool
+    public init(process: Process, name: String, isTerminal: Bool = false) { self.process = process; self.name = name; self.isTerminal = isTerminal }
+}
+
 public struct PeerIdentity: Sendable, Hashable, Codable {
     /// From the CLI itself up to the outermost app, e.g. `makisql`, `zsh`, `claude`, `Terminal`.
     public var chain: [PeerProcess]
     public var workingDirectory: String?
-    public init(chain: [PeerProcess], workingDirectory: String? = nil) { self.chain = chain; self.workingDirectory = workingDirectory }
+    /// `nil` when no process lasts longer than the request, or nobody can tell. Not in the log, where it says nothing.
+    public var anchor: PeerAnchor?
+    public init(chain: [PeerProcess], workingDirectory: String? = nil, anchor: PeerAnchor? = nil) {
+        self.chain = chain
+        self.workingDirectory = workingDirectory
+        self.anchor = anchor
+    }
+
+    private enum CodingKeys: String, CodingKey { case chain, workingDirectory }
 }
 
 public enum AgentOperation: Sendable, Hashable, Codable {
@@ -81,7 +108,7 @@ public struct ApprovalRequest: Sendable, Identifiable {
     /// Database the session will use, after applying `--database`.
     public let database: String?
     public let operation: AgentOperation
-    /// All of the connection. What this request needs is `assessment.action`.
+    /// All of the connection, with what the user approved for a while as allowed (APR-9). What this request needs is `assessment.action`.
     public let access: AgentAccess
     public let assessment: StatementAssessment
     /// Text written by the requester. Untrusted.
@@ -119,6 +146,13 @@ public struct ApprovalRequest: Sendable, Identifiable {
 
     /// The connection does not let it run without asking. Whatever was denied never gets here.
     public var needsApproval: Bool { access[assessment.action] != .allow }
+    /// What the user can choose when approving it.
+    public var durations: [ApprovalDuration] { StandingApprovals.Scope(self) == nil ? [.once] : ApprovalDuration.allCases }
+    /// Up to where the user can approve for a while: what it needs, and more if the connection asks for that too. An approval covers what is under it.
+    public var levels: [AgentAction] {
+        guard StandingApprovals.Scope(self) != nil else { return [assessment.action] }
+        return AgentAction.allCases.filter { $0 >= assessment.action && connection.agentAccess[$0] == .ask }
+    }
     /// See `AgentAccess.needsReadOnlySession`.
     public var isReadOnlySession: Bool { access.needsReadOnlySession(for: assessment.action) }
 
@@ -147,8 +181,9 @@ public enum DenialReason: String, Sendable, Hashable, Codable {
 }
 
 public enum ApprovalDecision: Sendable, Hashable {
-    /// `digest` must equal the digest of the request that is about to run.
-    case approved(digest: Data)
+    /// `digest` must equal the digest of the request that is about to run. The others have to be of its `durations` and `levels`. Without a level, it
+    /// is what the request needs. Once is only for the request, so then there is no other.
+    case approved(digest: Data, duration: ApprovalDuration = .once, upTo: AgentAction? = nil)
     case denied(DenialReason)
 }
 
@@ -156,7 +191,7 @@ public enum ApprovalDecision: Sendable, Hashable {
 /// Must return `.denied(.requesterDisconnected)` promptly when the calling task is cancelled, and close its UI.
 public protocol ApprovalAuthority: Sendable {
     func requestApproval(for request: ApprovalRequest) async -> ApprovalDecision
-    /// The CLI mode of the connection allows it, so nobody approves it (D2). Its record in the `AuditSink` says when it ends.
+    /// The CLI mode of the connection allows it, or an earlier approval does, so nobody approves it now (D2, APR-9). Its record in the `AuditSink` says when it ends.
     func willRunWithoutAsking(_ request: ApprovalRequest) async
 }
 
@@ -275,8 +310,13 @@ public struct AuditRecord: Sendable, Hashable, Codable, Identifiable {
     /// Whether the user approved or denied the request. Nothing limits how many requests a process can send that end in another way,
     /// so the log must not let them push out the ones that were answered.
     public var wasAnswered: Bool
-    /// The CLI mode of the connection allowed it, so the user was not asked.
+    /// The user was not asked, because the CLI mode of the connection allowed it, or an earlier approval did.
     public var wasAllowed = false
+    /// It was the earlier approval (APR-9).
+    public var wasApprovedBefore = false
+    /// What the user chose when approving this one. `nil` if they did not.
+    public var approvedFor: ApprovalDuration?
+    public var approvedUpTo: AgentAction?
     /// Only for a dump or a restore that succeeded.
     public var transfer: AgentTransfer?
     /// Only when it is what ended the request. `outcome` says if it may have had an effect until then.

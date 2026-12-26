@@ -11,6 +11,9 @@ struct PeerTests {
         var path: String?
         var arguments: [String] = []
         var command = "short-name"
+        var leadsSession = false
+        var hasTerminal = false
+        var isOfAnotherUser = false
     }
 
     struct FakeTable: ProcessTable {
@@ -20,6 +23,9 @@ struct PeerTests {
         func executablePath(of pid: Int32) -> String? { processes[pid]?.path }
         func arguments(of pid: Int32) -> [String] { processes[pid]?.arguments ?? [] }
         func workingDirectory(of pid: Int32) -> String? { directory }
+        func origin(of pid: Int32) -> ProcessOrigin? {
+            processes[pid].flatMap { $0.isOfAnotherUser ? nil : ProcessOrigin(startedAt: UInt64(pid) * 10, leadsSession: $0.leadsSession, hasTerminal: $0.hasTerminal) }
+        }
     }
 
     private func names(_ processes: [Int32: FakeProcess], from pid: Int32 = 100) -> [String] {
@@ -105,7 +111,81 @@ struct PeerTests {
         #expect(directory == "/tmp/ab c")
     }
 
+    // MARK: Who an approval for a while is for (APR-9)
+
+    private static let tool = FakeProcess(parent: 90, path: "/usr/local/bin/makisql")
+    /// A tab of Terminal, with the login that starts its shell.
+    private static let tab: [Int32: FakeProcess] = [
+        70: FakeProcess(parent: 60, path: "/bin/zsh", arguments: ["-zsh"], hasTerminal: true),
+        60: FakeProcess(parent: 50, path: "/usr/bin/login", arguments: ["login"], leadsSession: true, hasTerminal: true, isOfAnotherUser: true),
+        50: FakeProcess(parent: 1, path: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"),
+    ]
+    private static func agent(_ path: String = "/opt/claude") -> FakeProcess { FakeProcess(parent: 70, path: path, arguments: ["claude"], hasTerminal: true) }
+
+    private func anchor(_ processes: [Int32: FakeProcess]) -> PeerAnchor? {
+        PeerInspector(processes: FakeTable(processes: processes.merging(Self.tab) { mine, _ in mine }.merging([100: Self.tool]) { mine, _ in mine })).identity(of: 100).anchor
+    }
+
+    /// Each command has a shell of its own, in a session of its own, with or without a terminal.
+    @Test(arguments: [(false, ["zsh", "-c", "makisql query"]), (true, ["zsh", "-lc", "makisql query"]), (true, ["bash", "-l", "-c", "makisql query"])])
+    func theShellOfOneCommandIsNotWhoAsks(hasTerminal: Bool, arguments: [String]) {
+        let anchor = anchor([90: FakeProcess(parent: 80, path: "/bin/zsh", arguments: arguments, leadsSession: true, hasTerminal: hasTerminal), 80: Self.agent()])
+        #expect(anchor == PeerAnchor(process: .init(pid: 80, startedAt: 800, path: "/opt/claude"), name: "claude"))
+    }
+
+    /// The same tab as the agent of the other test, and another answer.
+    @Test func aCommandOfTheUserIsOfItsTab() {
+        let expected = PeerAnchor(process: .init(pid: 70, startedAt: 700, path: "/bin/zsh"), name: "zsh", isTerminal: true)
+        #expect(anchor([100: FakeProcess(parent: 70, path: "/usr/local/bin/makisql")]) == expected)
+        // In a script, or in a shell inside the shell.
+        #expect(anchor([90: FakeProcess(parent: 70, path: "/bin/bash", arguments: ["bash", "report.sh"], hasTerminal: true)]) == expected)
+        #expect(anchor([90: FakeProcess(parent: 70, path: "/opt/homebrew/bin/fish", arguments: ["fish"], hasTerminal: true)]) == expected)
+    }
+
+    /// tmux, iTerm and the terminals of editors start the shell without `login`.
+    @Test func aShellThatLeadsATerminalIsATab() {
+        let shell = FakeProcess(parent: 50, path: "/bin/bash", arguments: ["bash", "--init-file", "/code/shell.sh", "-c"], leadsSession: true, hasTerminal: true)
+        #expect(anchor([90: shell])?.process.pid == 90)
+        // Without a terminal nobody types there.
+        var hidden = shell
+        hidden.hasTerminal = false
+        #expect(anchor([90: hidden])?.name == "Terminal")
+    }
+
+    /// An agent that shares the terminal with the user does not get what is for the tab.
+    @Test func anAgentWithoutSessionsIsNotTheTab() {
+        #expect(anchor([90: FakeProcess(parent: 80, path: "/bin/sh", arguments: ["sh", "-c", "makisql"], hasTerminal: true), 80: Self.agent()])?.process.pid == 80)
+        #expect(anchor([90: Self.agent()])?.process.pid == 90)
+    }
+
+    @Test func whatOnlyRunsAnotherCommandIsNotWhoAsks() {
+        #expect(anchor([90: FakeProcess(parent: 85, path: "/usr/bin/nice"), 85: FakeProcess(parent: 80, path: "/bin/zsh", arguments: ["zsh", "-c", "x"], leadsSession: true), 80: Self.agent()])?.process.pid == 80)
+    }
+
+    /// Then the user approves each request.
+    @Test func sometimesNobodyLasts() {
+        #expect(anchor([90: FakeProcess(parent: 1, path: "/bin/zsh", arguments: ["zsh", "job.sh"], leadsSession: true)]) == nil)
+        #expect(anchor([100: FakeProcess(parent: 1, path: "/usr/local/bin/makisql")]) == nil)
+        #expect(anchor([90: FakeProcess(parent: 80, path: "/usr/bin/sudo", isOfAnotherUser: true), 80: Self.agent()]) == nil)
+        #expect(anchor([90: FakeProcess(parent: 85, path: "/bin/sh"), 85: FakeProcess(parent: 90, path: "/bin/sh")]) == nil)
+        #expect(anchor([90: FakeProcess(parent: 77, path: "/bin/sh")]) == nil)
+    }
+
+    @Test func theLogDoesNotHaveIt() throws {
+        let peer = PeerIdentity(chain: [PeerProcess(pid: 1, name: "a")], anchor: PeerAnchor(process: .init(pid: 1, startedAt: 2), name: "a"))
+        let decoded = try JSONDecoder().decode(PeerIdentity.self, from: JSONEncoder().encode(peer))
+        #expect(decoded.anchor == nil && decoded.chain == peer.chain)
+    }
+
     // MARK: The real system
+
+    @Test func theKernelSaysWhenAProcessStarted() throws {
+        let origin = try #require(KernelProcessTable().origin(of: getpid())), now = UInt64(Date().timeIntervalSince1970 * 1_000_000)
+        #expect(origin.startedAt < now && origin.startedAt > now - 24 * 3_600 * 1_000_000)
+        #expect(origin.leadsSession == (getsid(0) == getpid()))
+        #expect(KernelProcessTable().origin(of: getpid())?.startedAt == origin.startedAt)
+        #expect(KernelProcessTable().origin(of: 1) == nil)
+    }
 
     @Test func identifiesThisProcess() throws {
         let (a, b) = connectedPair()
