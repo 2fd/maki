@@ -5,7 +5,7 @@ import SwiftUI
 
 /// A window of the app. The panels for approvals and for the lock belong to `DBApprovalUI`.
 enum WindowID: Hashable {
-    case connections, activity, settings
+    case connections, activity, settings, updates
     case workspace(ConnectionConfig.ID)
 }
 
@@ -19,7 +19,7 @@ final class Windows {
         let observer: any NSObjectProtocol
     }
 
-    static let connectionsScene = "connections", activityScene = "activity", workspaceScene = "workspace"
+    static let connectionsScene = "connections", activityScene = "activity", workspaceScene = "workspace", updatesScene = "updates"
 
     /// The window is closing for good, however that happened. Hiding it for the lock does not count.
     var onClose: (WindowID) -> Void = { _ in }
@@ -90,6 +90,7 @@ extension Windows {
             switch id {
             case .connections: openWindow(id: Self.connectionsScene)
             case .activity: openWindow(id: Self.activityScene)
+            case .updates: openWindow(id: Self.updatesScene)
             case .workspace(let connection): openWindow(id: Self.workspaceScene, value: connection)
             case .settings: openSettings()
             }

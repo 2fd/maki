@@ -83,6 +83,8 @@ Con un certificado, macOS reconoce cada versión nueva y no vuelve a pedir el pa
 
 Cada [release](https://github.com/2fd/maki/releases) trae `maki-<versión>-arm64.dmg`, firmado y notarizado por Apple, para Macs con Apple silicon. Abrilo y arrastrá Maki a Applications antes de usarla: si la abrís desde el `.dmg`, macOS la corre en una copia temporal y no se puede instalar `makisql`.
 
+Maki busca versiones nuevas al abrirse y una vez por día, y te avisa en la ventana de conexiones. Cuando elegís "Install and Relaunch", la descarga, comprueba que la firmó el mismo desarrollador y que Apple la notarizó, y sale como ⌘Q: si cancelás, no cambia nada. También podés usar "Check for Updates…" en el menú de la app, o apagar el chequeo en Settings > General. Le pregunta a GitHub, sin mandar datos tuyos ni de tus conexiones. Nightly no se actualiza sola.
+
 Para comprobar que el `.dmg` lo compiló GitHub a partir del código de ese tag, con [`gh`](https://cli.github.com):
 
 ```bash
@@ -94,7 +96,7 @@ gh attestation verify maki-0.1.0-arm64.dmg --repo 2fd/maki \
 ## Publicar una versión
 
 1. Cambiá `version` en `Sources/DBCore/AppIdentity.swift` y subilo a `main`.
-2. Publicá un release en GitHub con el tag `v<versión>`, por ejemplo `v0.1.0`. Si el tag y la versión no coinciden, el workflow se detiene.
+2. Publicá un release en GitHub con el tag `v<versión>`, por ejemplo `v0.1.0`. Si el tag y la versión no coinciden, el workflow se detiene. Las copias instaladas lo ofrecen cuando tiene su `.dmg`, y nunca si está marcado como pre-release.
 
 [`release.yml`](.github/workflows/release.yml) compila Maki, la firma, la notariza, certifica de qué commit salió y la agrega al release. Antes de empezar espera tu aprobación, en la página de la ejecución. Si falla por un secret o por Apple, corregilo y usá "Re-run jobs".
 
@@ -192,6 +194,7 @@ Lo que quedó afuera aparece como aviso al terminar. Antes de un restore, la app
 3. El acceso de agentes se elige por conexión: `Off`, `Read-only` (el valor inicial) o `Read & write`. Subirlo exige Touch ID.
 4. `Read-only` lo aplica siempre un clasificador propio y, según la conexión, también [el servidor](#quién-garantiza-el-read-only).
 5. Todo pedido queda en el registro de actividad, sin los datos devueltos. "Pause agent access" los rechaza a todos.
+6. Una actualización se instala solo si la firmó el mismo equipo que firmó la app que tenés, si Apple la notarizó y si es más nueva.
 
 **Límites.** `Read-only` no reemplaza los permisos del servidor: para producción usá además un usuario de solo lectura. Lo que devuelve una consulta aprobada queda en manos del agente. Nada de esto protege de un programa que ya controla tu sesión de macOS. El bloqueo de la app oculta las ventanas, pero no cifra nada.
 

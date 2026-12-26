@@ -72,7 +72,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !isQuitting else { return .terminateCancel }
         let question = QuitQuestion(services)
         if let question, !services.lock.isContentHidden {
-            guard question.notice.runModal() else { return .terminateCancel }
+            guard services.question(question.notice) else {
+                services.updater?.quitWasCancelled()
+                return .terminateCancel
+            }
         }
         isQuitting = true
         let mustUnlock = question != nil && services.lock.isContentHidden
@@ -81,9 +84,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if mustUnlock, let question {
                 let agrees = await services.lock.unlock() ? await question.notice.present() : false
                 guard agrees else {
+                    services.updater?.quitWasCancelled()
                     isQuitting = false
                     return sender.reply(toApplicationShouldTerminate: false)
                 }
+            }
+            // Before anything closes, so that if it cannot begin the app is still there to say it (UPD-4).
+            guard services.updater?.willQuit() ?? true else {
+                isQuitting = false
+                return sender.reply(toApplicationShouldTerminate: false)
             }
             // A server that is far away may take seconds to stop a statement, and the windows have nothing in them any more.
             sender.hide(nil)

@@ -131,7 +131,7 @@ extension WindowTests {
         @Test func settings() async throws {
             let temporary = try TemporarySettings()
             let settings = temporary.settings
-            try await snapshot("settings-general", size: CGSize(width: 520, height: 420)) {
+            try await snapshot("settings-general", size: CGSize(width: 520, height: 540)) {
                 GeneralSettings(settings) { Toggle("Lock with Touch ID", isOn: .constant(false)) }
             }
             try await snapshot("settings-window", size: CGSize(width: 540, height: 480)) {

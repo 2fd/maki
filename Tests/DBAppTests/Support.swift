@@ -271,7 +271,8 @@ final class AppFixture {
     private let suite = "app-tests-\(UUID().uuidString)"
 
     /// - Parameter sessions: instead of the ones of `server`.
-    init(_ connections: [ConnectionConfig] = [], server: RemoteServer = RemoteServer(), sessions: (any SessionProviding)? = nil, isLocked: Bool = false, vaultError: VaultError? = nil, patience: Duration = .seconds(10)) async throws {
+    init(_ connections: [ConnectionConfig] = [], server: RemoteServer = RemoteServer(), sessions: (any SessionProviding)? = nil, isLocked: Bool = false, vaultError: VaultError? = nil, patience: Duration = .seconds(10),
+         updates: Updater.Surroundings? = nil, question: @escaping @MainActor (Notice) -> Bool = { _ in true }) async throws {
         let stored = InMemoryVaultBackend(), writer = ConnectionVault(backend: stored)
         let repository = ConnectionRepository(vault: writer) { _ in true }
         for connection in connections { try await repository.add(connection) }
@@ -284,11 +285,11 @@ final class AppFixture {
         let defaults = try #require(UserDefaults(suiteName: suite))
         services = AppServices(AppServices.Surroundings(
             vault: vault, sessions: sessions ?? server, closeTunnels: { journal.add("tunnels closed") }, authenticator: BiometricAuthenticator { WillingContext() },
-            folder: folder.url, defaults: defaults, commandLineTool: URL(filePath: "/nowhere/makisql"), patience: patience,
+            folder: folder.url, defaults: defaults, commandLineTool: URL(filePath: "/nowhere/makisql"), patience: patience, updates: updates,
             panels: AppServices.Panels(
                 lock: { AppLock(vault: $0, policies: $1, authenticator: $2, curtain: curtain, time: .system, focus: FocusKeeper(.nobody), workspace: NotificationCenter()) },
                 approvals: { ApprovalCoordinator(authenticator: $1, policies: $0, time: .system, presenter: presenter) },
-                saveLocation: panels, restoreFiles: panels, notice: { panels.read($0) })))
+                saveLocation: panels, restoreFiles: panels, notice: { panels.read($0) }, question: question)))
     }
 
     isolated deinit { UserDefaults.standard.removePersistentDomain(forName: suite) }

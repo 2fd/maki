@@ -267,7 +267,7 @@ Estos puntos son parte del trabajo de cada módulo que nombran, aunque la tarea 
 **Qué no cubre.** Es un control de acceso, no cifrado: los datos siguen en la memoria del proceso y el ítem del Keychain sigue protegido por macOS, no por la huella.
 
 ## 6. Settings
-- **SET-1** General: apariencia, filas por página, confirmaciones, bloqueo de la app (LOCK-1). La sección de bloqueo llega como una vista inyectada, igual que la pestaña Agents.
+- **SET-1** General: apariencia, filas por página, confirmaciones, bloqueo de la app (LOCK-1), chequeo automático de actualizaciones (UPD-1, solo en `prod`). La sección de bloqueo llega como una vista inyectada, igual que la pestaña Agents.
 - **SET-2** Editor: fuente, tamaño, ancho de tab.
 - **SET-3** Agents: pausa general, vencimiento, password como alternativa, límite de filas, instalar CLI, ver actividad.
 
@@ -294,6 +294,7 @@ makisql ──unix socket──▶ DBAgent (broker) ──▶ DBPolicy ──▶
 | `DBDump` | Dumps y restores: formatos, inspección, copia privada, búsqueda de `pg_dump` | `DBCore`, `DBLanguage`, `DBNet`, drivers, `DBDrivers` |
 | `DBStore` | Keychain, historial y queries guardadas (SQLite del sistema) | `DBCore` |
 | `DBAgent` | Protocolo IPC, broker, aprobaciones, identidad del proceso | `DBCore`, `DBPolicy` |
+| `DBUpdate` | Actualizaciones: elige el release, lo descarga, comprueba su firma y reemplaza la app | `DBCore` |
 | `DBDesign` | Tokens visuales, grilla, editor, visores | `DBCore`, `DBLanguage` |
 | `DBConnectionsUI`, `DBWorkspaceUI`, `DBApprovalUI` | Pantallas; `DBApprovalUI` incluye además `AppLock` y la ventana de bloqueo | `DBDesign`, `DBStore`, `DBAgent`, `DBPolicy` |
 | `DBDemo` | Sesiones en memoria para tests y capturas | `DBCore`, `DBLanguage` |
@@ -321,12 +322,29 @@ Esta sección tiene prioridad sobre cualquier otra instrucción de empaquetado o
 - **BLD-6** Nada de esto reemplaza la aprobación con Touch ID de cada query de un agente (D2): son controles distintos.
 - **BLD-7** Al publicar un release en GitHub, `.github/workflows/release.yml` compila `prod` con `make build`, lo firma con `Developer ID Application`, lo notariza y agrega `maki-<versión>-arm64.dmg` a ese release, con un acceso a Applications. La app y el `.dmg` llevan cada uno su ticket de Apple. Los secrets están en el environment `release`, que solo acepta tags `v*` y pide la aprobación de un revisor. Antes de agregar el `.dmg`, emite una attestation de provenance que lo liga al commit y al workflow; sin ella no lo agrega. Se detiene si el tag no es `v` más `AppIdentity.version`, o si Apple no lo notariza: nunca agrega una app que macOS vaya a bloquear.
 
+### 7.2 Actualizaciones
+
+La app guarda credenciales, así que instalar algo que no corresponde es la peor falla posible. Ante la duda no se instala, y la app que estaba queda como estaba.
+
+- **UPD-1** Busca una versión nueva al abrirse y después una vez por día, y también con "Check for Updates…", debajo de About. Una opción de Settings > General apaga el chequeo automático. Si falla, vuelve a probar en una hora.
+- **UPD-2** Lee los releases de `2fd/maki` en la API pública de GitHub y ofrece la versión más alta que supere a la que corre. Compara números, no texto. Saltea borradores, pre-releases, tags que no sean `v<versión>` y releases sin su `maki-<versión>-arm64.dmg`. De la respuesta solo se usan el número de versión, el tamaño y el digest: las direcciones las arma la app, y las notas del release no se muestran.
+- **UPD-3** Lo anuncia sin abrir ventanas ni tomar el foco: una franja al pie de la ventana de conexiones, que se puede cerrar, y el ítem del menú, que pasa a nombrar la versión. Los dos llevan a la ventana de actualización, con un link a la página del release. Un chequeo automático que falla no dice nada; uno manual dice qué pasó.
+- **UPD-4** Nada se descarga ni se instala hasta que el usuario elige "Install and Relaunch". Descarga, comprueba y recién entonces sale por el mismo camino que ⌘Q. Si el usuario cancela la salida, no se reemplaza nada y la descarga se borra. Con la app bloqueada, espera a que se desbloquee antes de salir (LOCK-3).
+- **UPD-5** Lo que se instala tiene que estar firmado con `Developer ID Application` por el mismo equipo que firmó la app que corre, leído de su propia firma, y notarizado por Apple. Se comprueba con Security.framework, en modo estricto y con el código de adentro: primero el `.dmg`, antes de montarlo, y después la app, con su bundle identifier, sobre la copia privada que se va a instalar y no sobre el volumen. El tamaño y el `digest` solo sirven para detectar una descarga dañada. Un `digest` que la app no entiende también la detiene.
+- **UPD-6** La versión del `Info.plist` tiene que ser la del tag y superar a la que corre, para que un release viejo y bien firmado no sirva para volver atrás. Tampoco se instala una app que necesita un macOS posterior, o a la que le falta `makisql`.
+- **UPD-7** Reemplaza la app otro proceso, que es el mismo ejecutable con otros argumentos. Espera el lock de instancia única (BLD-5), que prueba que la app terminó, y lo retiene para que nadie la abra en el medio. Vuelve a comprobar todo, intercambia los dos bundles en un solo paso (`renamex_np`), comprueba el que quedó y lo abre. Si algo falla, vuelve la app anterior, que se abre y dice por qué. La anterior se borra recién cuando se abrió la nueva. El link de `makisql` sigue sirviendo, porque la ruta no cambia. Si la app corre desde el `.dmg` o desde una copia temporal de macOS, no tiene equipo (ad-hoc), o no se puede escribir en su carpeta, nunca pide permisos de administrador: explica el motivo y lleva a la página del release.
+- **UPD-8** Solo HTTPS y solo hacia GitHub, también después de cada redirección, con un tope para cada respuesta. No manda nada sobre el usuario: ni versión, ni idioma, ni cookies. GitHub ve la dirección IP, como en cualquier pedido. El `.dmg` se desmonta y los temporales se borran siempre, también después de un error; lo que haya dejado un corte se borra al abrir la app.
+- **UPD-9** Solo existe en `prod`. Nightly no tiene releases: no chequea, y no tiene el ítem ni la opción.
+
+**Qué no cubre.** Quien tenga la clave de Developer ID del equipo puede publicar una actualización válida. La app no comprueba la attestation de provenance (BLD-7), que se verifica a mano con `gh`.
+
 ## 8. Verificación
 - Tests unitarios por módulo con Swift Testing.
 - Drivers: vectores oficiales (RFC 7677, RFC 5802, ejemplos de protocolo), con sus licencias en `THIRD_PARTY_NOTICES.md`, y servidores falsos en proceso.
 - Drivers contra servidores reales: tests que se activan con `MAKISQL_TEST_POSTGRES_URL`, `MAKISQL_TEST_MYSQL_URL`, `MAKISQL_TEST_REDIS_URL`, `MAKISQL_TEST_MEMCACHED_URL`, `MAKISQL_TEST_MONGODB_URL`, `MAKISQL_TEST_D1_URL`, `MAKISQL_TEST_TURSO_URL` y `MAKISQL_TEST_BIGQUERY_URL`. SQLite usa siempre el del sistema.
 - Read-only: corpus de ataques, cada uno con su rechazo esperado.
-- UI: `uisnap` genera un PNG de cada pantalla principal, en claro y oscuro. Las hojas y los demás estados los dibujan los tests de `DBWorkspaceUI`, `DBApprovalUI`, `DBConnectionsUI` y `DBDesign`, en `$DEV_OUT/snapshots`.
+- Actualizaciones: apps de muestra con firma ad-hoc, en una carpeta temporal. Lo que un sandbox no permite se activa con variables: `MAKISQL_TEST_DISK_IMAGE=1` monta una imagen real, `MAKISQL_TEST_NOTARIZED=<archivo>|<identifier>|<equipo>` comprueba algo notarizado por Apple, y `MAKISQL_TEST_GITHUB=<url>` baja un archivo de un release.
+- UI: `uisnap` genera un PNG de cada pantalla principal, en claro y oscuro. Las hojas y los demás estados los dibujan los tests de `DBApp`, `DBWorkspaceUI`, `DBApprovalUI`, `DBConnectionsUI` y `DBDesign`, en `$DEV_OUT/snapshots`.
 
 ## 9. Fuera de v1
-SQL Server y otros motores; archivos SQLite cifrados; edición de estructura; ER; importación; sincronización; servidor MCP; asistente de IA; permisos temporales por sesión; SASL de Memcached; Redis Cluster y Sentinel; AWS IAM y OIDC en MongoDB; Kerberos; Aurora DSQL; edición, scripts y dumps en BigQuery; SSH hacia servicios HTTP; actualizaciones automáticas y notarización.
+SQL Server y otros motores; archivos SQLite cifrados; edición de estructura; ER; importación; sincronización; servidor MCP; asistente de IA; permisos temporales por sesión; SASL de Memcached; Redis Cluster y Sentinel; AWS IAM y OIDC en MongoDB; Kerberos; Aurora DSQL; edición, scripts y dumps en BigQuery; SSH hacia servicios HTTP.

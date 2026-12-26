@@ -26,6 +26,8 @@ final class AppServices {
         var commandLineTool: URL
         /// How long quitting waits for a server to say that it stopped. MySQL may take longer to undo a change, but by then it knows.
         var patience = Duration.seconds(5)
+        /// `nil` when this channel has none (UPD-9).
+        var updates: Updater.Surroundings?
         var panels = Panels()
     }
 
@@ -37,6 +39,8 @@ final class AppServices {
         var restoreFiles: any RestoreFileChooser = OpenPanel()
         /// Says something that cannot wait until the user looks for it.
         var notice: @MainActor (Notice) async -> Bool = { await $0.present() }
+        /// Asks before quitting. It blocks, as macOS wants there.
+        var question: @MainActor (Notice) -> Bool = { $0.runModal() }
     }
 
     let settings: AppSettings
@@ -50,6 +54,8 @@ final class AppServices {
     let windows: Windows
     let pasteRouter: PasteRouter
     let approvedRequests: ApprovedRequests
+    let updater: Updater?
+    let question: @MainActor (Notice) -> Bool
     /// Agents that wait for an answer of the user now.
     private(set) var waitingRequests = 0
     /// The last of them has an answer, or left.
@@ -124,6 +130,8 @@ final class AppServices {
         closeTunnels = surroundings.closeTunnels
         patience = surroundings.patience
         notice = surroundings.panels.notice
+        question = surroundings.panels.question
+        updater = surroundings.updates.map { Updater($0, settings: settings, lock: lock) { windows.show(.updates) } }
         agents = AgentService(broker: broker, socketPath: surroundings.folder.appending(path: "agent.sock").path(percentEncoded: false))
         agentSettings = AgentSettingsModel(store: policies, tool: CommandLineTool(executable: surroundings.commandLineTool))
         activity = AgentActivityModel(history: history, sink: audit, running: approvedRequests)
@@ -145,6 +153,7 @@ final class AppServices {
         await lock.start()
         // After a refusal, reading the vault again would open another dialog of the Keychain on top of the lock window.
         if lock.problem == nil { await policies.load() }
+        updater?.start()
     }
 
     /// Ends everything in order: no more requests, then the sessions, then their tunnels.
@@ -152,6 +161,7 @@ final class AppServices {
         // The sessions have a limit of their own. This one is for whatever does not respect it.
         let limit = patience + .seconds(1)
         async let requests: Void = agents.stop(within: limit)
+        async let updates: Void = wait(atMost: limit) { [updater] in await updater?.stop() }
         let closed = workspaces.closeAll()
         await wait(atMost: limit) { [sessions] in
             await sessions.closeAll()
@@ -159,6 +169,7 @@ final class AppServices {
             for workspace in closed { await workspace.finishTransfers() }
         }
         await requests
+        await updates
         // They also carry the requests to stop what was running.
         closeTunnels()
     }

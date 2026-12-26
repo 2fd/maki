@@ -24,7 +24,10 @@ struct MakiApp: App {
         .commands { AppCommands(services: services) }
 
         Window("Connections", id: Windows.connectionsScene) {
-            ConnectionsView(services.connections)
+            VStack(spacing: 0) {
+                ConnectionsView(services.connections)
+                if let updater = services.updater { UpdateBanner(updater: updater) }
+            }
                 .focusedSceneValue(\.connections, services.connections)
                 .window(.connections, in: services.windows)
         }
@@ -42,6 +45,14 @@ struct MakiApp: App {
         .defaultSize(width: 980, height: 560)
         .windowResizability(.contentMinSize)
         .hasOnlyIcons()
+        .opensOnRequest()
+        .commandsRemoved()
+
+        Window("Software Update", id: Windows.updatesScene) {
+            if let updater = services.updater { UpdateView(updater: updater).window(.updates, in: services.windows) }
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
         .opensOnRequest()
         .commandsRemoved()
 

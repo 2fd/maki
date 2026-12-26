@@ -19,12 +19,13 @@ let modules: [(name: String, dependencies: [String])] = [
     ("DBDump", ["DBCore", "DBLanguage", "DBNet", "DBPostgres", "DBMySQL", "DBRedis", "DBMongo", "DBSQLite", "DBRemoteSQLite", "DBDrivers"]),
     ("DBStore", ["DBCore"]),
     ("DBAgent", ["DBCore", "DBLanguage", "DBPolicy"]),
+    ("DBUpdate", ["DBCore"]),
     ("DBDemo", ["DBCore", "DBLanguage"]),
     ("DBDesign", ["DBCore", "DBLanguage"]),
     ("DBConnectionsUI", ["DBCore", "DBStore", "DBDesign"]),
     ("DBWorkspaceUI", ["DBCore", "DBLanguage", "DBPolicy", "DBStore", "DBDesign"]),
     ("DBApprovalUI", ["DBCore", "DBLanguage", "DBPolicy", "DBStore", "DBAgent", "DBDesign"]),
-    ("DBApp", ["DBCore", "DBDrivers", "DBDump", "DBStore", "DBAgent", "DBDesign", "DBConnectionsUI", "DBWorkspaceUI", "DBApprovalUI"]),
+    ("DBApp", ["DBCore", "DBDrivers", "DBDump", "DBStore", "DBAgent", "DBUpdate", "DBDesign", "DBConnectionsUI", "DBWorkspaceUI", "DBApprovalUI"]),
 ]
 
 /// In C: only what Swift cannot call. Their headers and module map are in `include`.

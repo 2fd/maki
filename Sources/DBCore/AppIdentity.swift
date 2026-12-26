@@ -18,6 +18,8 @@ public enum AppIdentity {
     public static let cliName = "makisql"
     #endif
     public static let version = "0.1.0"
+    /// On GitHub. Its releases have the updates (UPD-1).
+    public static let repository = "2fd/maki"
 
     /// `~/Library/Application Support/<bundle identifier>`
     public static var supportDirectory: URL {

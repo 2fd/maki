@@ -19,6 +19,7 @@ public final class AppSettings {
         var rowsPerPage = 500
         var confirmsDiscardingChanges = true
         var confirmsStoppingQueries = true
+        var checksForUpdates = true
         var editorFontName: String?
         var editorFontSize = 13.0
         var tabWidth = 4
@@ -34,6 +35,7 @@ public final class AppSettings {
         if let rows = defaults.object(forKey: "rowsPerPage") as? Int { values.rowsPerPage = rows.clamped(to: Self.rowsPerPageRange) }
         if let confirms = defaults.object(forKey: "confirmsDiscardingChanges") as? Bool { values.confirmsDiscardingChanges = confirms }
         if let confirms = defaults.object(forKey: "confirmsStoppingQueries") as? Bool { values.confirmsStoppingQueries = confirms }
+        if let checks = defaults.object(forKey: "checksForUpdates") as? Bool { values.checksForUpdates = checks }
         values.editorFontName = defaults.string(forKey: "editorFontName")
         if let size = defaults.object(forKey: "editorFontSize") as? Double, size.isFinite {
             values.editorFontSize = size.clamped(to: Self.editorFontSizeRange)
@@ -64,6 +66,11 @@ public final class AppSettings {
     public var confirmsStoppingQueries: Bool {
         get { values.confirmsStoppingQueries }
         set { set(\.confirmsStoppingQueries, to: newValue, key: "confirmsStoppingQueries", stored: newValue) }
+    }
+    /// Once a day, without being asked (UPD-1).
+    public var checksForUpdates: Bool {
+        get { values.checksForUpdates }
+        set { set(\.checksForUpdates, to: newValue, key: "checksForUpdates", stored: newValue) }
     }
 
     // MARK: Editor

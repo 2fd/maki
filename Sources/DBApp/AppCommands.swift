@@ -12,7 +12,7 @@ struct AppCommands: Commands {
 
     var body: some Commands {
         let _ = services.windows.connect(openWindow, openSettings)
-        CommandGroup(replacing: .appInfo) { AboutItem(services: services) }
+        CommandGroup(replacing: .appInfo) { AboutItem(services: services); UpdateItem(services: services) }
         CommandGroup(replacing: .appSettings) { AppItems(services: services) }
         CommandGroup(replacing: .newItem) { NewItems(services: services) }
         SidebarCommands()

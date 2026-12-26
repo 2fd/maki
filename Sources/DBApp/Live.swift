@@ -12,6 +12,7 @@ extension AppServices {
         return AppServices(Surroundings(
             vault: KeychainVaultBackend(), sessions: sessions, closeTunnels: sessions.closeTunnels, authenticator: BiometricAuthenticator(),
             folder: AppIdentity.supportDirectory, defaults: .standard,
-            commandLineTool: Bundle.main.bundleURL.appending(path: "Contents/Helpers/\(AppIdentity.cliName)", directoryHint: .notDirectory)))
+            commandLineTool: Bundle.main.bundleURL.appending(path: "Contents/Helpers/\(AppIdentity.cliName)", directoryHint: .notDirectory),
+            updates: .live()))
     }
 }

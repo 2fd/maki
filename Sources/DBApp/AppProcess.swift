@@ -6,6 +6,8 @@ import SwiftUI
 public enum AppProcess {
     @MainActor
     public static func run() {
+        // Before the lock: this process waits for it.
+        if let update = UpdateHelper.request(in: CommandLine.arguments) { UpdateHelper.run(update) }
         // First of all: a second process must not read the vault, which it could later write with old contents (BLD-5).
         switch InstanceLock.claim(in: AppIdentity.supportDirectory) {
         case .claimed: break

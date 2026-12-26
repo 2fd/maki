@@ -15,7 +15,7 @@ import Testing
         let settings = AppSettings(defaults: defaults)
         #expect(settings.appearance == .system)
         #expect(settings.rowsPerPage == 500)
-        #expect(settings.confirmsDiscardingChanges && settings.confirmsStoppingQueries)
+        #expect(settings.confirmsDiscardingChanges && settings.confirmsStoppingQueries && settings.checksForUpdates)
         #expect(settings.editorFontName == nil && settings.editorFontSize == 13 && settings.tabWidth == 4)
     }
 
@@ -25,11 +25,12 @@ import Testing
         settings.rowsPerPage = 200
         settings.confirmsDiscardingChanges = false
         settings.confirmsStoppingQueries = false
+        settings.checksForUpdates = false
         settings.editorFontName = "Menlo"
         settings.editorFontSize = 15.5
         settings.tabWidth = 2
         let reopened = AppSettings(defaults: defaults)
-        #expect(reopened.appearance == .dark && reopened.rowsPerPage == 200 && !reopened.confirmsDiscardingChanges && !reopened.confirmsStoppingQueries)
+        #expect(reopened.appearance == .dark && reopened.rowsPerPage == 200 && !reopened.confirmsDiscardingChanges && !reopened.confirmsStoppingQueries && !reopened.checksForUpdates)
         #expect(reopened.editorFontName == "Menlo" && reopened.editorFontSize == 15.5 && reopened.tabWidth == 2)
         reopened.editorFontName = nil
         #expect(AppSettings(defaults: defaults).editorFontName == nil)

@@ -1,4 +1,5 @@
 import AppKit
+import DBCore
 import DBDesign
 import DBStore
 import SwiftUI
@@ -32,6 +33,15 @@ public struct GeneralSettings<Lock: View>: View {
                 Toggle("Before closing something while its query runs", isOn: $settings.confirmsStoppingQueries)
             }
             Section("Lock") { lock }
+            // Nightly has no releases (UPD-9).
+            if AppIdentity.channel == .prod {
+                Section("Updates") {
+                    Toggle(isOn: $settings.checksForUpdates) {
+                        Text("Check for updates automatically")
+                        Text("Asks GitHub once a day, without data about you or your connections. Nothing is installed until you choose it.")
+                    }
+                }
+            }
         }
         .formStyle(.grouped)
     }
