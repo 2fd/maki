@@ -6,7 +6,7 @@ import Testing
 @testable import DBDump
 
 private func url(_ variable: String) -> String? { ProcessInfo.processInfo.environment[variable].flatMap { $0.isEmpty ? nil : $0 } }
-private let postgresURL = url("DBQ_TEST_POSTGRES_URL"), mySQLURL = url("DBQ_TEST_MYSQL_URL"), mongoURL = url("DBQ_TEST_MONGODB_URL"), redisURL = url("DBQ_TEST_REDIS_URL")
+private let postgresURL = url("MAKISQL_TEST_POSTGRES_URL"), mySQLURL = url("MAKISQL_TEST_MYSQL_URL"), mongoURL = url("MAKISQL_TEST_MONGODB_URL"), redisURL = url("MAKISQL_TEST_REDIS_URL")
 
 /// The whole way with real servers: a small database with difficult values goes to a file and comes back in another place, where it has to be the same.
 ///
@@ -89,7 +89,7 @@ private let postgresURL = url("DBQ_TEST_POSTGRES_URL"), mySQLURL = url("DBQ_TEST
         "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY indexname",
     ]
 
-    @Test(.enabled(if: postgresURL != nil, "Set DBQ_TEST_POSTGRES_URL to run it."), arguments: [DumpFormat.postgresCustom, .sql])
+    @Test(.enabled(if: postgresURL != nil, "Set MAKISQL_TEST_POSTGRES_URL to run it."), arguments: [DumpFormat.postgresCustom, .sql])
     func postgreSQL(format: DumpFormat) async throws {
         let main = try config(postgresURL)
         #expect(await service.availability(of: format, for: main) == .available)
@@ -137,7 +137,7 @@ private let postgresURL = url("DBQ_TEST_POSTGRES_URL"), mySQLURL = url("DBQ_TEST
         CREATE PROCEDURE p() BEGIN SELECT 'b;;'; END
         """#
 
-    @Test(.enabled(if: mySQLURL != nil, "Set DBQ_TEST_MYSQL_URL to run it.")) func mySQL() async throws {
+    @Test(.enabled(if: mySQLURL != nil, "Set MAKISQL_TEST_MYSQL_URL to run it.")) func mySQL() async throws {
         let main = try config(mySQLURL)
         var source = main, target = main
         (source.database, target.database) = ("\(name)_a", "\(name)_b")
@@ -182,7 +182,7 @@ private let postgresURL = url("DBQ_TEST_POSTGRES_URL"), mySQLURL = url("DBQ_TEST
         "db.runCommand({create: 'events', capped: true, size: 4096})", "db.events.insertOne({_id: 1})",
     ]
 
-    @Test(.enabled(if: mongoURL != nil, "Set DBQ_TEST_MONGODB_URL to run it.")) func mongoDB() async throws {
+    @Test(.enabled(if: mongoURL != nil, "Set MAKISQL_TEST_MONGODB_URL to run it.")) func mongoDB() async throws {
         let main = try config(mongoURL)
         var source = main
         // The user is still in the database of the connection.
@@ -218,7 +218,7 @@ private let postgresURL = url("DBQ_TEST_POSTGRES_URL"), mySQLURL = url("DBQ_TEST
 
     // MARK: Redis
 
-    @Test(.enabled(if: redisURL != nil, "Set DBQ_TEST_REDIS_URL to run it.")) func redis() async throws {
+    @Test(.enabled(if: redisURL != nil, "Set MAKISQL_TEST_REDIS_URL to run it.")) func redis() async throws {
         let config = try config(redisURL), names = ["s", "h", "l", "set", "z", "x"], copy = "\(name)_copy"
         let outcome: Result<Void, any Error>
         do {

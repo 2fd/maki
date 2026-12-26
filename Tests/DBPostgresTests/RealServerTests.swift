@@ -3,9 +3,9 @@ import DBCore
 import Foundation
 import Testing
 
-/// Runs against the server of `DBQ_TEST_POSTGRES_URL`, for example `postgres://user:password@localhost/scratch`. The user must be
+/// Runs against the server of `MAKISQL_TEST_POSTGRES_URL`, for example `postgres://user:password@localhost/scratch`. The user must be
 /// able to create a schema; everything the tests make is inside one with a unique name, dropped at the end.
-@Suite(.serialized, .enabled(if: RealServer.url != nil, "DBQ_TEST_POSTGRES_URL is not set"))
+@Suite(.serialized, .enabled(if: RealServer.url != nil, "MAKISQL_TEST_POSTGRES_URL is not set"))
 struct RealServerTests {
     @Test func connectsAndIdentifiesTheServer() async throws {
         let session = try await RealServer.connect()
@@ -257,10 +257,10 @@ struct RealServerTests {
 }
 
 enum RealServer {
-    static let url = ProcessInfo.processInfo.environment["DBQ_TEST_POSTGRES_URL"].flatMap { $0.isEmpty ? nil : $0 }
+    static let url = ProcessInfo.processInfo.environment["MAKISQL_TEST_POSTGRES_URL"].flatMap { $0.isEmpty ? nil : $0 }
 
     static func connect(_ purpose: SessionPurpose = .interactive(readOnly: false), _ change: (inout ConnectionConfig) -> Void = { _ in }) async throws -> PostgresSession {
-        guard let url else { throw TestFailure("DBQ_TEST_POSTGRES_URL is not set") }
+        guard let url else { throw TestFailure("MAKISQL_TEST_POSTGRES_URL is not set") }
         var config = try ConnectionStringParser.parse(url).config
         change(&config)
         return try await PostgresSession.connect(config: config, purpose: purpose, endpoint: try #require(config.primaryHost), tlsServerName: config.primaryHost?.host ?? "",

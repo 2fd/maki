@@ -3,10 +3,10 @@ import DBMemcached
 import Foundation
 import Testing
 
-private let serverURL = ProcessInfo.processInfo.environment["DBQ_TEST_MEMCACHED_URL"]
+private let serverURL = ProcessInfo.processInfo.environment["MAKISQL_TEST_MEMCACHED_URL"]
 
-/// Runs against `DBQ_TEST_MEMCACHED_URL`. Only touches keys with its own random prefix, and deletes them.
-@Suite(.enabled(if: serverURL != nil, "DBQ_TEST_MEMCACHED_URL is not set"), .timeLimit(.minutes(1))) struct RealServerTests {
+/// Runs against `MAKISQL_TEST_MEMCACHED_URL`. Only touches keys with its own random prefix, and deletes them.
+@Suite(.enabled(if: serverURL != nil, "MAKISQL_TEST_MEMCACHED_URL is not set"), .timeLimit(.minutes(1))) struct RealServerTests {
     private func open(_ purpose: SessionPurpose = .interactive(readOnly: false)) async throws -> MemcachedSession {
         let config = try ConnectionStringParser.parse(try #require(serverURL)).config
         return try await MemcachedSession.connect(config: config, purpose: purpose, endpoint: try #require(config.primaryHost), tlsServerName: config.primaryHost?.host ?? "",

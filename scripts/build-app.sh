@@ -26,8 +26,8 @@ for arg in "$@"; do
 done
 # Must match AppIdentity; checked against the built CLI below.
 case "$CHANNEL" in
-  prod)    NAME="Maki";         BUNDLE_ID="dev.frami.maki";         CLI="dbq" ;;
-  nightly) NAME="Maki Nightly"; BUNDLE_ID="dev.frami.maki.nightly"; CLI="dbq-nightly" ;;
+  prod)    NAME="Maki";         BUNDLE_ID="dev.frami.maki";         CLI="makisql" ;;
+  nightly) NAME="Maki Nightly"; BUNDLE_ID="dev.frami.maki.nightly"; CLI="makisql-nightly" ;;
   *) usage ;;
 esac
 VERSION="$(sed -n 's/.*static let version = "\(.*\)"/\1/p' Sources/DBCore/AppIdentity.swift)"
@@ -46,22 +46,22 @@ fi
 echo "Building $NAME $VERSION ($COMMIT)"
 case "${BUILDER:-swiftpm}" in
   swiftpm)
-    export DBQ_CHANNEL="$CHANNEL"; build=(-c release --scratch-path ".build/app-$CHANNEL")
-    swift build "${build[@]}" --product Maki; swift build "${build[@]}" --product dbq
+    export MAKISQL_CHANNEL="$CHANNEL"; build=(-c release --scratch-path ".build/app-$CHANNEL")
+    swift build "${build[@]}" --product Maki; swift build "${build[@]}" --product makisql
     BIN="$(swift build "${build[@]}" --show-bin-path)" ;;
   swiftc)
     export DEV_CONFIG=release DEV_CHANNEL="$CHANNEL" DEV_OUT="${DEV_OUT:-.build/app-swiftc}"
-    scripts/dev.sh build Maki dbq
+    scripts/dev.sh build Maki makisql
     BIN="$DEV_OUT/release"; [[ "$CHANNEL" = prod ]] || BIN="$BIN-$CHANNEL" ;;
   *) usage ;;
 esac
-[[ "$("$BIN/dbq" --version)" == "$CLI $VERSION"* ]] || fail "the built CLI does not belong to the $CHANNEL channel"
+[[ "$("$BIN/makisql" --version)" == "$CLI $VERSION"* ]] || fail "the built CLI does not belong to the $CHANNEL channel"
 
 APP="dist/$CHANNEL/$NAME.app"
 ICON="Resources/AppIcon-$CHANNEL.icns"; [[ -f "$ICON" ]] || fail "missing $ICON"
 rm -rf "$APP"; mkdir -p "$APP/Contents/"{MacOS,Helpers,Resources}
 cp "$BIN/Maki" "$APP/Contents/MacOS/Maki"
-cp "$BIN/dbq" "$APP/Contents/Helpers/$CLI"
+cp "$BIN/makisql" "$APP/Contents/Helpers/$CLI"
 cp "$ICON" "$APP/Contents/Resources/AppIcon.icns"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -102,7 +102,7 @@ sign() { # path identifier
 }
 if [[ $ADHOC -eq 0 ]]; then
   # A throwaway signature is the reliable way to read the team of whichever identity was chosen.
-  probe="$(mktemp -d)/probe"; cp "$BIN/dbq" "$probe"
+  probe="$(mktemp -d)/probe"; cp "$BIN/makisql" "$probe"
   codesign --force --timestamp=none --sign "$IDENTITY" "$probe" 2>/dev/null || fail "cannot sign with $IDENTITY"
   info="$(codesign -dvv "$probe" 2>&1)"; rm -r "$(dirname "$probe")"
   TEAM="$(sed -n 's/^TeamIdentifier=//p' <<<"$info")"

@@ -33,16 +33,16 @@ struct PeerTests {
 
     @Test func theChainGoesFromTheToolToTheApp() {
         let identity = PeerInspector(processes: FakeTable(processes: [
-            100: FakeProcess(parent: 90, path: "/Applications/Maki.app/Contents/Helpers/dbq"),
+            100: FakeProcess(parent: 90, path: "/Applications/Maki.app/Contents/Helpers/makisql"),
             90: FakeProcess(parent: 80, path: "/bin/zsh", arguments: ["-zsh"]),
             80: FakeProcess(parent: 70, path: "/Users/me/.local/share/claude/versions/2.1.0", arguments: ["claude"]),
             70: FakeProcess(parent: 60, path: "/bin/zsh", arguments: ["-zsh"]),
             60: FakeProcess(parent: 50, path: "/usr/bin/login", arguments: ["login"]),
             50: FakeProcess(parent: 1, path: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"),
         ])).identity(of: 100)
-        #expect(identity.chain.map(\.name) == ["dbq", "zsh", "claude (2.1.0)", "zsh", "Terminal"])
+        #expect(identity.chain.map(\.name) == ["makisql", "zsh", "claude (2.1.0)", "zsh", "Terminal"])
         #expect(identity.chain.map(\.pid) == [100, 90, 80, 70, 50])
-        #expect(identity.chain[0].path == "/Applications/Maki.app/Contents/Helpers/dbq")
+        #expect(identity.chain[0].path == "/Applications/Maki.app/Contents/Helpers/makisql")
         #expect(identity.workingDirectory == "/work")
     }
 

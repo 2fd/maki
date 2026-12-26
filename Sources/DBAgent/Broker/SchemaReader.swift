@@ -1,6 +1,6 @@
 import DBCore
 
-/// `dbq schema`: introspection only, as plain grids.
+/// `makisql schema`: introspection only, as plain grids.
 enum SchemaReader {
     private static let maximumDatabases = 50
 

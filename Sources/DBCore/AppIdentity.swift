@@ -10,12 +10,12 @@ public enum AppIdentity {
     public static let channel = Channel.nightly
     public static let appName = "Maki Nightly"
     public static let bundleIdentifier = "dev.frami.maki.nightly"
-    public static let cliName = "dbq-nightly"
+    public static let cliName = "makisql-nightly"
     #else
     public static let channel = Channel.prod
     public static let appName = "Maki"
     public static let bundleIdentifier = "dev.frami.maki"
-    public static let cliName = "dbq"
+    public static let cliName = "makisql"
     #endif
     public static let version = "0.1.0"
 

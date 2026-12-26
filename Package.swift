@@ -32,14 +32,14 @@ let shims = ["CSQLiteShim"]
 
 let executables: [(name: String, dependencies: [String])] = [
     ("Maki", ["DBApp"]),
-    ("dbq", ["DBCore", "DBAgent"]),
+    ("makisql", ["DBCore", "DBAgent"]),
     ("uisnap", ["DBCore", "DBLanguage", "DBPolicy", "DBStore", "DBAgent", "DBDemo", "DBDesign",
                 "DBConnectionsUI", "DBWorkspaceUI", "DBApprovalUI"]),
 ]
 
-// DBQ_CHANNEL=nightly builds the nightly app (see AppIdentity). Only DBCore depends on the channel.
-let channel = Context.environment["DBQ_CHANNEL"] ?? "prod"
-precondition(["prod", "nightly"].contains(channel), "DBQ_CHANNEL must be prod or nightly")
+// MAKISQL_CHANNEL=nightly builds the nightly app (see AppIdentity). Only DBCore depends on the channel.
+let channel = Context.environment["MAKISQL_CHANNEL"] ?? "prod"
+precondition(["prod", "nightly"].contains(channel), "MAKISQL_CHANNEL must be prod or nightly")
 let channelSettings: [SwiftSetting] = channel == "nightly" ? [.define("NIGHTLY")] : []
 
 func dependencies(_ names: [String]) -> [Target.Dependency] { names.map { .byName(name: $0) } }

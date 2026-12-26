@@ -9,11 +9,11 @@ struct CommandLineToolTests {
     private let folder: TemporaryFolder
     private let tool: CommandLineTool
     private var bin: URL { folder.url.appending(path: "bin", directoryHint: .isDirectory) }
-    private var link: URL { bin.appending(path: "dbq", directoryHint: .notDirectory) }
+    private var link: URL { bin.appending(path: "makisql", directoryHint: .notDirectory) }
 
     init() throws {
         folder = try TemporaryFolder()
-        tool = CommandLineTool(executable: folder.url.appending(path: "Applications/Maki.app/Contents/Helpers/dbq"), name: "dbq")
+        tool = CommandLineTool(executable: folder.url.appending(path: "Applications/Maki.app/Contents/Helpers/makisql"), name: "makisql")
         try makeFile(at: tool.executable, "#!/bin/sh", isExecutable: true)
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
     }
@@ -51,7 +51,7 @@ struct CommandLineToolTests {
         try FileManager.default.createDirectory(at: link, withIntermediateDirectories: false)
         try check("a folder")
         try FileManager.default.removeItem(at: link)
-        for target in ["/usr/bin/true", "/Applications/Other.app/Contents/Helpers/dbq", "/Applications/Maki.app/Contents/Helpers/other", "../elsewhere/dbq", "/gone"] {
+        for target in ["/usr/bin/true", "/Applications/Other.app/Contents/Helpers/makisql", "/Applications/Maki.app/Contents/Helpers/other", "../elsewhere/makisql", "/gone"] {
             try makeLink(to: target)
             try check("a link to \(target)")
             #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path()) == target)
@@ -60,7 +60,7 @@ struct CommandLineToolTests {
     }
 
     @Test func aLinkToAnotherCopyOfTheAppIsUpdated() throws {
-        try makeLink(to: "/Users/ada/Downloads/Maki.app/Contents/Helpers/dbq")
+        try makeLink(to: "/Users/ada/Downloads/Maki.app/Contents/Helpers/makisql")
         #expect(tool.status(in: bin) == .outdated)
         try tool.install(in: bin)
         #expect(tool.status(in: bin) == .installed)
@@ -70,9 +70,9 @@ struct CommandLineToolTests {
         try #require(chmod(bin.path(), 0o555) == 0)
         defer { chmod(bin.path(), 0o755) }
         #expect(throws: CommandLineToolError.notWritable(bin.path())) { try tool.install(in: bin) }
-        let moved = CommandLineTool(executable: URL(filePath: "/private/var/folders/x/AppTranslocation/1/d/Maki.app/Contents/Helpers/dbq"), name: "dbq")
+        let moved = CommandLineTool(executable: URL(filePath: "/private/var/folders/x/AppTranslocation/1/d/Maki.app/Contents/Helpers/makisql"), name: "makisql")
         #expect(throws: CommandLineToolError.appNotInstalled) { try moved.install(in: bin) }
-        let missing = CommandLineTool(executable: folder.url.appending(path: "Nothing.app/Contents/Helpers/dbq"), name: "dbq")
+        let missing = CommandLineTool(executable: folder.url.appending(path: "Nothing.app/Contents/Helpers/makisql"), name: "makisql")
         #expect(throws: CommandLineToolError.self) { try missing.install(in: folder.url) }
     }
 

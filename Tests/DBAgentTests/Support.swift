@@ -29,7 +29,7 @@ func connectedPair() -> (Int32, Int32) {
 }
 
 struct StubInspector: PeerInspecting {
-    static let peer = PeerIdentity(chain: [PeerProcess(pid: 10, name: "dbq", path: "/usr/local/bin/dbq"), PeerProcess(pid: 9, name: "claude")], workingDirectory: "/work")
+    static let peer = PeerIdentity(chain: [PeerProcess(pid: 10, name: "makisql", path: "/usr/local/bin/makisql"), PeerProcess(pid: 9, name: "claude")], workingDirectory: "/work")
     var identity: PeerIdentity? = Self.peer
     /// `nil` has no limit of its own, because all the clients of a test come from one process.
     var process: @Sendable () -> Int32? = { nil }

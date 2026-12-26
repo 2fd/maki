@@ -23,5 +23,5 @@ DBWorkspaceUI|lib|DBCore DBLanguage DBPolicy DBStore DBDesign
 DBApprovalUI|lib|DBCore DBLanguage DBPolicy DBStore DBAgent DBDesign
 DBApp|lib|DBCore DBDrivers DBDump DBStore DBAgent DBDesign DBConnectionsUI DBWorkspaceUI DBApprovalUI
 Maki|exe|DBApp
-dbq|exe|DBCore DBAgent
+makisql|exe|DBCore DBAgent
 uisnap|exe|DBCore DBLanguage DBPolicy DBStore DBAgent DBDemo DBDesign DBConnectionsUI DBWorkspaceUI DBApprovalUI

@@ -3,11 +3,11 @@ import Foundation
 import Testing
 @testable import DBMySQL
 
-private let serverURL = ProcessInfo.processInfo.environment["DBQ_TEST_MYSQL_URL"].flatMap { $0.isEmpty ? nil : $0 }
+private let serverURL = ProcessInfo.processInfo.environment["MAKISQL_TEST_MYSQL_URL"].flatMap { $0.isEmpty ? nil : $0 }
 
-/// Runs against the server in `DBQ_TEST_MYSQL_URL`, which needs a database where the user may create tables and procedures.
+/// Runs against the server in `MAKISQL_TEST_MYSQL_URL`, which needs a database where the user may create tables and procedures.
 /// Every object has a random name and is dropped at the end.
-@Suite("MySQL: real server", .enabled(if: serverURL != nil, "Set DBQ_TEST_MYSQL_URL to run these tests."), .serialized, .timeLimit(.minutes(1)))
+@Suite("MySQL: real server", .enabled(if: serverURL != nil, "Set MAKISQL_TEST_MYSQL_URL to run these tests."), .serialized, .timeLimit(.minutes(1)))
 struct RealServerTests {
     private let config: ConnectionConfig
     private let name = "dbq_test_" + String(UInt64.random(in: 0...UInt64.max), radix: 36)

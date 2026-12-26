@@ -17,7 +17,7 @@ struct SkillSettingsTests {
         home = try TemporaryFolder()
         let store = AgentPolicyStore(vault: ConnectionVault(backend: InMemoryVaultBackend()), authenticator: FakeDevice().authenticator())
         let defaults = try #require(UserDefaults(suiteName: "approval-ui-\(UUID().uuidString)"))
-        model = AgentSettingsModel(store: store, tool: CommandLineTool(executable: URL(filePath: "/nothing/dbq")), home: home.url, otherFolders: [], defaults: defaults)
+        model = AgentSettingsModel(store: store, tool: CommandLineTool(executable: URL(filePath: "/nothing/makisql")), home: home.url, otherFolders: [], defaults: defaults)
     }
 
     @Test func installsAndRemoves() throws {

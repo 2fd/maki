@@ -3,7 +3,7 @@ import DBCore
 import Foundation
 import RegexBuilder
 
-/// The skill that teaches agents to use the tool (CLI-8). `skills/dbq/SKILL.md` is the only place where it is written: `dbq guide` prints
+/// The skill that teaches agents to use the tool (CLI-8). `skills/makisql/SKILL.md` is the only place where it is written: `makisql guide` prints
 /// the same text without its front matter, for agents that do not have the skill.
 enum AgentSkill {
     static let name = AppIdentity.cliName
@@ -16,9 +16,9 @@ enum AgentSkill {
 
     /// Each name of a channel becomes the one of the other, so a sentence about both is right in both.
     private static func swappingChannels(in text: String) -> String {
-        text.replacing(/\b(?<name>dbq|Maki|dev\.frami\.maki)(?<suffix>-nightly| Nightly|\.nightly)?\b/) { match in
+        text.replacing(/\b(?<name>makisql|Maki|dev\.frami\.maki)(?<suffix>-nightly| Nightly|\.nightly)?\b/) { match in
             guard match.output.suffix == nil else { return String(match.output.name) }
-            return match.output.name + (match.output.name == "dbq" ? "-nightly" : match.output.name == "Maki" ? " Nightly" : ".nightly")
+            return match.output.name + (match.output.name == "makisql" ? "-nightly" : match.output.name == "Maki" ? " Nightly" : ".nightly")
         }
     }
 }

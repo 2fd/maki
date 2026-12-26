@@ -165,7 +165,7 @@ struct SkillFolder {
         guard unlinkat(folder, Self.name, 0) == 0 || errno == ENOENT else { throw Self.failure(errno, entry) }
     }
 
-    /// Relative, for example `../../.agents/skills/dbq`, so it still works when the home folder moves. The system follows it from the real
+    /// Relative, for example `../../.agents/skills/makisql`, so it still works when the home folder moves. The system follows it from the real
     /// place of this folder, which is another one when a part of the path is a link.
     private func destination(_ target: SkillFolder?, _ usual: String) -> String {
         let start = (target == nil ? path : owner.path ?? path).split(separator: "/"), end = (target?.owner.path ?? usual).split(separator: "/")

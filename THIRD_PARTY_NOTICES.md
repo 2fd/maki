@@ -1,6 +1,6 @@
 # Third-party notices
 
-The app and `dbq` have no third-party code. Some tests, which are not part of either, use byte sequences published by other projects to check the protocols against something that this code did not produce. These are their notices.
+The app and `makisql` have no third-party code. Some tests, which are not part of either, use byte sequences published by other projects to check the protocols against something that this code did not produce. These are their notices.
 
 ## memcached
 

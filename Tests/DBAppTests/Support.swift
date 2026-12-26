@@ -284,7 +284,7 @@ final class AppFixture {
         let defaults = try #require(UserDefaults(suiteName: suite))
         services = AppServices(AppServices.Surroundings(
             vault: vault, sessions: sessions ?? server, closeTunnels: { journal.add("tunnels closed") }, authenticator: BiometricAuthenticator { WillingContext() },
-            folder: folder.url, defaults: defaults, commandLineTool: URL(filePath: "/nowhere/dbq"), patience: patience,
+            folder: folder.url, defaults: defaults, commandLineTool: URL(filePath: "/nowhere/makisql"), patience: patience,
             panels: AppServices.Panels(
                 lock: { AppLock(vault: $0, policies: $1, authenticator: $2, curtain: curtain, time: .system, focus: FocusKeeper(.nobody), workspace: NotificationCenter()) },
                 approvals: { ApprovalCoordinator(authenticator: $1, policies: $0, time: .system, presenter: presenter) },
@@ -337,7 +337,7 @@ final class AppFixture {
         return url
     }
 
-    /// A statement of an agent, as `dbq` sends it.
+    /// A statement of an agent, as `makisql` sends it.
     @discardableResult
     func ask(_ statement: String, on alias: String) -> Task<AgentReply, any Error> { ask(.query(statement: statement), on: alias) }
 

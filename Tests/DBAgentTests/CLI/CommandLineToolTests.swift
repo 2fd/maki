@@ -277,7 +277,7 @@ struct CommandLineToolTests {
         #expect(try run.error().code == "outcome_unknown" && run.error().message == "Stopped after the approval. The statement may have run. Check before you repeat it.")
     }
 
-    /// `nohup dbq …` goes on when its terminal closes.
+    /// `nohup makisql …` goes on when its terminal closes.
     @Test func aSignalThatIsIgnoredStaysThatWay() async throws {
         let harness = Harness(), previous = Darwin.signal(SIGURG, SIG_IGN)
         defer { Darwin.signal(SIGURG, previous) }

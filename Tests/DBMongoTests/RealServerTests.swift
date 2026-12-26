@@ -5,9 +5,9 @@ import Foundation
 import Testing
 @testable import DBMongo
 
-/// Against the server of `DBQ_TEST_MONGODB_URL`, whose user must be able to write in its database. Every test uses its own
+/// Against the server of `MAKISQL_TEST_MONGODB_URL`, whose user must be able to write in its database. Every test uses its own
 /// collection and drops it.
-@Suite(.enabled(if: RealServer.url != nil, "set DBQ_TEST_MONGODB_URL to run them"), .timeLimit(.minutes(1)))
+@Suite(.enabled(if: RealServer.url != nil, "set MAKISQL_TEST_MONGODB_URL to run them"), .timeLimit(.minutes(1)))
 struct RealServerTests {
     private func withCollection(_ test: (MongoSession, ObjectRef) async throws -> Void) async throws {
         let session = try await RealServer.connect()
@@ -153,7 +153,7 @@ struct RealServerTests {
 }
 
 enum RealServer {
-    static let url = ProcessInfo.processInfo.environment["DBQ_TEST_MONGODB_URL"].flatMap { $0.isEmpty ? nil : $0 }
+    static let url = ProcessInfo.processInfo.environment["MAKISQL_TEST_MONGODB_URL"].flatMap { $0.isEmpty ? nil : $0 }
 
     static func config() async throws -> ConnectionConfig {
         let config = try ConnectionStringParser.parse(url ?? "").config

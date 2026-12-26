@@ -10,7 +10,7 @@ public actor AgentServer {
     public struct Limits: Sendable, Hashable {
         /// Clients beyond this number take the place of one that has not sent its request yet, or get an error at once.
         public var clients: Int
-        /// Clients of one process, so that a faulty one does not leave the others out. `dbq` uses a process for each request.
+        /// Clients of one process, so that a faulty one does not leave the others out. `makisql` uses a process for each request.
         public var clientsPerProcess: Int
         /// For the whole request to arrive, so that idle clients do not take the place of others.
         public var request: Duration

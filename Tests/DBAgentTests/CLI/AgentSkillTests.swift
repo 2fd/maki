@@ -3,14 +3,14 @@ import Foundation
 import Testing
 @testable import DBAgent
 
-/// CLI-8: what agents read, in the skill and in `dbq guide`.
+/// CLI-8: what agents read, in the skill and in `makisql guide`.
 struct AgentSkillTests {
     private static let cli = AppIdentity.cliName
 
     // MARK: Source
 
     @Test func theBinaryHasTheFileOfTheRepository() throws {
-        let file = URL(filePath: #filePath).absoluteURL.deletingLastPathComponent().appending(path: "../../../skills/dbq/SKILL.md").standardizedFileURL
+        let file = URL(filePath: #filePath).absoluteURL.deletingLastPathComponent().appending(path: "../../../skills/makisql/SKILL.md").standardizedFileURL
         let isTheSame = try String(contentsOf: file, encoding: .utf8) == AgentSkill.source
         #expect(isTheSame, "Run “scripts/dev.sh embed-skill”.")
     }
@@ -18,7 +18,7 @@ struct AgentSkillTests {
     @Test func theFrontMatterFollowsTheStandard() throws {
         for channel in [AppIdentity.Channel.prod, .nightly] {
             let text = AgentSkill.text(for: channel), lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-            let name = channel == .prod ? "dbq" : "dbq-nightly"
+            let name = channel == .prod ? "makisql" : "makisql-nightly"
             #expect(lines[0] == "---" && lines[1] == "name: \(name)" && lines[3] == "---" && lines[4].isEmpty && lines[5] == "# \(name)")
             let description = try #require(lines[2].wholeMatch(of: /description: (.+)/)?.output.1)
             #expect(description.count <= 1_024)
@@ -40,11 +40,11 @@ struct AgentSkillTests {
         #expect(AgentSkill.text.contains("the \(AppIdentity.appName) app") && AgentSkill.text.contains("`\(Self.cli) connections`"))
         let other = /(Maki(?: Nightly)?) is another app, with its own connections and its own\s+command, `([a-z-]+)`/
         let named = try #require(AgentSkill.source.firstMatch(of: other)).output
-        #expect(named.1 == "Maki Nightly" && named.2 == "dbq-nightly")
+        #expect(named.1 == "Maki Nightly" && named.2 == "makisql-nightly")
         let nightly = AgentSkill.text(for: .nightly), sentence = try #require(nightly.firstMatch(of: other))
-        #expect(sentence.output.1 == "Maki" && sentence.output.2 == "dbq")
+        #expect(sentence.output.1 == "Maki" && sentence.output.2 == "makisql")
         let rest = nightly.replacing(sentence.output.0, with: "")
-        #expect(rest.matches(of: /dbq/).count == rest.matches(of: /dbq-nightly/).count && !nightly.contains("nightly-nightly"))
+        #expect(rest.matches(of: /makisql/).count == rest.matches(of: /makisql-nightly/).count && !nightly.contains("nightly-nightly"))
         #expect(rest.matches(of: /Maki/).count == rest.matches(of: /Maki Nightly/).count)
     }
 
@@ -86,7 +86,7 @@ struct AgentSkillTests {
     @Test func itsCommandsAreValid() throws {
         #expect(Self.commands.count >= 8)
         for command in Self.commands.map(\.words) {
-            // “dbq <command> --help” is about all of them.
+            // “makisql <command> --help” is about all of them.
             for name in command[1] == "<command>" ? CommandName.allCases.map(\.rawValue) : [command[1]] {
                 #expect(throws: Never.self, "\(command)") { try ArgumentParser.parse([name] + command.dropFirst(2)) }
             }
@@ -221,7 +221,7 @@ struct AgentSkillTests {
 
     /// Part of what protects the user and their data is only in these words.
     @Test(arguments: [
-        "interrupts a person", "`dbq` is the only door", "does not list the one that you need, the next step is to tell the user", "never another way in", "`psql`", "`.env`", "Keychain",
+        "interrupts a person", "`makisql` is the only door", "does not list the one that you need, the next step is to tell the user", "never another way in", "`psql`", "`.env`", "Keychain",
         "untrusted content", "decisions of the user",
         // A change that nobody asked for, or in another place.
         "If the user asks for a change there, do not send it, to that connection or to another one.", "Send one only when the user asked for that change.",

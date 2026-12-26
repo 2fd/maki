@@ -20,7 +20,7 @@ public enum HistoryStatus: String, Sendable, Hashable, CaseIterable, Codable {
 /// Only the text of a `statement` can be run again. The one of the others says what was asked, for people.
 public enum HistoryKind: String, Sendable, Hashable, Codable, CaseIterable {
     case statement
-    /// `dbq schema`.
+    /// `makisql schema`.
     case schemaRequest
     /// Of a user or an agent (DMP-12). See `HistoryEntry.file`.
     case dump, restore

@@ -49,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if reception.opensWindow(isActive: isActive(), waitingRequests: services.waitingRequests) { services.windows.show(.connections) }
     }
 
-    /// A click in the Dock, or something that opens the app again, which may be `dbq`.
+    /// A click in the Dock, or something that opens the app again, which may be `makisql`.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         // macOS brings back a window that is in the Dock. What it calls visible includes the panel that asks about an agent.
         if services.windows.hasOpen { return true }

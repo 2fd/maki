@@ -93,11 +93,11 @@ struct ArgumentParserTests {
         (["query", "shop", "SELECT 1", "--reason="], "“--reason” needs a value."),
         (["query", "shop", "SELECT 1", "--database", ""], "“--database” needs a value."),
         (["query", "shop", "SELECT 1", "--limit", "5", "--limit=6"], "“--limit” is there twice."),
-        (["query", "shop", "SELECT 1", "--limt", "5"], "“dbq query” does not know the option “--limt”. Its options are --reason, --database"),
-        (["schema", "shop", "--file", "q.sql"], "“dbq schema” does not know the option “--file”."),
-        (["connections", "--reason", "x"], "“dbq connections” does not know the option “--reason”. Its options are --format."),
-        (["guide", "--format", "json"], "“dbq guide” does not know the option “--format”. It has no options."),
-        (["status", "shop"], "“dbq status” takes no arguments"),
+        (["query", "shop", "SELECT 1", "--limt", "5"], "“makisql query” does not know the option “--limt”. Its options are --reason, --database"),
+        (["schema", "shop", "--file", "q.sql"], "“makisql schema” does not know the option “--file”."),
+        (["connections", "--reason", "x"], "“makisql connections” does not know the option “--reason”. Its options are --format."),
+        (["guide", "--format", "json"], "“makisql guide” does not know the option “--format”. It has no options."),
+        (["status", "shop"], "“makisql status” takes no arguments"),
         (["dump"], "There is no connection."),
         (["dump", "shop"], "There is no file for the dump. Use “--output <path>”."),
         (["dump", "shop", "--output", "-"], "A dump cannot go to the standard output."),
@@ -107,16 +107,16 @@ struct ArgumentParserTests {
         (["dump", "shop", "--output", "a", "--force=yes"], "“--force” takes no value."),
         (["dump", "shop", "--output", "a", "--structure-only", "--data-only"], "Use “--structure-only” or “--data-only”, not both."),
         (["dump", "shop", "--output", "a", "--format", "json"], "“--format” must be one of custom, db, sql, not “json”."),
-        (["dump", "shop", "--output", "a", "--limit", "5"], "“dbq dump” does not know the option “--limit”. Its options are --output, --table"),
+        (["dump", "shop", "--output", "a", "--limit", "5"], "“makisql dump” does not know the option “--limit”. Its options are --output, --table"),
         (["dump", "shop", "--output", "a", "--timeout", "604801"], "“--timeout” must be a whole number of seconds from 1 to 604800"),
         (["restore", "shop"], "There is no file. Write its path after the connection."),
         (["restore", "shop", "a", "b"], "There are too many arguments. Restore one file at a time."),
-        (["restore", "shop", "a", "--force"], "“dbq restore” does not know the option “--force”."),
+        (["restore", "shop", "a", "--force"], "“makisql restore” does not know the option “--force”."),
         (["query", "shop", "SELECT 1", "--format", "xml"], "“--format” must be one of table, json, jsonl, csv, not “xml”."),
     ])
     func mistakesAreNamed(_ arguments: [String], _ start: String) throws {
         let error = try #require(throws: UsageError.self) { try ArgumentParser.parse(arguments) }
-        #expect(error.message.hasPrefix(start.replacing("dbq", with: AppIdentity.cliName)), "\(error.message)")
+        #expect(error.message.hasPrefix(start.replacing("makisql", with: AppIdentity.cliName)), "\(error.message)")
         #expect(error.command?.rawValue == arguments[0])
     }
 

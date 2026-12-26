@@ -1,6 +1,6 @@
 # Maki
 
-Cliente de bases de datos nativo para macOS 26 o posterior: PostgreSQL, MySQL, SQLite, Cloudflare D1, Turso, BigQuery, Redis, Memcached y MongoDB. Hace dumps y restores, e incluye `dbq`, un comando para que los agentes usen las mismas conexiones. Cada pedido de un agente aparece en pantalla y corre solo si lo aprobás con Touch ID.
+Cliente de bases de datos nativo para macOS 26 o posterior: PostgreSQL, MySQL, SQLite, Cloudflare D1, Turso, BigQuery, Redis, Memcached y MongoDB. Hace dumps y restores, e incluye `makisql`, un comando para que los agentes usen las mismas conexiones. Cada pedido de un agente aparece en pantalla y corre solo si lo aprobás con Touch ID.
 
 No usa dependencias de terceros. El detalle de cada función está en [docs/SPEC.md](docs/SPEC.md).
 
@@ -64,14 +64,14 @@ La ventana de aprobación dice cuál es el caso, y lo da por hecho solo cuando l
 ## Conectar un agente
 
 1. Creá una conexión.
-2. Instalá `dbq` desde Settings > Agents. La carpeta elegida tiene que estar en tu `PATH`.
-3. Instalá la [skill para agentes](skills/dbq/SKILL.md) desde Settings > Agents, o con `dbq skill install`. Queda en `~/.agents/skills/dbq`, con un link en `~/.claude/skills` para Claude Code. Con `--dir .claude/skills` queda solo en un proyecto. Reinstalala después de actualizar la app. Si tu agente no usa skills, pedile que lea `dbq guide`: es el mismo texto.
+2. Instalá `makisql` desde Settings > Agents. La carpeta elegida tiene que estar en tu `PATH`.
+3. Instalá la [skill para agentes](skills/makisql/SKILL.md) desde Settings > Agents, o con `makisql skill install`. Queda en `~/.agents/skills/makisql`, con un link en `~/.claude/skills` para Claude Code. Con `--dir .claude/skills` queda solo en un proyecto. Reinstalala después de actualizar la app. Si tu agente no usa skills, pedile que lea `makisql guide`: es el mismo texto.
 
 ```sh
-dbq connections
-dbq query shop-local 'SELECT count(*) FROM orders' --reason 'Contar las órdenes'
-dbq dump shop-local --output shop.dump --table orders --reason 'Copiar las órdenes'
-dbq restore shop-test shop.dump --reason 'Probar con datos reales'
+makisql connections
+makisql query shop-local 'SELECT count(*) FROM orders' --reason 'Contar las órdenes'
+makisql dump shop-local --output shop.dump --table orders --reason 'Copiar las órdenes'
+makisql restore shop-test shop.dump --reason 'Probar con datos reales'
 ```
 
 Un dump funciona con acceso `Read-only`, y después el agente puede leer todo el archivo. Un restore necesita `Read & write`. Lo que se restaura es una copia privada, tomada antes de pedirte la aprobación.
@@ -97,7 +97,7 @@ Lo que quedó afuera aparece como aviso al terminar. Antes de un restore, la app
 
 ## Modelo de seguridad
 
-1. Las conexiones se guardan en un único ítem del Keychain. También está ahí la clave que cifra el cache de schemas en disco. `dbq` habla con la app por un socket local y nunca recibe credenciales.
+1. Las conexiones se guardan en un único ítem del Keychain. También está ahí la clave que cifra el cache de schemas en disco. `makisql` habla con la app por un socket local y nunca recibe credenciales.
 2. Cada pedido de un agente se aprueba una sola vez, con Touch ID, y corre exactamente la sentencia o el archivo que se mostró.
 3. El acceso de agentes se elige por conexión: `Off`, `Read-only` (el valor inicial) o `Read & write`. Subirlo exige Touch ID.
 4. `Read-only` lo aplica siempre un clasificador propio y, según la conexión, también [el servidor](#quién-garantiza-el-read-only).
@@ -132,11 +132,11 @@ brew services start postgresql@17         # y los demás que quieras probar
 "$(brew --prefix postgresql@17)/bin/createdb" scratch
 mysql -u root -e 'CREATE DATABASE scratch'
 
-export DBQ_TEST_POSTGRES_URL="postgres://$USER@localhost/scratch"
-export DBQ_TEST_MYSQL_URL="mysql://root@localhost/scratch"
-export DBQ_TEST_REDIS_URL="redis://localhost:6379/15"
-export DBQ_TEST_MEMCACHED_URL="memcached://localhost:11211"
-export DBQ_TEST_MONGODB_URL="mongodb://localhost:27017/scratch"
+export MAKISQL_TEST_POSTGRES_URL="postgres://$USER@localhost/scratch"
+export MAKISQL_TEST_MYSQL_URL="mysql://root@localhost/scratch"
+export MAKISQL_TEST_REDIS_URL="redis://localhost:6379/15"
+export MAKISQL_TEST_MEMCACHED_URL="memcached://localhost:11211"
+export MAKISQL_TEST_MONGODB_URL="mongodb://localhost:27017/scratch"
 scripts/dev.sh test DBPostgres --filter RealServerTests
 ```
 
@@ -144,11 +144,11 @@ SQLite no necesita variables: sus tests usan el SQLite de macOS. Los de los serv
 
 | Variable | Valor |
 |---|---|
-| `DBQ_TEST_D1_URL` | `d1://<cuenta>/<base>?token=…`, con D1 Edit |
-| `DBQ_TEST_D1_READ_TOKEN` | Un token con solo D1 Read |
-| `DBQ_TEST_TURSO_URL` | `libsql://…?authToken=…` |
-| `DBQ_TEST_TURSO_READ_TOKEN` | Un token creado con `--read-only` |
-| `DBQ_TEST_BIGQUERY_URL` | `bigquery://<proyecto>/<dataset>?location=US`. Sin `credentials_base64=…` usa el login de `gcloud`. Cuesta unos centavos. |
+| `MAKISQL_TEST_D1_URL` | `d1://<cuenta>/<base>?token=…`, con D1 Edit |
+| `MAKISQL_TEST_D1_READ_TOKEN` | Un token con solo D1 Read |
+| `MAKISQL_TEST_TURSO_URL` | `libsql://…?authToken=…` |
+| `MAKISQL_TEST_TURSO_READ_TOKEN` | Un token creado con `--read-only` |
+| `MAKISQL_TEST_BIGQUERY_URL` | `bigquery://<proyecto>/<dataset>?location=US`. Sin `credentials_base64=…` usa el login de `gcloud`. Cuesta unos centavos. |
 
 Los módulos son `DBPostgres`, `DBMySQL`, `DBRedis`, `DBMemcached`, `DBMongo`, `DBRemoteSQLite`, `DBBigQuery` y `DBDump`. Los tests de `DBDump` hacen un dump y lo restauran en otra base: el usuario tiene que poder crear bases, y para PostgreSQL hacen falta `pg_dump` y `pg_restore`.
 

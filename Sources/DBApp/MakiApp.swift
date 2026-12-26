@@ -87,7 +87,7 @@ private struct WorkspaceWindow: View {
     }
 }
 
-/// Settings > Agents, with the reason why `dbq` cannot connect, if there is one.
+/// Settings > Agents, with the reason why `makisql` cannot connect, if there is one.
 private struct AgentsTab: View {
     let services: AppServices
 

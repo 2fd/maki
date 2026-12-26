@@ -113,7 +113,7 @@ struct StopTests {
         #expect(harness.audit.records[0].stop == .init() && harness.audit.records[0].transfer == nil)
     }
 
-    /// What `dbq` says, and with which code.
+    /// What `makisql` says, and with which code.
     @Test func theToolSaysWhoStoppedIt() async throws {
         let harness = Harness(), path = folder.path + "b.dump"
         harness.authority.approveAll()

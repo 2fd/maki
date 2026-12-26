@@ -5,10 +5,10 @@ import Synchronization
 import Testing
 @testable import DBMySQL
 
-private let serverURL = ProcessInfo.processInfo.environment["DBQ_TEST_MYSQL_URL"].flatMap { $0.isEmpty ? nil : $0 }
+private let serverURL = ProcessInfo.processInfo.environment["MAKISQL_TEST_MYSQL_URL"].flatMap { $0.isEmpty ? nil : $0 }
 
-/// Copies tables of the server in `DBQ_TEST_MYSQL_URL` and restores them there. Every object has a random name and is dropped at the end.
-@Suite("MySQL: dumps with a real server", .enabled(if: serverURL != nil, "Set DBQ_TEST_MYSQL_URL to run these tests."), .serialized, .timeLimit(.minutes(2)))
+/// Copies tables of the server in `MAKISQL_TEST_MYSQL_URL` and restores them there. Every object has a random name and is dropped at the end.
+@Suite("MySQL: dumps with a real server", .enabled(if: serverURL != nil, "Set MAKISQL_TEST_MYSQL_URL to run these tests."), .serialized, .timeLimit(.minutes(2)))
 struct RealServerDumpTests {
     private let config: ConnectionConfig
     private let name = "dbq_test_" + String(UInt64.random(in: 0...UInt64.max), radix: 36)

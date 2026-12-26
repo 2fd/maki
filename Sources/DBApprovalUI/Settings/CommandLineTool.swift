@@ -85,7 +85,7 @@ public struct CommandLineTool: Sendable {
         }
     }
 
-    /// `Maki.app/Contents/…/dbq`, wherever the app is.
+    /// `Maki.app/Contents/…/makisql`, wherever the app is.
     private static func pathInBundle(_ path: String) -> String? {
         let parts = path.split(separator: "/")
         return parts.lastIndex { $0.hasSuffix(".app") }.map { parts[$0...].joined(separator: "/") }

@@ -1,7 +1,7 @@
-/// Decides when the connections window opens by itself: when the user comes to the app, and not when `dbq` opened it to work in the
+/// Decides when the connections window opens by itself: when the user comes to the app, and not when `makisql` opened it to work in the
 /// background (CLI-5).
 ///
-/// macOS sends the same event for a click in the Dock and for each `open -g` of `dbq`. The difference is that the click also brings the
+/// macOS sends the same event for a click in the Dock and for each `open -g` of `makisql`. The difference is that the click also brings the
 /// app to the front, before the event or right after it.
 struct Reception: Equatable {
     /// The vault was read, so it is known whether the app starts locked.

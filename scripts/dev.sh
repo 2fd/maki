@@ -10,7 +10,7 @@
 #   scripts/dev.sh run <exe> [args]      build and run an executable
 #   scripts/dev.sh check-package         verify Package.swift matches scripts/modules.txt
 #   scripts/dev.sh test-signing          test how build-app.sh chooses its certificate
-#   scripts/dev.sh embed-skill           write skills/dbq/SKILL.md into the sources, after a change in it
+#   scripts/dev.sh embed-skill           write skills/makisql/SKILL.md into the sources, after a change in it
 #
 # DEV_OUT       output folder (default .build/dev). Use a different one per concurrent worker.
 # DEV_CONFIG    debug (default) or release
@@ -151,8 +151,8 @@ case "${1:-}" in
   test-signing) exec scripts/signing-tests.sh ;;
   embed-skill)
     # As a source and not as a resource: a bundle of resources would have to be found, copied and signed with each executable.
-    { printf '// Written by “scripts/dev.sh embed-skill” from skills/dbq/SKILL.md. Change that file, not this one.\nextension AgentSkill {\n    static let source = ##"""\n'
-      cat skills/dbq/SKILL.md; printf '\n"""##\n}\n'; } >Sources/DBAgent/CLI/Skill/AgentSkillSource.swift ;;
+    { printf '// Written by “scripts/dev.sh embed-skill” from skills/makisql/SKILL.md. Change that file, not this one.\nextension AgentSkill {\n    static let source = ##"""\n'
+      cat skills/makisql/SKILL.md; printf '\n"""##\n}\n'; } >Sources/DBAgent/CLI/Skill/AgentSkillSource.swift ;;
   run)   shift; exe="$1"; shift; build "$exe"; exec "$OUT/$exe" "$@" ;;
   check-package)
     expected="$(grep -vE '^#|^$' scripts/modules.txt | while IFS='|' read -r n _ d; do echo "$n:$(tr ' ' '\n' <<<"$d" | sort | xargs)"; done | sort)"

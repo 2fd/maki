@@ -191,7 +191,7 @@ struct PolicyStoreTests {
 
     private func settings() throws -> AgentSettingsModel {
         let defaults = try #require(UserDefaults(suiteName: "approval-ui-\(UUID().uuidString)"))
-        return AgentSettingsModel(store: store, tool: CommandLineTool(executable: URL(filePath: "/nowhere/dbq")), home: URL(filePath: "/nowhere"), otherFolders: [], defaults: defaults)
+        return AgentSettingsModel(store: store, tool: CommandLineTool(executable: URL(filePath: "/nowhere/makisql")), home: URL(filePath: "/nowhere"), otherFolders: [], defaults: defaults)
     }
 
     @Test func theOnlyWayToApproveCannotBeTurnedOff() async throws {

@@ -3,13 +3,13 @@ import DBCore
 import Foundation
 import Testing
 
-private let address = ProcessInfo.processInfo.environment["DBQ_TEST_BIGQUERY_URL"].flatMap { $0.isEmpty ? nil : $0 }
+private let address = ProcessInfo.processInfo.environment["MAKISQL_TEST_BIGQUERY_URL"].flatMap { $0.isEmpty ? nil : $0 }
 
-/// Runs against the project in `DBQ_TEST_BIGQUERY_URL`, such as `bigquery://project/dataset?location=US&credentials_base64=…`, or without the last
+/// Runs against the project in `MAKISQL_TEST_BIGQUERY_URL`, such as `bigquery://project/dataset?location=US&credentials_base64=…`, or without the last
 /// part for the login of `gcloud`. The dataset is one where the account can create tables. It costs a few cents at most.
 ///
 /// Besides the driver, it answers what no document says: see “Unknown” in the research about BigQuery.
-@Suite("BigQuery: real service", .enabled(if: address != nil, "Set DBQ_TEST_BIGQUERY_URL to run these tests."), .serialized, .timeLimit(.minutes(3)))
+@Suite("BigQuery: real service", .enabled(if: address != nil, "Set MAKISQL_TEST_BIGQUERY_URL to run these tests."), .serialized, .timeLimit(.minutes(3)))
 struct RealServerTests {
     private let config: ConnectionConfig
     private let name = "dbq_test_" + String(UInt64.random(in: 0...UInt64.max), radix: 36)

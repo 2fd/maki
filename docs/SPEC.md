@@ -1,10 +1,10 @@
 # Maki: spec
 
-Cliente de bases de datos nativo para macOS, con un CLI (`dbq`) para que los agentes consulten las mismas conexiones. Cada query de un agente se muestra y se confirma con Touch ID antes de ejecutarse.
+Cliente de bases de datos nativo para macOS, con un CLI (`makisql`) para que los agentes consulten las mismas conexiones. Cada query de un agente se muestra y se confirma con Touch ID antes de ejecutarse.
 
 Este documento es la guía de construcción. Cada feature tiene un ID; el código, los tests y las revisiones se refieren a esos IDs.
 
-- **Nombre de trabajo:** app `Maki`, bundle `dev.frami.maki`, CLI `dbq`. Se cambian en `AppIdentity` y `scripts/build-app.sh`. En nightly los tres llevan sufijo (ver 7.1): el código y los textos usan siempre `AppIdentity`, nunca el nombre escrito a mano.
+- **Nombre de trabajo:** app `Maki`, bundle `dev.frami.maki`, CLI `makisql`. Se cambian en `AppIdentity` y `scripts/build-app.sh`. En nightly los tres llevan sufijo (ver 7.1): el código y los textos usan siempre `AppIdentity`, nunca el nombre escrito a mano.
 - **Plataforma:** macOS 26+, Swift 6 (concurrencia estricta), SwiftUI con AppKit donde hace falta (grilla y editor).
 - **Dependencias de terceros:** ninguna.
 - **Inspiración:** la disposición y los flujos de TablePro. TablePro es AGPL-3.0: no se lee ni se copia su código, ni se usan su nombre ni sus íconos. Tampoco se copian sus textos, su documentación ni sus capturas.
@@ -14,7 +14,7 @@ Este documento es la guía de construcción. Cada feature tiene un ID; el códig
 
 | # | Decisión | Motivo |
 |---|---|---|
-| D1 | La app es la única que conoce credenciales y abre conexiones. `dbq` solo habla con la app por un Unix socket. | Un agente nunca ve un password ni puede saltearse la aprobación. |
+| D1 | La app es la única que conoce credenciales y abre conexiones. `makisql` solo habla con la app por un Unix socket. | Un agente nunca ve un password ni puede saltearse la aprobación. |
 | D2 | Una aprobación por ejecución. No hay "permitir por 10 minutos" en v1. | Es lo pedido: ver cada query y confirmarla. |
 | D3 | El acceso de agentes se configura por conexión: `Off`, `Read-only`, `Read & write`. Las nuevas nacen en `Read-only`. | Default seguro y sin fricción. |
 | D4 | En `Read-only`, una sentencia no permitida se rechaza **sin** mostrar la ventana. Con cualquier acceso, tampoco la muestra un comando que el parser de la app no puede leer: vuelve como error de sintaxis, con su posición. | Evita aprobar algo por cansancio. |
@@ -24,7 +24,7 @@ Este documento es la guía de construcción. Cada feature tiene un ID; el códig
 | D8 | El Keychain no pide el password de macOS en el uso normal: la app lee el ítem una vez por ejecución, lo mantiene en memoria y va firmada con un certificado de Apple. | macOS reconoce a la app por su firma. Con una firma ad-hoc, cada build es una app nueva y vuelve a preguntar. |
 | D9 | Hay dos canales, `prod` y `nightly`, que son apps separadas. | Se puede probar una nightly sin arriesgar las conexiones ni la app de todos los días. |
 | D10 | Los dumps de Postgres los hacen `pg_dump` y `pg_restore` del usuario; los de MySQL, MongoDB y Redis, la app. | El esquema de Postgres no se puede reconstruir entero desde el catálogo sin riesgo de un backup incompleto. En los otros motores el servidor entrega su propia definición. |
-| D11 | El archivo de un dump pedido por un agente lo abre `dbq`, que le pasa el descriptor a la app. La app nunca abre una ruta que le dio un agente. | Si la abriese la app, un agente en un sandbox podría hacerle pisar o leer cualquier archivo del usuario. |
+| D11 | El archivo de un dump pedido por un agente lo abre `makisql`, que le pasa el descriptor a la app. La app nunca abre una ruta que le dio un agente. | Si la abriese la app, un agente en un sandbox podría hacerle pisar o leer cualquier archivo del usuario. |
 
 ## 2. Motores
 
@@ -112,7 +112,7 @@ Este documento es la guía de construcción. Cada feature tiene un ID; el códig
 | BigQuery | no hay en v1; los resultados y tablas se exportan a CSV o JSON |
 
 - **DMP-14** Una copia de D1 no es de un solo instante si no entra en un pedido, y se avisa. Un `.db` puede conservar texto borrado si hay tablas de búsqueda (FTS), y también se avisa. Un `.sql` conserva el número de cada fila (`rowid`), porque un índice FTS u otra tabla puede buscarlas por él; una copia de solo datos no puede, y lo avisa. También avisa lo que un `.sql` no tiene: `user_version`, `application_id`, las estadísticas de `ANALYZE`, el contenido de los índices FTS que no guardan su texto y, si se eligieron tablas, el origen de un índice FTS que quedó afuera.
-- **DMP-15** Restaurar un `.db` escribe a través de SQLite, nunca reemplaza el archivo, y antes comprueba su integridad. Ocupa el lugar de todo lo que había, así que en una base con datos hay que elegir reemplazar. Un `.db` elegido o mandado por `dbq` que la app ya tiene abierto como base no se cierra hasta que esa sesión termine: cerrarlo soltaría sus locks (LITE-3).
+- **DMP-15** Restaurar un `.db` escribe a través de SQLite, nunca reemplaza el archivo, y antes comprueba su integridad. Ocupa el lugar de todo lo que había, así que en una base con datos hay que elegir reemplazar. Un `.db` elegido o mandado por `makisql` que la app ya tiene abierto como base no se cierra hasta que esa sesión termine: cerrarlo soltaría sus locks (LITE-3).
 
 ## 3. Conexiones
 
@@ -192,7 +192,7 @@ Disposición: barra lateral a la izquierda, tabs y contenido al centro, inspecto
 - **DMP-8** Opciones de restore: reemplazar lo existente, y no restaurar dueños ni permisos (activada por defecto). Reemplazar se ofrece solo si el archivo puede: no con los `.sql` de Postgres, que reemplazan solo lo que ellos mismos borran, ni con un `.dump` que solo tiene filas. Con MySQL y SQLite, una tabla que el archivo solo llena se vacía antes. A un agente que lo pide en vano se le rechaza sin preguntar al usuario.
 - **DMP-9** Postgres restaura en una transacción: todo o nada. Si el archivo trae sentencias que no lo permiten, avisa antes. Un archivo SQLite también deshace todo, aunque se detenga, y no corre los triggers que ya estaban en las tablas que llena. En D1 y Turso esos triggers sí corren, y el resultado lo dice. D1 deshace un restore que falla, pero sigue con el archivo que ya recibió aunque el usuario lo detenga. Turso usa una transacción si el servidor la mantiene abierta; si no, guarda por partes. MySQL, MongoDB y Redis no pueden deshacer: si falla, el resultado dice hasta dónde llegó.
 - **DMP-10** Los `.sql` los ejecuta la app, no `psql` ni `mysql`. Los comandos del cliente (`\!`, `\i`, `\copy`, `\connect`, `source`, `system`) se rechazan: un dump nunca ejecuta nada en la Mac. Se aceptan los que escribe `pg_dump` (`\restrict`, `\unrestrict`, `\.`) y `DELIMITER`. `LOAD DATA LOCAL` y `COPY … PROGRAM` también se rechazan. Un restore de MySQL no cambia otra base que la de destino. El archivo se revisa entero antes de la primera sentencia, y se rechaza si alguna cambia otra base, por cualquiera de sus nombres y para cualquier versión del servidor, o si la app no puede leer todo lo que cambia. Eso incluye `DROP DATABASE`, `SET STATEMENT … FOR …`, `BEGIN NOT ATOMIC` y los demás bloques fuera de una rutina, los tipos de objeto que no conoce, y un juego de caracteres del cliente dado como expresión o número. También las sentencias que no conoce o que corren un texto (`PREPARE`, `EXECUTE`), las funciones y secuencias de otra base, y las filas para una vista que crea el archivo, porque pueden terminar en otra base. Los usuarios y los ajustes del servidor no son de ninguna base: de eso solo avisa (DMP-7). Un `.dump` de Postgres se rechaza si trae un trigger o una regla antes de las filas, o si hace parte de otra una tabla que no crea: `pg_dump` nunca lo hace. En MongoDB, un restore que no reemplaza no agrega a una colección que ya existe un índice que borra documentos.
-- **DMP-11** Avance con objeto actual, filas y bytes; se puede cancelar, y eso detiene también al servidor. Los que aprobó para un agente, el usuario los detiene desde Agent activity, y `dbq` recibe que lo hizo el usuario: un dump termina con código `3`; un restore, con `7`, porque una parte puede haber quedado. Archivos de varios GB no se cargan en memoria.
+- **DMP-11** Avance con objeto actual, filas y bytes; se puede cancelar, y eso detiene también al servidor. Los que aprobó para un agente, el usuario los detiene desde Agent activity, y `makisql` recibe que lo hizo el usuario: un dump termina con código `3`; un restore, con `7`, porque una parte puede haber quedado. Archivos de varios GB no se cargan en memoria.
 - **DMP-12** Al terminar: objetos, filas, tamaño, duración y avisos, con acceso al archivo en Finder. Queda en el historial.
 - **DMP-13** Pedidos por agentes: la ventana de aprobación muestra la ruta real del archivo (según el kernel, no según el agente), tamaño, contenido y opciones. En un dump avisa que el agente va a poder leer todos esos datos. En un restore muestra también el hash y avisa que corre todo lo que hay en el archivo. La aprobación queda atada a ese hash.
 
@@ -202,25 +202,25 @@ Disposición: barra lateral a la izquierda, tabs y contenido al centro, inspecto
 - **CLI-1** Comandos:
 
   ```
-  dbq connections                              lista conexiones habilitadas, con motor y servicio (sin hosts ni credenciales)
-  dbq query <conexión> '<sentencia>'           ejecuta, previa aprobación
-  dbq query <conexión> --file q.sql | -        sentencia desde archivo o stdin
-  dbq schema <conexión> [objeto]               tablas, o columnas de un objeto; también pide aprobación
-  dbq dump <conexión> --output <archivo>       copia la base o algunas tablas a un archivo, previa aprobación
-  dbq restore <conexión> <archivo>             restaura un dump, previa aprobación; requiere Read & write
-  dbq skill                                    imprime la skill para agentes
-  dbq skill install                            la instala en las carpetas de skills del usuario
-  dbq status                                   estado de la app
-  dbq guide                                    instrucciones breves para agentes
-  dbq --version                                imprime "<nombre del CLI> <versión>", p. ej. `dbq-nightly 0.1.0`
+  makisql connections                              lista conexiones habilitadas, con motor y servicio (sin hosts ni credenciales)
+  makisql query <conexión> '<sentencia>'           ejecuta, previa aprobación
+  makisql query <conexión> --file q.sql | -        sentencia desde archivo o stdin
+  makisql schema <conexión> [objeto]               tablas, o columnas de un objeto; también pide aprobación
+  makisql dump <conexión> --output <archivo>       copia la base o algunas tablas a un archivo, previa aprobación
+  makisql restore <conexión> <archivo>             restaura un dump, previa aprobación; requiere Read & write
+  makisql skill                                    imprime la skill para agentes
+  makisql skill install                            la instala en las carpetas de skills del usuario
+  makisql status                                   estado de la app
+  makisql guide                                    instrucciones breves para agentes
+  makisql --version                                imprime "<nombre del CLI> <versión>", p. ej. `makisql-nightly 0.1.0`
   ```
 - **CLI-2** Opciones: `--reason`, `--database`, `--limit` (1.000 por defecto), `--timeout`, `--format table|json|jsonl|csv`. Sin TTY el formato por defecto es `json`.
 - **CLI-3** stdout solo lleva datos; el estado ("Waiting for approval in Maki…") va a stderr.
 - **CLI-4** Códigos de salida: `0` ok, `1` error del motor, `2` uso, `3` rechazada, vencida, detenida por el usuario después de aprobarla (`stopped_by_user`), o aprobada con un costo o una garantía que dejaron de ser ciertos (`terms_changed`), `4` bloqueada por política, `5` app no disponible, `6` timeout, `7` no se sabe si se ejecutó, también si el usuario detuvo un restore o un cambio que el servidor no confirmó como cancelado.
 - **CLI-5** Si la app está cerrada, la abre en segundo plano y espera hasta 10 s. Los dos tienen que ser de la misma versión del protocolo; si no, el error dice cuál actualizar.
-- **CLI-6** Instalación desde Settings: symlink de `dbq` en una carpeta elegida, sin `sudo`.
+- **CLI-6** Instalación desde Settings: symlink de `makisql` en una carpeta elegida, sin `sudo`.
 - **CLI-7** Opciones de `dump`: `--table` (repetible), `--structure-only`, `--data-only`, `--format custom|sql|db`, `--force` para reemplazar un archivo. Opciones de `restore`: `--replace-existing`, `--keep-ownership`. Ambos aceptan `--database` y `--reason`. No tienen límite de tiempo salvo que se pida con `--timeout`, y el avance va a stderr.
-- **CLI-8** Skill para agentes: una sola fuente, `skills/dbq/SKILL.md`, que viaja dentro del binario. `dbq skill install` y un botón en Settings > Agents la escriben en `~/.agents/skills/dbq` con un symlink en `~/.claude/skills/dbq`, o en la carpeta que se indique con `--dir`. Nunca pisa algo que no instaló, avisa si el archivo fue editado, y se actualiza al reinstalar. En nightly se llama `dbq-nightly`.
+- **CLI-8** Skill para agentes: una sola fuente, `skills/makisql/SKILL.md`, que viaja dentro del binario. `makisql skill install` y un botón en Settings > Agents la escriben en `~/.agents/skills/makisql` con un symlink en `~/.claude/skills/makisql`, o en la carpeta que se indique con `--dir`. Nunca pisa algo que no instaló, avisa si el archivo fue editado, y se actualiza al reinstalar. En nightly se llama `makisql-nightly`.
 
 ### Ventana de aprobación
 - **APR-1** Panel flotante, sobre todas las apps y espacios, con el Touch ID integrado en la propia ventana (`LAAuthenticationView`), al estilo de 1Password. El sensor está dentro del panel solo mientras la app está al frente; si no, macOS lo pide en su propio diálogo.
@@ -258,7 +258,7 @@ Estos puntos son parte del trabajo de cada módulo que nombran, aunque la tarea 
 - **LOCK-2** Con la opción encendida, la app se bloquea: al abrirse, al suspenderse la Mac (`NSWorkspace.willSleepNotification`) y a mano con "Lock now" (⌃⌘L). El bloqueo se aplica **antes** de que la Mac se suspenda, para que nada se vea al despertar. Si ese aviso se perdió, `didWakeNotification` bloquea igual.
 - **LOCK-3** Bloqueada, se ocultan todas las ventanas, hojas y paneles, y queda una sola ventana de bloqueo con el nombre de la app y el botón Unlock. No se ve ningún dato ni nombre de conexión, tampoco en títulos, menús ni el menú del Dock. Todos los comandos quedan desactivados salvo Unlock y Quit.
 - **LOCK-4** Desbloquear usa las mismas reglas que APR-5 (biometría, y password de macOS solo si no hay biometría y está permitido), siempre con un `LAContext` nuevo. El Touch ID se pide cuando el usuario trae la app al frente, no apenas despierta la Mac.
-- **LOCK-5** Los agentes también quedan bloqueados. Un pedido con la app bloqueada muestra primero la ventana de desbloqueo, que solo nombra al proceso, y después la aprobación normal: desbloquear nunca aprueba una query. Vale para todo menos `dbq status`, que informa `locked` sin mostrar nada. Rechazar o dejar vencer termina con código `3` y error `app_locked`.
+- **LOCK-5** Los agentes también quedan bloqueados. Un pedido con la app bloqueada muestra primero la ventana de desbloqueo, que solo nombra al proceso, y después la aprobación normal: desbloquear nunca aprueba una query. Vale para todo menos `makisql status`, que informa `locked` sin mostrar nada. Rechazar o dejar vencer termina con código `3` y error `app_locked`.
 - **LOCK-6** Al bloquear, los pedidos que esperan aprobación se rechazan con `appLocked` y sus ventanas se cierran. El broker vuelve a mirar el estado justo antes de ejecutar. Una query ya aprobada y en curso termina.
 - **LOCK-7** Bloquear no pierde trabajo: tabs, borradores, cambios en espera y ventanas vuelven como estaban. Las conexiones que se cayeron por la suspensión se reabren al usarlas (ENG-4). Salir con cambios pendientes pide desbloquear antes.
 - **LOCK-8** El estado vive en un solo lugar (`AppLock`, en `DBApprovalUI`), con una máquina de estados pura y testeada. Ante un error de autenticación o un estado desconocido, queda bloqueada.
@@ -273,9 +273,9 @@ Estos puntos son parte del trabajo de cada módulo que nombran, aunque la tarea 
 ## 7. Arquitectura
 
 ```
-dbq ──unix socket──▶ DBAgent (broker) ──▶ DBPolicy ──▶ ventana + Touch ID ──▶ DBDrivers ──▶ servidor
-                                                                                  ▲
-                     DBWorkspaceUI (uso manual) ──────────────────────────────────┘
+makisql ──unix socket──▶ DBAgent (broker) ──▶ DBPolicy ──▶ ventana + Touch ID ──▶ DBDrivers ──▶ servidor
+                                                                                      ▲
+                     DBWorkspaceUI (uso manual) ──────────────────────────────────────┘
 ```
 
 | Módulo | Responsabilidad | Depende de |
@@ -297,7 +297,7 @@ dbq ──unix socket──▶ DBAgent (broker) ──▶ DBPolicy ──▶ ven
 | `DBConnectionsUI`, `DBWorkspaceUI`, `DBApprovalUI` | Pantallas; `DBApprovalUI` incluye además `AppLock` y la ventana de bloqueo | `DBDesign`, `DBStore`, `DBAgent`, `DBPolicy` |
 | `DBDemo` | Sesiones en memoria para tests y capturas | `DBCore`, `DBLanguage` |
 | `DBApp` | La app: ciclo de vida, menús, ventanas, y lo que une a los demás módulos | todo menos `DBDemo` |
-| `Maki`, `dbq`, `uisnap` | Punto de entrada de la app, CLI y generador de capturas | `DBApp`; `DBAgent`; las pantallas y `DBDemo` |
+| `Maki`, `makisql`, `uisnap` | Punto de entrada de la app, CLI y generador de capturas | `DBApp`; `DBAgent`; las pantallas y `DBDemo` |
 
 ### 7.1 Builds y Keychain
 
@@ -309,7 +309,7 @@ Esta sección tiene prioridad sobre cualquier otra instrucción de empaquetado o
   |---|---|---|
   | App | `Maki` | `Maki Nightly` |
   | Bundle | `dev.frami.maki` | `dev.frami.maki.nightly` |
-  | CLI | `dbq` | `dbq-nightly` |
+  | CLI | `makisql` | `makisql-nightly` |
   | Keychain, historial, settings y socket | propios | propios |
   | Ícono | `Resources/AppIcon-prod.icns` | `Resources/AppIcon-nightly.icns`, distinguible de un vistazo |
 
@@ -322,7 +322,7 @@ Esta sección tiene prioridad sobre cualquier otra instrucción de empaquetado o
 ## 8. Verificación
 - Tests unitarios por módulo con Swift Testing.
 - Drivers: vectores oficiales (RFC 7677, RFC 5802, ejemplos de protocolo), con sus licencias en `THIRD_PARTY_NOTICES.md`, y servidores falsos en proceso.
-- Drivers contra servidores reales: tests que se activan con `DBQ_TEST_POSTGRES_URL`, `DBQ_TEST_MYSQL_URL`, `DBQ_TEST_REDIS_URL`, `DBQ_TEST_MEMCACHED_URL`, `DBQ_TEST_MONGODB_URL`, `DBQ_TEST_D1_URL`, `DBQ_TEST_TURSO_URL` y `DBQ_TEST_BIGQUERY_URL`. SQLite usa siempre el del sistema.
+- Drivers contra servidores reales: tests que se activan con `MAKISQL_TEST_POSTGRES_URL`, `MAKISQL_TEST_MYSQL_URL`, `MAKISQL_TEST_REDIS_URL`, `MAKISQL_TEST_MEMCACHED_URL`, `MAKISQL_TEST_MONGODB_URL`, `MAKISQL_TEST_D1_URL`, `MAKISQL_TEST_TURSO_URL` y `MAKISQL_TEST_BIGQUERY_URL`. SQLite usa siempre el del sistema.
 - Read-only: corpus de ataques, cada uno con su rechazo esperado.
 - UI: `uisnap` genera un PNG de cada pantalla principal, en claro y oscuro. Las hojas y los demás estados los dibujan los tests de `DBWorkspaceUI`, `DBApprovalUI`, `DBConnectionsUI` y `DBDesign`, en `$DEV_OUT/snapshots`.
 

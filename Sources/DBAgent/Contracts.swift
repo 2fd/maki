@@ -11,7 +11,7 @@ public struct PeerProcess: Sendable, Hashable, Codable {
 }
 
 public struct PeerIdentity: Sendable, Hashable, Codable {
-    /// From the CLI itself up to the outermost app, e.g. `dbq`, `zsh`, `claude`, `Terminal`.
+    /// From the CLI itself up to the outermost app, e.g. `makisql`, `zsh`, `claude`, `Terminal`.
     public var chain: [PeerProcess]
     public var workingDirectory: String?
     public init(chain: [PeerProcess], workingDirectory: String? = nil) { self.chain = chain; self.workingDirectory = workingDirectory }
@@ -22,7 +22,7 @@ public enum AgentOperation: Sendable, Hashable, Codable {
     /// `object == nil` lists objects; otherwise describes one.
     case schema(object: String?)
     /// The requester opened the file at `path`, and will read what is written there (D11, DMP-13). The kernel gives the path, and with
-    /// `dbq` it ends in `.partial`, which is taken away when the dump is complete. `request` is `nil` only in the log, when the request
+    /// `makisql` it ends in `.partial`, which is taken away when the dump is complete. `request` is `nil` only in the log, when the request
     /// ended before the app knew the engine.
     case dump(DumpRequest?, path: String)
     case restore(RestoreSource, options: RestoreOptions)

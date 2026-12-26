@@ -31,8 +31,8 @@ struct ReceptionTests {
         #expect(app.services.windows.waiting.isEmpty)
     }
 
-    /// The second `open -g` of two `dbq` at the same time arrives as this event, in an app that nobody looks at.
-    @Test func dbqOpensNothing() async throws {
+    /// The second `open -g` of two `makisql` at the same time arrives as this event, in an app that nobody looks at.
+    @Test func theToolOpensNothing() async throws {
         let app = try await AppFixture(), user = User(), delegate = await launch(app, user)
         #expect(!reopen(delegate) && !reopen(delegate))
         #expect(app.services.windows.waiting.isEmpty)

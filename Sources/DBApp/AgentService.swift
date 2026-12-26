@@ -2,7 +2,7 @@ import DBAgent
 import DBDrivers
 import Observation
 
-/// Attends `dbq` while the app runs, with or without windows.
+/// Attends `makisql` while the app runs, with or without windows.
 @MainActor @Observable
 final class AgentService {
     private enum State: Equatable {
@@ -15,7 +15,7 @@ final class AgentService {
     @ObservationIgnored private let socketPath: String
 
     init(broker: AgentBroker, socketPath: String) {
-        // LITE-3: `dbq` can send the file of a database that is open here.
+        // LITE-3: `makisql` can send the file of a database that is open here.
         server = AgentServer(broker: broker, isOpenDatabase: SessionFactory.isOpenDatabase)
         self.socketPath = socketPath
     }

@@ -4,13 +4,13 @@ import Testing
 @testable import DBRemoteSQLite
 
 private func variable(_ name: String) -> String? { ProcessInfo.processInfo.environment[name].flatMap { $0.isEmpty ? nil : $0 } }
-private let d1URL = variable("DBQ_TEST_D1_URL"), tursoURL = variable("DBQ_TEST_TURSO_URL")
-private let d1Reader = variable("DBQ_TEST_D1_READ_TOKEN"), tursoReader = variable("DBQ_TEST_TURSO_READ_TOKEN")
+private let d1URL = variable("MAKISQL_TEST_D1_URL"), tursoURL = variable("MAKISQL_TEST_TURSO_URL")
+private let d1Reader = variable("MAKISQL_TEST_D1_READ_TOKEN"), tursoReader = variable("MAKISQL_TEST_TURSO_READ_TOKEN")
 
 /// Against the real services, with everything that their documentation does not say, or that only a third party tried.
 ///
-/// - `DBQ_TEST_D1_URL`: `d1://<account>/<database>?token=…`, with D1 Edit. `DBQ_TEST_D1_READ_TOKEN`: with only D1 Read.
-/// - `DBQ_TEST_TURSO_URL`: `libsql://…?authToken=…`. `DBQ_TEST_TURSO_READ_TOKEN`: made with `--read-only`.
+/// - `MAKISQL_TEST_D1_URL`: `d1://<account>/<database>?token=…`, with D1 Edit. `MAKISQL_TEST_D1_READ_TOKEN`: with only D1 Read.
+/// - `MAKISQL_TEST_TURSO_URL`: `libsql://…?authToken=…`. `MAKISQL_TEST_TURSO_READ_TOKEN`: made with `--read-only`.
 ///
 /// Use an empty database: the restore stops it for a moment. Every table has a random name and is dropped at the end.
 @Suite("D1 and Turso: real servers", .serialized, .timeLimit(.minutes(3))) struct RealServerTests {
@@ -41,7 +41,7 @@ private let d1Reader = variable("DBQ_TEST_D1_READ_TOKEN"), tursoReader = variabl
         try outcome.get()
     }
 
-    @Test(.enabled(if: !Service.available.isEmpty, "Set DBQ_TEST_D1_URL or DBQ_TEST_TURSO_URL to run it."), arguments: Service.available)
+    @Test(.enabled(if: !Service.available.isEmpty, "Set MAKISQL_TEST_D1_URL or MAKISQL_TEST_TURSO_URL to run it."), arguments: Service.available)
     func valuesAreExact(_ service: Service) async throws {
         try await withTable(service, "id INTEGER PRIMARY KEY, a, b REAL, c BLOB, d TEXT") { session in
             _ = try await session.one("INSERT INTO \(name) VALUES (9223372036854775807, '9007199254740993', 1, X'00ff', 'é;--'), (9007199254740993, 5, -9e999, NULL, CAST(X'610062' AS TEXT))")
@@ -77,7 +77,7 @@ private let d1Reader = variable("DBQ_TEST_D1_READ_TOKEN"), tursoReader = variabl
         #expect(await !session.readOnlyGuarantee.isByServer)
     }
 
-    @Test(.enabled(if: !Service.withReader.isEmpty, "Set DBQ_TEST_D1_READ_TOKEN or DBQ_TEST_TURSO_READ_TOKEN too."), arguments: Service.withReader)
+    @Test(.enabled(if: !Service.withReader.isEmpty, "Set MAKISQL_TEST_D1_READ_TOKEN or MAKISQL_TEST_TURSO_READ_TOKEN too."), arguments: Service.withReader)
     func aTokenThatReadsCannotWrite(_ service: Service) async throws {
         let session = try await connect(service, .agent(readOnly: true), token: service.reader), guarantee = await session.readOnlyGuarantee
         // Turso Cloud is not `sqld`, and nothing there proves it.

@@ -73,7 +73,7 @@ struct SkillInstallerTests {
         #expect(installer.state == .installed && target(link) != nil)
     }
 
-    /// `dbq skill > SKILL.md`
+    /// `makisql skill > SKILL.md`
     @Test func aCopyMadeByHandGetsTheMark() throws {
         try write(AgentSkill.text, to: file)
         #expect(installer.state == .outdated)
@@ -99,9 +99,9 @@ struct SkillInstallerTests {
     // MARK: What is not ours
 
     @Test(arguments: [
-        "---\nname: dbq\ndescription: Mine.\n---\n\n# Mine\n", "", "\u{0}\u{FFFD}",
+        "---\nname: makisql\ndescription: Mine.\n---\n\n# Mine\n", "", "\u{0}\u{FFFD}",
         // A mark that is not whole.
-        "---\nname: dbq\nmetadata:\n  installed-by: dbq\n  sha256: \"abc\"\n---\n",
+        "---\nname: makisql\nmetadata:\n  installed-by: makisql\n  sha256: \"abc\"\n---\n",
     ])
     func aFileOfSomebodyElseStays(_ contents: String) throws {
         try write(contents, to: file)
@@ -283,13 +283,13 @@ struct SkillInstallerTests {
     }
 
     @Test(arguments: [
-        (["--force"], "“--dir” and “--force” are for “dbq skill install”."), (["--dir", "a"], "“--dir” and “--force” are for “dbq skill install”."),
-        (["remove"], "“dbq skill” prints the skill, and “dbq skill install” installs it."), (["install", "a"], "“dbq skill” prints the skill, and “dbq skill install” installs it."),
-        (["install", "--dir"], "“--dir” needs a value."), (["install", "--format", "json"], "“dbq skill” does not know the option “--format”. Its options are --dir, --force."),
+        (["--force"], "“--dir” and “--force” are for “makisql skill install”."), (["--dir", "a"], "“--dir” and “--force” are for “makisql skill install”."),
+        (["remove"], "“makisql skill” prints the skill, and “makisql skill install” installs it."), (["install", "a"], "“makisql skill” prints the skill, and “makisql skill install” installs it."),
+        (["install", "--dir"], "“--dir” needs a value."), (["install", "--format", "json"], "“makisql skill” does not know the option “--format”. Its options are --dir, --force."),
     ])
     func mistakes(_ arguments: [String], _ message: String) throws {
         let error = try #require(throws: UsageError.self) { try ArgumentParser.parse(["skill"] + arguments) }
-        #expect(error.message.hasPrefix(message.replacing("dbq", with: name)), "\(error.message)")
+        #expect(error.message.hasPrefix(message.replacing("makisql", with: name)), "\(error.message)")
         #expect(error.command == .skill)
     }
 

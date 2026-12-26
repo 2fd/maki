@@ -38,7 +38,7 @@ quit() {
   done
 }
 
-# Moved and not copied: with two copies, macOS could open the other one when dbq asks for the app.
+# Moved and not copied: with two copies, macOS could open the other one when makisql asks for the app.
 install() {
   [[ -d "$BUILT" ]] || return 0
   mkdir -p "$HOME/Applications"

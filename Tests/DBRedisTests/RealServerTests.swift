@@ -3,10 +3,10 @@ import DBRedis
 import Foundation
 import Testing
 
-private let serverURL = ProcessInfo.processInfo.environment["DBQ_TEST_REDIS_URL"].flatMap { $0.isEmpty ? nil : $0 }
+private let serverURL = ProcessInfo.processInfo.environment["MAKISQL_TEST_REDIS_URL"].flatMap { $0.isEmpty ? nil : $0 }
 
-/// Runs against the server in `DBQ_TEST_REDIS_URL`. Every key it creates starts with a random prefix and is deleted at the end.
-@Suite("Redis: real server", .enabled(if: serverURL != nil, "Set DBQ_TEST_REDIS_URL to run these tests."), .serialized, .timeLimit(.minutes(1)))
+/// Runs against the server in `MAKISQL_TEST_REDIS_URL`. Every key it creates starts with a random prefix and is deleted at the end.
+@Suite("Redis: real server", .enabled(if: serverURL != nil, "Set MAKISQL_TEST_REDIS_URL to run these tests."), .serialized, .timeLimit(.minutes(1)))
 struct RealServerTests {
     private func connect(_ purpose: SessionPurpose = .interactive(readOnly: false), password: String? = nil) async throws -> RedisSession {
         var config = try ConnectionStringParser.parse(try #require(serverURL)).config
