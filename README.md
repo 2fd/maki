@@ -81,12 +81,12 @@ Con un certificado, macOS reconoce cada versión nueva y no vuelve a pedir el pa
 
 ## Descargar
 
-Cada [release](https://github.com/2fd/maki/releases) trae `Maki-<versión>-arm64.dmg`, firmado y notarizado por Apple, para Macs con Apple silicon. Abrilo y arrastrá Maki a Applications antes de usarla: si la abrís desde el `.dmg`, macOS la corre en una copia temporal y no se puede instalar `makisql`.
+Cada [release](https://github.com/2fd/maki/releases) trae `maki-<versión>-arm64.dmg`, firmado y notarizado por Apple, para Macs con Apple silicon. Abrilo y arrastrá Maki a Applications antes de usarla: si la abrís desde el `.dmg`, macOS la corre en una copia temporal y no se puede instalar `makisql`.
 
 Para comprobar que el `.dmg` lo compiló GitHub a partir del código de ese tag, con [`gh`](https://cli.github.com):
 
 ```bash
-gh attestation verify Maki-0.1.0-arm64.dmg --repo 2fd/maki \
+gh attestation verify maki-0.1.0-arm64.dmg --repo 2fd/maki \
   --source-ref refs/tags/v0.1.0 \
   --signer-workflow 2fd/maki/.github/workflows/release.yml
 ```

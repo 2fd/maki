@@ -35,7 +35,7 @@ jobs:
             echo "::error::The tag is $TAG, but AppIdentity.version is $version, so the tag has to be v$version"
             exit 1
           fi
-          echo "DMG=Maki-$version-arm64.dmg" >>"$GITHUB_ENV"
+          echo "DMG=maki-$version-arm64.dmg" >>"$GITHUB_ENV"
 
       - name: Import the certificate
         env:
