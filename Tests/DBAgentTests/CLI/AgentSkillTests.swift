@@ -173,7 +173,7 @@ struct AgentSkillTests {
         #expect(entries.count == ExitCodeEntry.all.count + 1)
         for (entry, text) in zip(ExitCodeEntry.all, entries) {
             #expect(text.hasPrefix("\(entry.code) \(entry.meaning).**"), "\(text)")
-            #expect(HelpText.text(for: nil).contains("\n  \(entry.code)  \(entry.meaning)\n"))
+            #expect(HelpText.text(for: nil).contains("\n  \(entry.code)  \(entry.meaning)" + (entry.advice.map { ". \($0)" } ?? "") + "\n"))
             for name in text.matches(of: /`([a-z]+(?:_[a-z]+)+)`/).map({ String($0.output.1) }) {
                 let code = try #require(AgentErrorCode(rawValue: name), "\(name)")
                 #expect(code.exitCode == entry.code, "\(name)")
