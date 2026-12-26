@@ -23,9 +23,11 @@ certificates() {
   done < <(security find-identity -v -p codesigning)
 }
 
-# Prints the hash of the certificate to sign with: of the team that signed the app before, if there is one, and Developer ID first.
-choose_certificate() { # team of the app that is already there, or nothing
-  local previous="$1" found type chosen
+# Prints the hash of the certificate to sign with: of the team that signed the app before, if there is one. Prod prefers Developer ID, which is for
+# what other people download, and nightly Apple Development. Then the key of Developer ID can go on asking before each use.
+choose_certificate() { # team of the app that is already there, or nothing; channel
+  local previous="$1" channel="$2" found type chosen types=("Developer ID Application" "Apple Development")
+  if [[ "$channel" = nightly ]]; then types=("Apple Development" "Developer ID Application"); fi
   found="$(certificates)"
   [[ -n "$found" ]] || fail "no Apple signing certificate found. Create a free one in Xcode > Settings > Accounts >
 Manage Certificates > + > Apple Development, or pass --adhoc (macOS will ask for your password after every rebuild)."
@@ -39,7 +41,7 @@ $(sed 's/^/  /' <<<"$found")"
     fail "there are certificates of more than one team. Set CODESIGN_TEAM to the one of the app:
 $(sed 's/^/  /' <<<"$found")"
   fi
-  for type in "Developer ID Application" "Apple Development"; do
+  for type in "${types[@]}"; do
     chosen="$(awk -F'\t' -v type="$type:" 'index($3, type) == 1 { print $1; exit }' <<<"$found")"
     if [[ -n "$chosen" ]]; then echo "$chosen"; return; fi
   done

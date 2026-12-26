@@ -40,7 +40,7 @@ if [[ $ADHOC -eq 0 ]]; then
     [[ -n "$PREVIOUS_TEAM" ]] || PREVIOUS_TEAM="$(team_of_app "$app" "$BUNDLE_ID")"
   done
   IDENTITY="${CODESIGN_IDENTITY:-}"
-  if [[ -z "$IDENTITY" ]]; then IDENTITY="$(choose_certificate "${CODESIGN_TEAM:-$PREVIOUS_TEAM}")"; fi
+  if [[ -z "$IDENTITY" ]]; then IDENTITY="$(choose_certificate "${CODESIGN_TEAM:-$PREVIOUS_TEAM}" "$CHANNEL")"; fi
 fi
 
 echo "Building $NAME $VERSION ($COMMIT)"

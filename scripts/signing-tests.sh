@@ -24,7 +24,7 @@ failures=0
 check() { # what, expected, actual
   if [[ "$3" == $2 ]]; then echo "ok    $1"; else echo "FAIL  $1: expected “$2”, got “$3”"; failures=1; fi
 }
-choice() { (choose_certificate "$1") 2>&1 || true; }
+choice() { (choose_certificate "$1" "${2:-prod}") 2>&1 || true; } # team, channel
 
 reset
 check "without certificates it says how to get one" "error: no Apple signing certificate found*" "$(choice "")"
@@ -33,12 +33,14 @@ certificate personal "Apple Development" "Ada (PERSON0001)" PERSONAL01
 check "the only one there is" "$personal" "$(choice "")"
 certificate release "Developer ID Application" "Ada (PERSONAL01)" PERSONAL01
 check "Developer ID goes first in a team" "$release" "$(choice "")"
+check "but not for nightly" "$personal" "$(choice "" nightly)"
 check "the team of the app that is there" "$release" "$(choice PERSONAL01)"
 
 certificate employer "Developer ID Application" "Employer Inc (EMPLOYER01)" EMPLOYER01
 check "two teams and no app stop the build" "error: there are certificates of more than one team.*$personal*PERSONAL01*$employer*EMPLOYER01*" "$(choice "")"
 check "with an app its team wins, whatever the order" "$release" "$(choice PERSONAL01)"
 check "also when it only has Apple Development" "$employer" "$(choice EMPLOYER01)"
+check "nightly takes Developer ID if the team has nothing else" "$employer" "$(choice EMPLOYER01 nightly)"
 check "another team never takes the place of the first" "error: there is no valid certificate of team GONE000001*CODESIGN_TEAM*" "$(choice GONE000001)"
 
 reset
