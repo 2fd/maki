@@ -68,6 +68,7 @@ actor D1Session: RemoteSession {
         guard !statements.contains(where: \.controlsTransaction) else {
             throw DBError.unsupported("D1 has no transactions from outside of a Worker: it saves each statement when it ends. Remove BEGIN, COMMIT, ROLLBACK and SAVEPOINT. Nothing was run.")
         }
+        if options.isAtomic { return try await runTogether(statements, options) }
         var results: [ResultSet] = []
         for statement in statements { results.append(try await run(statement, sending: D1Statement(writing: statement.text), options)) }
         return results
@@ -81,17 +82,34 @@ actor D1Session: RemoteSession {
             }).first else {
                 throw DBError.protocolViolation("D1 gave no result.")
             }
-            var set = Self.resultSet(result, duration: start.duration(to: .now))
-            if statement.changesRows { set.affectedRows = result.changes }
-            if !result.roundedColumns.isEmpty {
-                let names = result.roundedColumns.sorted().map { result.columns[$0] }
-                set.notices.append("D1 rounds whole numbers above 9,007,199,254,740,991, so the ones marked with \(D1Result.approximately) are not exact: \(quotedList(names)). "
-                    + "To see every digit, ask for the number as text, as in CAST(id AS TEXT).")
-            }
-            return set
+            return Self.resultSet(result, of: statement, duration: start.duration(to: .now))
         } catch let error as DBError {
             throw statement.locating(error, in: sent.sql)
         }
+    }
+
+    /// All or nothing (TX-1): D1 saves the statements of one request together.
+    private func runTogether(_ statements: [UserStatement], _ options: ExecuteOptions) async throws -> [ResultSet] {
+        guard let first = statements.first else { return [] }
+        let sent = statements.map { D1Statement(writing: $0.text) }, mayWrite = statements.contains { $0.readOnlyProblem != nil }, start = ContinuousClock.now
+        do {
+            let results = try await perform { [service] in try await service.run(sent, mayWrite: mayWrite, readsOnly: false, timeout: options.timeout, rowLimit: options.rowLimit) }
+            return zip(statements, results).map { Self.resultSet($1, of: $0, duration: start.duration(to: .now)) }
+        } catch let error as DBError {
+            // D1 does not say which one failed.
+            throw statements.count == 1 ? first.locating(error, in: sent[0].sql) : error
+        }
+    }
+
+    private static func resultSet(_ result: D1Result, of statement: UserStatement, duration: Duration) -> ResultSet {
+        var set = resultSet(result, duration: duration)
+        if statement.changesRows { set.affectedRows = result.changes }
+        if !result.roundedColumns.isEmpty {
+            let names = result.roundedColumns.sorted().map { result.columns[$0] }
+            set.notices.append("D1 rounds whole numbers above 9,007,199,254,740,991, so the ones marked with \(D1Result.approximately) are not exact: \(quotedList(names)). "
+                + "To see every digit, ask for the number as text, as in CAST(id AS TEXT).")
+        }
+        return set
     }
 
     private static func resultSet(_ result: D1Result, duration: Duration) -> ResultSet {

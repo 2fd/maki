@@ -214,7 +214,7 @@ Disposición: barra lateral a la izquierda, tabs y contenido al centro, inspecto
   makisql guide                                    instrucciones breves para agentes
   makisql --version                                imprime "<nombre del CLI> <versión>", p. ej. `makisql-nightly 0.1.0`
   ```
-- **CLI-2** Opciones: `--reason`, `--database`, `--limit` (1.000 por defecto), `--timeout`, `--format table|json|jsonl|csv`. Sin TTY el formato por defecto es `json`.
+- **CLI-2** Opciones: `--reason`, `--database`, `--limit` (1.000 por defecto), `--timeout`, `--no-transaction` (TX-2), `--format table|json|jsonl|csv`. Sin TTY el formato por defecto es `json`.
 - **CLI-3** stdout solo lleva datos; el estado ("Waiting for approval in Maki…") va a stderr.
 - **CLI-4** Códigos de salida: `0` ok, `1` error del motor, `2` uso, `3` rechazada, vencida, detenida por el usuario después de aprobarla (`stopped_by_user`), o aprobada con un costo o una garantía que dejaron de ser ciertos (`terms_changed`), `4` bloqueada por política, `5` app no disponible, `6` timeout, `7` no se sabe si se ejecutó, también si el usuario detuvo un restore o un cambio que el servidor no confirmó como cancelado.
 - **CLI-5** Si la app está cerrada, la abre en segundo plano y espera hasta 10 s. Los dos tienen que ser de la misma versión del protocolo; si no, el error dice cuál actualizar.
@@ -235,13 +235,18 @@ Disposición: barra lateral a la izquierda, tabs y contenido al centro, inspecto
 
 ### Read-only
 - **RO-1** SQL: una sola sentencia. Se permiten `SELECT`, `WITH … SELECT`, `VALUES`, `TABLE`, `SHOW`, `DESCRIBE` y `EXPLAIN` de algo permitido. Las últimas tres no modifican datos y sirven para explorar.
-- **RO-2** Se rechaza: DML dentro de un CTE, `SELECT … INTO`, `INTO OUTFILE/DUMPFILE`, `FOR UPDATE/SHARE`, comentarios ejecutables de MySQL (`/*! */`, `/*M! */`), y funciones con efectos (`pg_terminate_backend`, `dblink*`, `lo_*` de escritura, `pg_read_file`, `set_config`, `nextval`, `LOAD_FILE`, `GET_LOCK`, …). Una función desconocida se permite con aviso, dentro de la transacción de solo lectura.
+- **RO-2** Se rechaza: DML dentro de un CTE, `SELECT … INTO`, `INTO OUTFILE/DUMPFILE`, `FOR UPDATE/SHARE`, comentarios ejecutables de MySQL (`/*! */`, `/*M! */`), y funciones con efectos (`pg_terminate_backend`, `dblink*`, `lo_*` de escritura, `pg_read_file`, `set_config`, `nextval`, `LOAD_FILE`, `GET_LOCK`, …). Las funciones son una lista de prohibidas, una por motor, en `DBPolicy/Dialects`: una desconocida se permite con aviso, dentro de la transacción de solo lectura.
 - **RO-3** Motor: Postgres ejecuta con protocolo extendido (una sentencia por mensaje) dentro de `BEGIN READ ONLY` y termina con `ROLLBACK`. MySQL usa `START TRANSACTION READ ONLY`, sin `CLIENT_MULTI_STATEMENTS`. Si el servidor no acepta la transacción de solo lectura, no se ejecuta.
 - **RO-4** La sesión fija `standard_conforming_strings=on` y un `sql_mode` conocido, para que el servidor lea la sentencia igual que el clasificador.
 - **RO-5** Redis y Memcached: lista de comandos permitidos. Fuera `EVAL`, `CONFIG`, `GETEX`, `GETDEL`, `SORT … STORE`, `gat` y todo lo desconocido.
 - **RO-6** MongoDB: `find`, `aggregate`, `count`, `distinct`, `listCollections`, `listIndexes`, `explain`. Se rechazan `$out`, `$merge`, `$where`, `$function` y `$accumulator` en cualquier nivel.
 - **RO-7** Lo que se ejecuta sale del mismo árbol que se clasificó, no de volver a interpretar el texto (Redis, Memcached, MongoDB).
 - **RO-8** Cada pedido de agente usa una sesión nueva y descartable.
+
+### Transacciones
+- **TX-1** Con `Read & write`, todo lo que manda el agente en una consulta corre en una sola transacción, que abre y cierra la app: se guarda todo o nada. Vale para PostgreSQL, MySQL, SQLite, D1 (un solo pedido) y Turso. Antes de preguntar se rechaza lo que no puede ir adentro o la termina (`COMMIT`, `VACUUM`, casi todo el DDL en MySQL), en `DBPolicy/TransactionPolicy.swift`. Después de cada sentencia el driver comprueba que la transacción siga abierta; si no, se detiene y responde que no se sabe qué se guardó.
+- **TX-2** `makisql query --no-transaction` la evita: cada sentencia se guarda al terminar. Con `Read-only` falla siempre, sin preguntar y sin mirar la sentencia (código 4).
+- **TX-3** La ventana de aprobación lo muestra siempre: verde (`In a transaction`) o rojo (`No transaction`), y si además cambia algo, con un aviso. También es rojo lo que escribe en un servicio sin transacciones (BigQuery, MongoDB, Redis, Memcached); lo que solo lee ahí no muestra nada. La aprobación queda atada a eso, y el registro de actividad lo guarda.
 
 ### Límites y registro
 - **SEC-1** Socket en `~/Library/Application Support/dev.frami.maki/agent.sock`, carpeta `0700`, socket `0600`, y se verifica que el UID del otro extremo sea el propio.

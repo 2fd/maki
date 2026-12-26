@@ -61,8 +61,10 @@ struct JobOptions: Sendable, Hashable {
     var rowLimit = AgentJob.defaultRowLimit
     /// `nil` is the usual one of the command.
     var timeout: Duration?
+    /// Only for a query.
+    var usesTransaction = true
 
     func job(_ operation: AgentJob.Operation) -> AgentJob {
-        AgentJob(connection: connection, operation: operation, database: database, reason: reason, rowLimit: rowLimit, timeout: timeout)
+        AgentJob(connection: connection, operation: operation, database: database, reason: reason, rowLimit: rowLimit, timeout: timeout, usesTransaction: usesTransaction)
     }
 }

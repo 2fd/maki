@@ -54,6 +54,17 @@ import Testing
         }
     }
 
+    /// TX-1: D1 saves the statements of one request together.
+    @Test func inATransactionItIsAllOrNothing() async throws {
+        let d1 = try await FakeD1(), session = try await d1.connect(.agent(readOnly: false)), atomic = ExecuteOptions(isAtomic: true)
+        let before = d1.statements.count
+        #expect(await failure { _ = try await session.execute("DELETE FROM orders; INSERT INTO nope VALUES (1)", options: atomic) }?.localizedDescription.contains("nope") == true)
+        #expect(try d1.engine.texts("SELECT count(*) FROM orders") == ["3"])
+        let results = try await session.execute("DELETE FROM orders WHERE id = 1; SELECT count(*) FROM orders", options: atomic)
+        #expect(results.map(\.affectedRows) == [1, nil] && results.last?.rows == [[.int(2)]])
+        #expect(d1.statements.dropFirst(before).map(\.count) == [2, 2])
+    }
+
     @Test func theWindowKnowsWhatTheTokenCanDo() async throws {
         let d1 = try await FakeD1()
         #expect(try await d1.connect(.interactive(readOnly: false), token: FakeD1.reader).userAccess() == .readOnly)

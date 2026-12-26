@@ -104,6 +104,7 @@ enum HelpText {
 
         Options:
           --file <path>        Read the statement from a file, up to \(FrameChannel.maximumFrame / 1024 / 1024) MB
+          --no-transaction     Save each statement when it ends. Only with read-write access
         \(jobOptions)
         \(format)
 
@@ -116,6 +117,10 @@ enum HelpText {
 
         If the access of the connection is read-only, only statements that read are allowed, such as one SELECT or EXPLAIN. The others are
         refused with the exit code 4, and nobody is asked. If it is read-write, send a change only when the user asked for that change.
+
+        With read-write access, everything that you send runs in one transaction, which the app starts and ends: if a statement fails, nothing is saved.
+        So do not write BEGIN or COMMIT. A few statements cannot run in one, such as VACUUM in PostgreSQL, and CREATE or ALTER in MySQL. They are
+        refused, and --no-transaction runs them without it: the user sees that in red. BigQuery, MongoDB, Redis and Memcached have no transactions.
 
         BigQuery, Cloudflare D1 and Turso charge for what a statement reads. rowsRead says how much it was in D1 and, for changes, in Turso. BigQuery
         says it before anything runs: the user sees the data and the cost, and a statement over the limit of the connection is refused without

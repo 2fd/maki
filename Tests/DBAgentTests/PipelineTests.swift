@@ -274,12 +274,12 @@ struct PipelineTests {
         #expect(error.message.count == 4_001)
     }
 
-    @Test func aFailedBatchSaysThatPartOfItMayHaveRun() async throws {
+    @Test func aFailedBatchSaysThatNothingWasSaved() async throws {
         let harness = Harness([Harness.connection(access: .readWrite)])
         harness.authority.approveAll()
         harness.sessions.onExecute { _, _ in throw DBError.server(ServerError(message: "duplicate key")) }
         let error = try #require(await failure { try await harness.query("INSERT INTO t VALUES (1); INSERT INTO t VALUES (1)") })
-        #expect(error.reasons == ["The statements before the one that failed may have run."])
+        #expect(error.reasons == ["It ran in a transaction, so nothing was saved."])
     }
 
     // MARK: Schema

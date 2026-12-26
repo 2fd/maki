@@ -104,7 +104,7 @@ struct Refusal: Error {
         let isUnknown = if case DBError.outcomeUnknown = error { true } else { false }
         if isStopped, !isAnswer(error) {
             // The drivers only say that it was cancelled when it had no effect, but that is about the last statement.
-            let hasNoEffect = request.assessment.isAllowedReadOnly || (error.isCancellation && statementCount == 1)
+            let hasNoEffect = request.assessment.isAllowedReadOnly || (error.isCancellation && (statementCount == 1 || request.savesTogether))
             return hasNoEffect ? stopped("statement", log: log) : stoppedHalfway("statement", "It may have run, all of it or a part.", log: log)
         }
         guard isStopped || !Task.isCancelled else {
@@ -128,7 +128,14 @@ struct Refusal: Error {
         default:
             AgentError(.internalError, "\(AppIdentity.appName) could not run the statement.")
         }
-        if statementCount > 1 { reply.reasons.append("The statements before the one that failed may have run.") }
+        if request.savesTogether, !request.assessment.isAllowedReadOnly, isAnswer(error) {
+            reply.reasons.append("It ran in a transaction, so nothing was saved.")
+        } else if statementCount > 1 {
+            reply.reasons.append("The statements before the one that failed may have run.")
+        }
+        if request.savesTogether, case DBError.server(let server) = error, server.code == "25001" {
+            reply.reasons.append("This statement cannot run in a transaction. With “--no-transaction” it runs without one, and the user sees it in red.")
+        }
         return ended(reply, log: log, isUnknown: isUnknown)
     }
 

@@ -11,7 +11,7 @@ extension SQLiteSession {
 
     private func execute(_ sql: SQLText, _ options: ExecuteOptions) async throws -> [ResultSet] {
         try await perform { handle in
-            var results = isReadOnly ? try runRead(sql, on: handle, options: options) : try runAll(sql, on: handle, options: options)
+            var results = isReadOnly ? try runRead(sql, on: handle, options: options) : options.isAtomic ? try runAtomically(sql, on: handle, options: options) : try runAll(sql, on: handle, options: options)
             if let last = results.indices.last { results[last].notices += takeNotices() }
             return results
         }
@@ -40,6 +40,20 @@ extension SQLiteSession {
         }
     }
 
+    /// All or nothing (TX-1). SQLite says whether the transaction is still open, also after an error that ends it.
+    private func runAtomically(_ sql: SQLText, on handle: SQLiteHandle, options: ExecuteOptions) throws -> [ResultSet] {
+        guard !handle.isInTransaction else { throw DBError.unsupported("This session has an open transaction. Commit it or roll it back first.") }
+        try handle.run("BEGIN")
+        do {
+            let results = try runAll(sql, on: handle, options: options)
+            try handle.run("COMMIT")
+            return results
+        } catch {
+            handle.rollBack()
+            throw error
+        }
+    }
+
     private func runAll(_ sql: SQLText, on handle: SQLiteHandle, options: ExecuteOptions) throws -> [ResultSet] {
         handle.guardian.mode = purpose.isInteractive ? .person : .agent
         defer { handle.guardian.mode = .app }
@@ -54,9 +68,11 @@ extension SQLiteSession {
             } catch let error as DBError where hadTransaction && !handle.isInTransaction {
                 throw error.adding("SQLite rolled back the open transaction.")
             }
+            // What follows would be saved at once.
+            if options.isAtomic, !handle.isInTransaction { throw DBError.outcomeUnknown("A statement ended the transaction, so what ran before it may be saved. The rest did not run.") }
             start = end
         }
-        if !purpose.isInteractive, handle.isInTransaction {
+        if !options.isAtomic, !purpose.isInteractive, handle.isInTransaction {
             handle.rollBack()
             throw DBError.unsupported("The statements left a transaction open. It was rolled back, so nothing of it was saved. End it with COMMIT.")
         }

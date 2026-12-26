@@ -10,19 +10,49 @@ extension MySQLSession {
         guard !statements.isEmpty else { return [] }
         return try await exclusively {
             try await ensureConnected()
-            var results: [ResultSet] = []
-            for (index, statement) in statements.enumerated() {
-                // Reconnecting in the middle of a script would lose the variables and tables that its first part made.
-                guard link.isOpen else { throw DBError.connection("The connection was lost before statement \(index + 1). The previous ones ran.") }
-                do {
-                    results += try await run(statement.text, options: options)
-                } catch DBError.server(var error) {
-                    error.position = SyntaxErrorLocator.position(in: statement.text, message: error.message).map { $0 + statement.range.lowerBound }
-                    throw DBError.server(error)
-                }
-            }
-            return results
+            if options.isAtomic, !purpose.isReadOnly { return try await runAtomically(statements, options: options) }
+            return try await runEach(statements, options: options)
         }
+    }
+
+    private func runEach(_ statements: [SourceStatement], options: ExecuteOptions) async throws -> [ResultSet] {
+        var results: [ResultSet] = []
+        for (index, statement) in statements.enumerated() {
+            // Reconnecting in the middle of a script would lose the variables and tables that its first part made.
+            guard link.isOpen else { throw DBError.connection("The connection was lost before statement \(index + 1). The previous ones ran.") }
+            do {
+                results += try await run(statement.text, options: options)
+                if options.isAtomic, await !link.status.contains(.inTransaction) {
+                    throw DBError.outcomeUnknown("The server ended the transaction when it ran statement \(index + 1), so what ran until then may be saved.")
+                }
+            } catch DBError.server(var error) {
+                error.position = SyntaxErrorLocator.position(in: statement.text, message: error.message).map { $0 + statement.range.lowerBound }
+                throw DBError.server(error)
+            }
+        }
+        return results
+    }
+
+    /// All or nothing (TX-1). MySQL saves everything until then when it runs some statements, and it only shows in its flags.
+    private func runAtomically(_ statements: [SourceStatement], options: ExecuteOptions) async throws -> [ResultSet] {
+        guard await !link.status.contains(.inTransaction) else { throw DBError.unsupported("This session has an open transaction. Commit it or roll it back first.") }
+        _ = try await send("START TRANSACTION", .protected)
+        let results: [ResultSet]
+        do { results = try await runEach(statements, options: options) } catch {
+            let isLost = !link.isOpen, isUndone = await rollBack()
+            await noteTransaction()
+            if !isUndone { throw DBError.outcomeUnknown("\(error.localizedDescription) A table has no transactions, so some changes were kept.") }
+            // Without a COMMIT, the server undoes it when it notices that nobody is there.
+            if isLost, case DBError.outcomeUnknown = error { throw DBError.connection("The connection was lost before the end of the transaction, so it was not saved.") }
+            throw error
+        }
+        do { try await commit() } catch {
+            await rollBack()
+            await noteTransaction()
+            throw error
+        }
+        await noteTransaction()
+        return results
     }
 
     /// One statement, in a transaction that the server keeps read-only when the session is.

@@ -99,7 +99,7 @@ extension MySQLSession {
     }
 
     /// Not cancellable: once it is sent, only its answer says whether the changes were saved.
-    private func commit() async throws {
+    func commit() async throws {
         do {
             try checkCancellation()
             _ = try await send("COMMIT", .protected, timeout: .seconds(600))

@@ -1,5 +1,6 @@
 import DBAgent
 import DBCore
+import DBPolicy
 import DBStore
 import Foundation
 
@@ -43,6 +44,7 @@ struct ActivityDetails: Codable, Hashable, Sendable {
     var usage: AuditRecord.Usage?
     /// What `ServiceKind` calls it. The entry only has the engine, and D1 and Turso have the one of a file.
     var service: String?
+    var transaction: TransactionUse?
 
     init(kind: Kind, peer: PeerIdentity, reason: String? = nil, denial: DenialReason? = nil, wasApproved: Bool? = nil) {
         self.kind = kind
@@ -64,5 +66,6 @@ struct ActivityDetails: Codable, Hashable, Sendable {
         transfer = try? container.decodeIfPresent(Transfer.self, forKey: .transfer)
         usage = try? container.decodeIfPresent(AuditRecord.Usage.self, forKey: .usage)
         service = try? container.decodeIfPresent(String.self, forKey: .service)
+        transaction = try? container.decodeIfPresent(TransactionUse.self, forKey: .transaction)
     }
 }

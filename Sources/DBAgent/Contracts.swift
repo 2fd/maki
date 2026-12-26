@@ -1,5 +1,6 @@
 import CryptoKit
 import DBCore
+import DBPolicy
 import Foundation
 
 /// Process that sent a request, read from the kernel, never from the message (APR-2).
@@ -87,10 +88,12 @@ public struct ApprovalRequest: Sendable, Identifiable {
     public let estimate: QueryEstimate?
     /// Who makes sure that nothing changes (D14). `nil` when the session may write, and for a dump, which is only ever read by this app.
     public let guarantee: ReadOnlyGuarantee?
+    /// `nil` when there is nothing to say about it: a schema, a dump, a restore, or a read where the service has no transactions (TX-3).
+    public let transaction: TransactionUse?
 
     public init(id: UUID = UUID(), receivedAt: Date, expiresAt: Date, peer: PeerIdentity, connection: ConnectionConfig, database: String?,
                 operation: AgentOperation, access: AgentAccess, assessment: StatementAssessment, reason: String?, rowLimit: Int,
-                estimate: QueryEstimate? = nil, guarantee: ReadOnlyGuarantee? = nil) {
+                estimate: QueryEstimate? = nil, guarantee: ReadOnlyGuarantee? = nil, transaction: TransactionUse? = nil) {
         self.id = id
         self.receivedAt = receivedAt
         self.expiresAt = expiresAt
@@ -104,6 +107,7 @@ public struct ApprovalRequest: Sendable, Identifiable {
         self.rowLimit = rowLimit
         self.estimate = estimate
         self.guarantee = guarantee
+        self.transaction = transaction
     }
 
     /// Hash of everything that decides what runs and where, and of what the user was told that it costs. Recomputed right before execution
@@ -111,13 +115,13 @@ public struct ApprovalRequest: Sendable, Identifiable {
     public var digest: Data {
         struct Bound: Encodable {
             let request: UUID, connection: ConnectionConfig, database: String?, operation: AgentOperation, access: AgentAccess, rowLimit: Int
-            let estimate: QueryEstimate?, guarantee: ReadOnlyGuarantee?
+            let estimate: QueryEstimate?, guarantee: ReadOnlyGuarantee?, transaction: TransactionUse?
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         // Encoding plain Codable structs cannot fail.
         let data = try! encoder.encode(Bound(request: id, connection: connection, database: database, operation: operation,
-                                             access: access, rowLimit: rowLimit, estimate: estimate, guarantee: guarantee))
+                                             access: access, rowLimit: rowLimit, estimate: estimate, guarantee: guarantee, transaction: transaction))
         return Data(SHA256.hash(data: data))
     }
 }
@@ -259,10 +263,12 @@ public struct AuditRecord: Sendable, Hashable, Codable, Identifiable {
     public var stop: Stop?
     /// `nil` where nobody measures it.
     public var usage: Usage?
+    /// The one of `ApprovalRequest`.
+    public var transaction: TransactionUse?
     /// - Parameter wasAnswered: `nil` decides it from the outcome.
     public init(id: UUID, date: Date, peer: PeerIdentity, connectionID: UUID?, connectionName: String, database: String? = nil, operation: AgentOperation, reason: String?,
                 outcome: AuditOutcome, duration: TimeInterval?, wasAnswered: Bool? = nil, transfer: AgentTransfer? = nil, stop: Stop? = nil,
-                usage: Usage? = nil) {
+                usage: Usage? = nil, transaction: TransactionUse? = nil) {
         self.id = id
         self.date = date
         self.peer = peer
@@ -281,6 +287,7 @@ public struct AuditRecord: Sendable, Hashable, Codable, Identifiable {
         self.transfer = transfer
         self.stop = stop
         self.usage = usage
+        self.transaction = transaction
     }
 }
 

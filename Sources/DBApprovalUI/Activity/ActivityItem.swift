@@ -33,6 +33,7 @@ struct ActivityItem: Identifiable, Hashable, Sendable {
             usage.bytesBilled.map { $0 == usage.bytesRead ? nil : ("Charged as", ByteText.size($0)) } ?? usage.bytesRead.map { _ in ("Charged as", "Unknown") },
         ].compactMap(\.self)
     }
+    var transaction: TransactionContent? { details?.transaction.map(TransactionContent.init) }
     /// What a dump or a restore left out.
     var warnings: [String] { transfer?.warnings ?? [] }
     /// The others say what was asked in words of the app.

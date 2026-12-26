@@ -64,6 +64,8 @@ private func drawApprovals(in studio: Studio) async throws {
     let requests: [(String, ApprovalRequest, Int, BiometryProblem?)] = [
         ("read", makeRequest(report, on: production, reason: "Checking whether yesterday’s deploy left orders stuck in “pending”."), 0, nil),
         ("write-production", makeRequest("DELETE FROM sessions;", on: writable, reason: "Clean up old sessions."), 0, nil),
+        ("transaction", makeRequest("UPDATE orders SET status = 'paid' WHERE id = 42;", on: writable, reason: "Fix the order of Ada.", transaction: .inside), 0, nil),
+        ("no-transaction", makeRequest("VACUUM orders;", on: writable, reason: "Free the space of the deleted orders. VACUUM cannot run in a transaction.", transaction: .declined), 0, nil),
         ("waiting", makeRequest("SELECT id, email FROM users LIMIT 20;", on: local), 3, nil),
         ("long", makeRequest(long, on: local, reason: "Weekly revenue."), 0, nil),
         ("hidden-characters", makeRequest("SELECT * FROM users WHERE role = 'admin\u{202E}' -- only guests\u{2066}", on: local), 0, nil),
@@ -84,14 +86,14 @@ private let peer = PeerIdentity(chain: [
     PeerProcess(pid: 4_003, name: AppIdentity.cliName), PeerProcess(pid: 4_002, name: "zsh"), PeerProcess(pid: 4_001, name: "claude"), PeerProcess(pid: 4_000, name: "Terminal"),
 ], workingDirectory: "/Users/ada/dev/shop-api")
 
-func makeRequest(_ statement: String, on connection: ConnectionConfig, reason: String? = nil, estimate: QueryEstimate? = nil, guarantee: ReadOnlyGuarantee? = nil) -> ApprovalRequest {
-    makeRequest(.query(statement: statement), on: connection, assessment: StatementPolicy.assess(statement, engine: connection.engine), reason: reason, estimate: estimate, guarantee: guarantee)
+func makeRequest(_ statement: String, on connection: ConnectionConfig, reason: String? = nil, estimate: QueryEstimate? = nil, guarantee: ReadOnlyGuarantee? = nil, transaction: TransactionUse? = nil) -> ApprovalRequest {
+    makeRequest(.query(statement: statement), on: connection, assessment: StatementPolicy.assess(statement, engine: connection.engine), reason: reason, estimate: estimate, guarantee: guarantee, transaction: transaction)
 }
 
 private func makeRequest(_ operation: AgentOperation, on connection: ConnectionConfig, assessment: StatementAssessment, reason: String?, estimate: QueryEstimate? = nil,
-                         guarantee: ReadOnlyGuarantee? = nil) -> ApprovalRequest {
+                         guarantee: ReadOnlyGuarantee? = nil, transaction: TransactionUse? = nil) -> ApprovalRequest {
     ApprovalRequest(receivedAt: .now, expiresAt: .now.addingTimeInterval(118), peer: peer, connection: connection, database: connection.database, operation: operation,
-                    access: connection.agentAccess, assessment: assessment, reason: reason, rowLimit: 1_000, estimate: estimate, guarantee: guarantee)
+                    access: connection.agentAccess, assessment: assessment, reason: reason, rowLimit: 1_000, estimate: estimate, guarantee: guarantee, transaction: transaction)
 }
 
 private var sampleActivity: [AuditRecord] {

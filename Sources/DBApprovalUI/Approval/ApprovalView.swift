@@ -180,7 +180,13 @@ private struct TargetRow: View {
                 }
                 // The requester can choose the database, so it has a line of its own. It is as wide as the panel, because some services only
                 // have a long identifier.
-                Text(content.place).font(.system(size: 12)).foregroundStyle(Palette.text).lineLimit(1).truncationMode(.middle).help(content.place)
+                HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
+                    Text(content.place).font(.system(size: 12)).foregroundStyle(Palette.text).lineLimit(1).truncationMode(.middle).help(content.place)
+                    if let transaction = content.transaction {
+                        Spacer(minLength: 0)
+                        StatusPill(transaction.title, tone: transaction.tone, symbol: transaction.symbol).fixedSize().help(transaction.explanation)
+                    }
+                }
                 if let detail = content.placeDetail { Text(detail).font(.system(size: 11)).foregroundStyle(Palette.textSecondary).lineLimit(1) }
                 if let guarantee = content.guarantee, let title = content.guaranteeTitle { GuaranteeNote(title: title, guarantee: guarantee, showsReason: !isCrowded).padding(.top, Spacing.xSmall) }
             }

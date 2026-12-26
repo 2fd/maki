@@ -35,6 +35,8 @@ struct ApprovalContent: Sendable {
     let rowLimit: Int
     let cost: CostContent?
     let guarantee: ReadOnlyGuarantee?
+    /// `nil` when there is nothing to say (TX-3).
+    let transaction: TransactionContent?
     /// What it does besides reading.
     let effect: Effect?
     /// The worst first.
@@ -61,6 +63,7 @@ struct ApprovalContent: Sendable {
         rowLimit = request.rowLimit
         cost = CostContent(request)
         guarantee = request.guarantee
+        transaction = request.transaction.map(TransactionContent.init)
         effect = Self.effect(of: request)
         let transfer: TransferContent? = if case .transfer(let transfer) = subject { transfer } else { nil }
         warnings = Self.warnings(of: request, transfer: transfer)
@@ -135,6 +138,7 @@ struct ApprovalContent: Sendable {
         var parts = ["\(requester.shortName) wants to \(action(on: connectionName)), alias \(connectionAlias).", "\(environment.displayName), \(access.displayName)."]
         if case .transfer(let transfer) = subject { parts.append("The file is \(transfer.shortPath).") }
         if let cost { parts.append(cost.spoken) }
+        if let transaction { parts.append("\(transaction.title).") }
         if let effect { parts.append("\(effect.title).") }
         parts += warnings.prefix(3).map(\.message)
         return parts.joined(separator: " ")
@@ -176,6 +180,9 @@ struct ApprovalContent: Sendable {
             warnings = [.init(severity: assessment.isDestructive ? .danger : .caution, message: "Runs everything in this file\(limit).")] + warnings.filter { !restatedWarnings.contains($0.message) }
         }
         if transfer?.hasHiddenCharacters == true { warnings.insert(.init(severity: .caution, message: "Hidden characters in names are shown as codes, such as ⟨U+202E⟩."), at: 0) }
+        if request.transaction == .declined, !(assessment.kind == .read && !assessment.isDestructive) {
+            warnings.insert(.init(severity: .danger, message: "Runs without a transaction: each statement is saved when it ends, and a failure doesn’t undo what ran before."), at: 0)
+        }
         // Before the others of its severity, because on a small screen the last ones have to be scrolled into view.
         if request.connection.environment == .production {
             let isRead = assessment.kind == .read && !assessment.isDestructive

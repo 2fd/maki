@@ -15,11 +15,12 @@ struct ArgumentParser {
     private enum Option: String, CaseIterable {
         case reason, database, limit, timeout, format, file, output, table, force, dir
         case structureOnly = "structure-only", dataOnly = "data-only", replaceExisting = "replace-existing", keepOwnership = "keep-ownership"
+        case noTransaction = "no-transaction"
 
         var name: String { "--" + rawValue }
         var takesValue: Bool {
             switch self {
-            case .force, .structureOnly, .dataOnly, .replaceExisting, .keepOwnership: false
+            case .force, .structureOnly, .dataOnly, .replaceExisting, .keepOwnership, .noTransaction: false
             default: true
             }
         }
@@ -102,7 +103,7 @@ struct ArgumentParser {
         case .guide: []
         case .connections, .status: [.format]
         case .schema: [.reason, .database, .limit, .timeout, .format]
-        case .query: [.reason, .database, .limit, .timeout, .format, .file]
+        case .query: [.reason, .database, .limit, .timeout, .format, .file, .noTransaction]
         case .dump: [.output, .table, .structureOnly, .dataOnly, .format, .force, .reason, .database, .timeout]
         case .restore: [.replaceExisting, .keepOwnership, .reason, .database, .timeout, .format]
         case .skill: [.dir, .force]
@@ -201,6 +202,7 @@ struct ArgumentParser {
                 """)
         }
         var options = JobOptions(connection: connection, database: values[.database], reason: values[.reason])
+        options.usesTransaction = !flags.contains(.noTransaction)
         if let limit = try number(.limit, in: 1...Int(Int32.max)) { options.rowLimit = limit }
         let isTransfer = command == .dump || command == .restore
         let longest = Int((isTransfer ? AgentJob.maximumTransferTimeout : AgentJob.maximumTimeout) / .seconds(1))

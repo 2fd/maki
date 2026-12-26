@@ -44,6 +44,22 @@ private let text = FakeColumn(name: "name")
         guard case .unsupported = await failure({ try await connect(without, .agent(readOnly: true)) }) else { Issue.record("it connected"); return }
     }
 
+    /// TX-1: what an agent that can write sends.
+    @Test func aTransactionThatWrites() async throws {
+        let server = try await FakeServer { sql, peer in
+            if sql.hasPrefix("ALTER") { return .ok(status: 2) }
+            return sql.hasPrefix("BAD") ? .error(1064, "syntax error") : sql.hasPrefix("UPDATE") ? .ok(affected: 2, status: 3) : nil
+        }
+        let atomic = ExecuteOptions(isAtomic: true), session = try await connect(server, .agent(readOnly: false))
+        #expect(try await session.execute("UPDATE a SET b = 1; UPDATE c SET d = 1", options: atomic).map(\.affectedRows) == [2, 2])
+        #expect(server.userStatements == ["START TRANSACTION", "UPDATE a SET b = 1", "UPDATE c SET d = 1", "COMMIT"])
+        guard case .server = await failure({ try await session.execute("UPDATE a SET b = 1; BAD", options: atomic) }) else { Issue.record("it ran"); return }
+        #expect(server.userStatements.suffix(4) == ["START TRANSACTION", "UPDATE a SET b = 1", "BAD", "ROLLBACK"])
+        // The server saved it at once, and only its flags say so.
+        guard case .outcomeUnknown = await failure({ try await session.execute("ALTER TABLE a ADD b int; UPDATE a SET b = 1", options: atomic) }) else { Issue.record("nobody noticed"); return }
+        #expect(server.userStatements.last == "ROLLBACK" && !server.userStatements.suffix(2).contains("UPDATE a SET b = 1"))
+    }
+
     /// Only what the server confirmed counts (D14).
     @Test func saysWhoEnforcesIt() async throws {
         #expect(await (try connect(FakeServer(), .agent(readOnly: true))).readOnlyGuarantee.isByServer)

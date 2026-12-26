@@ -5,7 +5,8 @@ import Foundation
 ///
 /// 2: dumps and restores, whose requests come with an open file.
 /// 3: services, and what a statement reads.
-let wireVersion = 3
+/// 4: `noTransaction`. An older app would not say it to the user.
+let wireVersion = 4
 
 // Every message is a JSON object with a `type`. The rest of the fields are next to it.
 private enum TypeKey: String, CodingKey { case type }
@@ -33,6 +34,7 @@ enum ClientMessage: Codable, Sendable {
         var content: DumpContent?
         var replacesExisting: Bool?
         var skipsOwnership: Bool?
+        var noTransaction: Bool?
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -52,6 +54,7 @@ enum ClientMessage: Codable, Sendable {
             case .query(let statement):
                 try container.encode(Kind.query, forKey: .type)
                 fields.statement = statement
+                if !job.usesTransaction { fields.noTransaction = true }
             case .schema(let object):
                 try container.encode(Kind.schema, forKey: .type)
                 fields.object = object
@@ -91,7 +94,7 @@ enum ClientMessage: Codable, Sendable {
                 operation = .query(statement: statement)
             }
             self = .request(.run(AgentJob(connection: fields.connection, operation: operation, database: fields.database, reason: fields.reason,
-                                          rowLimit: fields.rowLimit ?? AgentJob.defaultRowLimit, timeout: timeout)))
+                                          rowLimit: fields.rowLimit ?? AgentJob.defaultRowLimit, timeout: timeout, usesTransaction: fields.noTransaction != true)))
         }
     }
 }

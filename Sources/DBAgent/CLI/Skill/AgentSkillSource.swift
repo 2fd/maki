@@ -78,6 +78,12 @@ run it themselves, or give the connection Read & write access for agents in the 
 
 With `read-write`, a change needs the same approval. Send one only when the user asked for that change.
 
+**Everything that you send runs in one transaction,** which the app starts and ends: if a statement fails, nothing is saved. So
+never write BEGIN, COMMIT or ROLLBACK. A few statements cannot run in one: VACUUM, CREATE DATABASE and CREATE INDEX CONCURRENTLY
+in PostgreSQL, CREATE, ALTER, DROP and TRUNCATE in MySQL, VACUUM and ATTACH in SQLite. Those are refused with a reason, and only
+then add `--no-transaction`, which the user sees in red. Send that statement alone, and say in `--reason` why it needs it. With
+`read-only` access the option always fails. BigQuery, MongoDB, Redis and Memcached have no transactions, with or without it.
+
 **For something slow,** the description of the table has its indexes, and EXPLAIN the plan. Explain the real query, from the
 code or from the user, not one that you made up. EXPLAIN ANALYZE of a read is allowed too, and it runs the query.
 

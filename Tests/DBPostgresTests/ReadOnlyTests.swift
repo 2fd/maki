@@ -34,6 +34,22 @@ import Testing
         #expect(server.record.current.received.map { $0.range(of: execute) != nil } == [true, true])
     }
 
+    /// TX-1: what an agent that can write sends.
+    @Test func aTransactionThatWrites() async throws {
+        let server = try await FakePostgres { $0.hasPrefix("BAD") ? .error(code: "42601", message: "syntax error") : .command("UPDATE 2") }
+        let atomic = ExecuteOptions(isAtomic: true), session = try await server.connect(.agent(readOnly: false))
+        var marker = server.statements.count
+        #expect(try await session.execute("UPDATE a SET b = 1; UPDATE c SET d = 1", options: atomic).map(\.affectedRows) == [2, 2])
+        #expect(server.statements(after: marker) == ["BEGIN", "UPDATE a SET b = 1", "UPDATE c SET d = 1", "COMMIT"])
+        marker = server.statements.count
+        #expect(await dbError { try await session.execute("UPDATE a SET b = 1; BAD", options: atomic) }?.serverError?.code == "42601")
+        #expect(server.statements(after: marker) == ["BEGIN", "UPDATE a SET b = 1", "BAD", "ROLLBACK"])
+        // The policy refuses this one before. If it did not, the server still says that the transaction is over.
+        guard case .outcomeUnknown = await dbError({ try await session.execute("UPDATE a SET b = 1; CALL commits(); UPDATE c SET d = 1", options: atomic) }) else { Issue.record("nobody noticed"); return }
+        #expect(server.statements.last == "CALL commits()")
+        #expect(try await session.execute("UPDATE a SET b = 1", options: .init()).count == 1)
+    }
+
     /// Before the session is handed over.
     @Test func refusesAServerThatDoesNotEnforceIt() async throws {
         var settings = FakePostgres.Settings()

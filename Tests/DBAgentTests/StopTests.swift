@@ -64,7 +64,8 @@ struct StopTests {
         // The rows arrived anyway, and the user does not want the agent to have them.
         ("SELECT 1", .rows, .stoppedByUser),
         ("DELETE FROM t WHERE id = 1", .fails(.cancelled), .stoppedByUser), ("DELETE FROM t WHERE id = 1", .fails(.outcomeUnknown("Cut.")), .outcomeUnknown), ("DELETE FROM t WHERE id = 1", .fails(.connection("Cut.")), .outcomeUnknown),
-        ("DELETE FROM t WHERE id = 1; DELETE FROM u WHERE id = 1", .fails(.cancelled), .outcomeUnknown),
+        // In a transaction, stopping it undoes all of it.
+        ("DELETE FROM t WHERE id = 1; DELETE FROM u WHERE id = 1", .fails(.cancelled), .stoppedByUser),
         // It was too late, and the change is done.
         ("DELETE FROM t WHERE id = 1", .rows, nil), ("DELETE FROM t WHERE id = 1", .fails(.server(ServerError(message: "No."))), .serverError),
     ])

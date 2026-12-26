@@ -9,6 +9,7 @@ struct RequestPlan: Sendable {
     /// See `ApprovalRequest`.
     var estimate: QueryEstimate?
     var guarantee: ReadOnlyGuarantee?
+    var transaction: TransactionUse?
     /// `nil` for a statement.
     var transfer: TransferDesk.Work?
 }
@@ -34,6 +35,7 @@ enum RequestChecks {
         if job.rowLimit < 1 { return "The row limit must be at least 1." }
         if let timeout = job.timeout, timeout <= .zero { return "The timeout must be more than zero." }
         if let database = job.database, let problem = problem(withName: database) { return "The database name \(problem)" }
+        if !job.usesTransaction { guard case .query = job.operation else { return "Only a query can go without a transaction." } }
         if case .schema(let object?) = job.operation, let problem = problem(withName: object) { return "The object name \(problem)" }
         if case .dump(_, let objects?, _) = job.operation {
             if objects.isEmpty { return "The list of objects is empty." }
@@ -67,6 +69,10 @@ enum RequestChecks {
             if let object { _ = try reference(to: object, engine: connection.engine) }
             return StatementAssessment(kind: .read, statementCount: 1)
         case .query(let statement):
+            // First of all, so that it never depends on what the statement is (TX-2).
+            if !job.usesTransaction, connection.agentAccess != .readWrite {
+                throw .blocked(.blockedByPolicy, "“--no-transaction” needs Read & write access, and agents can only read from this connection. The statement was not run.")
+            }
             let assessment = StatementPolicy.assess(statement, engine: connection.engine)
             // Before the access, which has nothing to do with it: the agent learns what to correct, and the user is not asked in vain.
             if case .syntax(let message, let position)? = assessment.syntaxError { throw .unreadable(message, at: position) }
@@ -79,7 +85,27 @@ enum RequestChecks {
         }
     }
 
+    /// How a statement that passed the other checks will run, for the user to see it (TX-1, TX-3).
+    static func transaction(of job: AgentJob, _ assessment: StatementAssessment, on connection: ConnectionConfig) throws(Refusal) -> TransactionUse? {
+        guard case .query(let statement) = job.operation else { return nil }
+        guard connection.serviceKind.hasTransactions else { return assessment.isAllowedReadOnly ? nil : .unavailable }
+        // A session that only reads undoes its transaction. D1 has none to undo.
+        guard connection.agentAccess == .readWrite else { return connection.serviceKind == .d1 ? nil : .inside }
+        guard job.usesTransaction else { return .declined }
+        if let obstacle = TransactionPolicy.obstacle(in: statement, engine: connection.engine) {
+            throw .blocked(.unsupported, "The statement cannot run in a transaction. It was not run, and the user was not asked.", reasons: [
+                obstacle, "With “--no-transaction” each statement is saved when it ends, and the user sees it in red.",
+            ])
+        }
+        return .inside
+    }
+
     static func reference(to object: String, engine: Engine) throws(Refusal) -> ObjectRef {
         do { return try SchemaReader.reference(to: object, engine: engine) } catch { throw .blocked(.malformedRequest, error.localizedDescription) }
     }
+}
+
+extension ApprovalRequest {
+    /// A session that only reads has a transaction of its own, which it always undoes.
+    var savesTogether: Bool { access == .readWrite && transaction?.isInside == true }
 }

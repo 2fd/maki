@@ -103,6 +103,20 @@ import Testing
         #expect(try OtherApp(path).texts("SELECT count(*) FROM orders") == ["0"])
     }
 
+    /// TX-1
+    @Test func inATransactionItIsAllOrNothing() async throws {
+        let session = try await open(path, .agent(readOnly: false)), atomic = ExecuteOptions(isAtomic: true)
+        let error = await message { _ = try await session.execute("DELETE FROM orders; INSERT INTO nope VALUES (1)", options: atomic) }
+        #expect(error.hasPrefix("no such table: nope"))
+        #expect(try OtherApp(path).texts("SELECT count(*) FROM orders") == ["3"])
+        for text in ["DELETE FROM orders; COMMIT; DELETE FROM customers", "DELETE FROM orders; COMMIT"] { #expect(await message { _ = try await session.execute(text, options: atomic) } != nil) }
+        #expect(try OtherApp(path).texts("SELECT count(*) FROM customers") == ["3"])
+        #expect(try await session.execute("UPDATE customers SET notes = 1; SELECT count(*) FROM customers", options: atomic).map(\.affectedRows) == [3, nil])
+        #expect(try OtherApp(path).values("customers", "notes") == ["1", "1", "1"])
+        // Nothing stays open.
+        _ = try await session.one("VACUUM")
+    }
+
     @Test func aPersonCanUseOtherFiles() async throws {
         let other = try makeFile(folder, "CREATE TABLE more (a); INSERT INTO more VALUES (5)", name: "other.db")
         let session = try await open(path)

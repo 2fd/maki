@@ -4,9 +4,13 @@ import Foundation
 extension PostgresSession {
     public func execute(_ text: String, options: ExecuteOptions) async throws -> [ResultSet] {
         try await perform(timeout: options.timeout) { session in
-            let results = session.purpose.isReadOnly
-                ? try await session.runReadOnly(text, rowLimit: options.rowLimit, timeout: options.timeout).map { [$0] } ?? []
-                : try await session.runInteractive(text, rowLimit: options.rowLimit)
+            let results = if session.purpose.isReadOnly {
+                try await session.runReadOnly(text, rowLimit: options.rowLimit, timeout: options.timeout).map { [$0] } ?? []
+            } else if options.isAtomic {
+                try await session.runAtomically(text, rowLimit: options.rowLimit)
+            } else {
+                try await session.runInteractive(text, rowLimit: options.rowLimit)
+            }
             return await session.resultSets(results)
         }
     }
@@ -16,7 +20,8 @@ extension PostgresSession {
 
     // MARK: Simple protocol
 
-    private func runInteractive(_ text: String, rowLimit: Int?) async throws -> [StatementResult] {
+    /// - Parameter isAtomic: The caller started a transaction, and nothing may run outside of it.
+    private func runInteractive(_ text: String, rowLimit: Int?, isAtomic: Bool = false) async throws -> [StatementResult] {
         let connection = try await ready()
         let plan = StatementPlan(text, isLexerExact: connection.hasStandardStrings && server.family != .redshift)
         guard !plan.pieces.contains(where: \.isClientCopy) else { throw DBError.unsupported(Self.copyMessage) }
@@ -35,8 +40,43 @@ extension PostgresSession {
             var own = try Self.results(of: try await exchange(request, on: connection), text: piece.text, offset: piece.offset)
             if piece.changesSession, isAlone, let pooler = connection.pooler, !own.isEmpty { own[own.count - 1].notices.append(pooler.notice) }
             results += own
+            // What follows would be saved at once.
+            if isAtomic, connection.transaction != .open {
+                throw TransactionEnded()
+            }
         }
         return results
+    }
+
+    private struct TransactionEnded: Error {}
+
+    /// All or nothing. The server says after each statement whether the transaction is still open, so nothing that ends it goes unnoticed (TX-1).
+    private func runAtomically(_ text: String, rowLimit: Int?) async throws -> [StatementResult] {
+        let connection = try await ready()
+        guard connection.transaction == .idle else { throw DBError.unsupported("There is an open transaction. Commit it or roll it back first.") }
+        // Without a doubt about it, each statement goes alone and none can hide another.
+        guard StatementPlan(text, isLexerExact: connection.hasStandardStrings && server.family != .redshift).isExact else {
+            throw DBError.unsupported("It is not clear how the server reads this text, so it cannot run in a transaction. Nothing was run.")
+        }
+        do {
+            _ = try await run("BEGIN", on: connection)
+            guard connection.transaction == .open else { throw DBError.unsupported("The server did not start a transaction, so nothing was run.") }
+            let results: [StatementResult]
+            do { results = try await runInteractive(text, rowLimit: rowLimit, isAtomic: true) } catch is TransactionEnded {
+                throw DBError.outcomeUnknown("A statement ended the transaction, so what ran before it may be saved. The rest did not run.")
+            } catch DBError.outcomeUnknown(let message) {
+                // Without a COMMIT, the server undoes it when it notices that nobody is there.
+                throw DBError.connection("\(message) It was in a transaction that was not saved.")
+            }
+            // The answer to a COMMIT that did not work is `ROLLBACK`.
+            guard try await run("COMMIT", on: connection, mayHaveEffects: true).first?.tag == "COMMIT" else {
+                throw DBError.conflict("The server rolled back the transaction. Nothing was saved.")
+            }
+            return results
+        } catch {
+            if connection.isOpen, connection.transaction != .idle { await rollBack(connection) }
+            throw error
+        }
     }
 
     /// Runs text made by this module. Errors have no position, because the user did not write it.

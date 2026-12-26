@@ -197,6 +197,22 @@ struct RealServerTests {
         }
     }
 
+    /// TX-1
+    @Test func aTransactionThatWrites() async throws {
+        try await RealServer.withSchema { owner, schema in
+            _ = try await owner.execute("CREATE TABLE \(schema).t (n int PRIMARY KEY); INSERT INTO \(schema).t VALUES (1)", options: .init())
+            let session = try await RealServer.connect(.agent(readOnly: false)), atomic = ExecuteOptions(isAtomic: true), table = ObjectRef(schema: schema, name: "t")
+            #expect(await dbError { try await session.execute("INSERT INTO \(schema).t VALUES (2); INSERT INTO \(schema).t VALUES (1)", options: atomic) }?.serverError?.code == "23505")
+            #expect(try await owner.count(table, filter: .none).value == 1)
+            #expect(await dbError { try await session.execute("VACUUM \(schema).t", options: atomic) }?.serverError?.code == "25001")
+            #expect(try await session.execute("VACUUM \(schema).t", options: .init()).count == 1)
+            guard case .outcomeUnknown = await dbError({ try await session.execute("INSERT INTO \(schema).t VALUES (3); COMMIT; DELETE FROM \(schema).t", options: atomic) }) else { Issue.record("nobody noticed"); return }
+            #expect(try await session.execute("INSERT INTO \(schema).t VALUES (4); CREATE TABLE \(schema).u (n int); DELETE FROM \(schema).t WHERE n = 1", options: atomic).map(\.affectedRows) == [1, nil, 1])
+            #expect(try await owner.count(table, filter: .none).value == 2)
+            await session.close()
+        }
+    }
+
     /// It makes roles, so it only does something with a user that can.
     @Test func saysWhatTheUserCanDo() async throws {
         try await RealServer.withSchema { owner, schema in

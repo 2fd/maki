@@ -18,7 +18,14 @@ public struct ExecuteOptions: Sendable, Hashable {
     /// Maximum rows per result; `nil` means no limit.
     public var rowLimit: Int?
     public var timeout: Duration?
-    public init(rowLimit: Int? = nil, timeout: Duration? = nil) { self.rowLimit = rowLimit; self.timeout = timeout }
+    /// All the statements in one transaction, that is saved at the end or not at all. Only for sessions that can write: the others always undo theirs. A session
+    /// of a service without transactions ignores it, so whoever sets it has to know (`ServiceKind.hasTransactions`).
+    public var isAtomic: Bool
+    public init(rowLimit: Int? = nil, timeout: Duration? = nil, isAtomic: Bool = false) {
+        self.rowLimit = rowLimit
+        self.timeout = timeout
+        self.isAtomic = isAtomic
+    }
 }
 
 /// One live connection to a server. Implementations are actors: calls run one at a time, except `cancel`,

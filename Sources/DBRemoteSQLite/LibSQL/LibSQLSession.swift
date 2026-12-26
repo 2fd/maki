@@ -91,7 +91,9 @@ actor LibSQLSession: RemoteSession {
 
     func execute(_ text: String, options: ExecuteOptions) async throws -> [ResultSet] {
         let statements = UserStatement.all(in: text)
-        guard purpose.isReadOnly else { return try await perform { try await $0.run(statements, options) } }
+        guard purpose.isReadOnly else {
+            return try await perform { options.isAtomic ? try await $0.runAtomically(statements, options) : try await $0.run(statements, options) }
+        }
         guard statements.count <= 1 else { throw DBError.unsupported("A read-only session runs one statement at a time.") }
         guard let statement = statements.first else { return [] }
         if let problem = statement.readOnlyProblem { throw DBError.unsupported("This session is read-only. \(problem)") }
@@ -169,6 +171,60 @@ actor LibSQLSession: RemoteSession {
         }
         results[results.count - 1].notices.append("A transaction is open. The server undoes it when nothing runs for some seconds, or when it takes too long.")
         return results
+    }
+
+    /// All or nothing (TX-1).
+    private func runAtomically(_ statements: [UserStatement], _ options: ExecuteOptions) async throws -> [ResultSet] {
+        guard !statements.isEmpty else { return [] }
+        guard transaction == nil else { throw DBError.unsupported("This session has an open transaction. Commit it or roll it back first.") }
+        guard !statements.contains(where: \.controlsTransaction) else { throw DBError.unsupported("The statements already run in a transaction. Remove BEGIN, COMMIT and ROLLBACK. Nothing was run.") }
+        guard dialect == .streams else { return try await runInOneRequest(statements, options) }
+        do {
+            _ = try await run(alone: UserStatement(text: "BEGIN"), options)
+            guard transaction != nil else { throw DBError.unsupported("The server did not start a transaction, so nothing was run.") }
+            var results: [ResultSet] = []
+            for statement in statements {
+                results.append(try await run(alone: statement, options))
+                guard transaction != nil else { throw DBError.outcomeUnknown("The server ended the transaction, so what ran before may be saved.") }
+            }
+            _ = try await run(alone: UserStatement(text: "COMMIT"), options)
+            return results
+        } catch {
+            // The server undoes what nobody commits.
+            endTransaction()
+            throw error
+        }
+    }
+
+    private func run(alone statement: UserStatement, _ options: ExecuteOptions) async throws -> ResultSet {
+        let mayWrite = statement.readOnlyProblem != nil
+        return try await withLimit(options.timeout, mayWrite: mayWrite && statement.savesTransaction) { try await $0.runAny(statement, mayWrite: mayWrite, options) }
+    }
+
+    /// For a server that keeps nothing between requests.
+    private func runInOneRequest(_ statements: [UserStatement], _ options: ExecuteOptions) async throws -> [ResultSet] {
+        let start = ContinuousClock.now, commit = statements.count + 1
+        let steps = [HranaStep("BEGIN")] + statements.enumerated().map { HranaStep($1.text, if: .ok($0)) }
+            + [HranaStep("COMMIT", if: .ok(commit - 1)), HranaStep("ROLLBACK", if: .not(.ok(commit)))]
+        return try await withLimit(options.timeout, mayWrite: true) { session in
+            let answer: HranaResponse
+            do {
+                answer = try await session.server.pipeline([.batch(steps)], baton: nil, at: session.server.address, path: "v2/pipeline", timeout: session.patience.statement).responses[0]
+            } catch let failure as HranaFailure where failure.kind == .doubtful {
+                throw DBError.outcomeUnknown("\(failure.error.localizedDescription) It is not known if the changes were saved.")
+            }
+            if let error = answer.error { throw session.server.error(error) }
+            guard answer.steps.count == steps.count, answer.stepErrors.count == steps.count else { throw DBError.outcomeUnknown("The server did not say if the changes were saved.") }
+            for (index, statement) in statements.enumerated() { if let error = answer.stepErrors[index + 1] { throw statement.locating(session.server.error(error), in: statement.text) } }
+            if let error = answer.stepErrors.lazy.compactMap(\.self).first { throw session.server.error(error) }
+            guard answer.steps[commit] != nil else { throw DBError.outcomeUnknown("The server did not say if the changes were saved.") }
+            return try zip(statements, answer.steps[1..<commit]).map { statement, step in
+                guard let step else { throw HranaServer.unreadable }
+                var result = Self.limited(step, options.rowLimit).resultSet(duration: start.duration(to: .now))
+                result.affectedRows = statement.changesRows ? step.affectedRows : nil
+                return result
+            }
+        }
     }
 
     private func endTransaction() {

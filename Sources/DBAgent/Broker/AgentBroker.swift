@@ -169,7 +169,7 @@ public final class AgentBroker: Sendable {
         let request = ApprovalRequest(id: trail.record.id, receivedAt: trail.record.date, expiresAt: now.addingTimeInterval(limit / .seconds(1)), peer: peer,
                                       connection: marked, database: plan.database, operation: trail.record.operation,
                                       access: connection.agentAccess, assessment: plan.assessment, reason: trail.record.reason,
-                                      rowLimit: min(job.rowLimit, max(1, policy.maximumRows)), estimate: plan.estimate, guarantee: plan.guarantee)
+                                      rowLimit: min(job.rowLimit, max(1, policy.maximumRows)), estimate: plan.estimate, guarantee: plan.guarantee, transaction: plan.transaction)
         try await Self.report(.waitingForApproval, limit, progress)
         let denial = await prompts.ask(.approval, limit: limit, capacity: policy.maximumQueueLength) { [self] in
             // The request may have waited behind others: asking about something that cannot run any more is useless, and a
@@ -199,6 +199,8 @@ public final class AgentBroker: Sendable {
                       _ progress: @escaping Progress) async throws(Refusal) -> RequestPlan {
         guard let use = job.operation.fileUse else {
             var plan = RequestPlan(database: job.database ?? connection.database, assessment: try RequestChecks.assess(job, on: connection))
+            plan.transaction = try RequestChecks.transaction(of: job, plan.assessment, on: connection)
+            record.transaction = plan.transaction
             if case .query(let statement) = job.operation, EstimateDesk.isUseful(for: connection) {
                 // It could not be asked anyway, and the service would hear about it.
                 guard await prompts.count < policy.maximumQueueLength else { throw .denied(.queueFull) }
@@ -253,7 +255,7 @@ public final class AgentBroker: Sendable {
             results = try await withDeadline(timeout + Self.statementGrace) {
                 switch request.operation {
                 case .query(let statement):
-                    try await session.execute(statement, options: ExecuteOptions(rowLimit: request.rowLimit, timeout: timeout))
+                    try await session.execute(statement, options: ExecuteOptions(rowLimit: request.rowLimit, timeout: timeout, isAtomic: request.savesTogether))
                 case .schema(let object):
                     try await withDeadline(timeout) { try await SchemaReader.read(object, from: session) }
                 case .dump, .restore:

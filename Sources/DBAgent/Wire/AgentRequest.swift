@@ -39,15 +39,18 @@ public struct AgentJob: Sendable, Hashable {
     /// For the statement alone, without the wait for the user. `nil` is `defaultTimeout` for a statement, and no limit for a dump or a
     /// restore.
     public var timeout: Duration?
+    /// `false` for `--no-transaction` (TX-2). Only for a query.
+    public var usesTransaction: Bool
 
     public init(connection: String, operation: Operation, database: String? = nil, reason: String? = nil,
-                rowLimit: Int = AgentJob.defaultRowLimit, timeout: Duration? = nil) {
+                rowLimit: Int = AgentJob.defaultRowLimit, timeout: Duration? = nil, usesTransaction: Bool = true) {
         self.connection = connection
         self.operation = operation
         self.database = database
         self.reason = reason
         self.rowLimit = rowLimit
         self.timeout = timeout
+        self.usesTransaction = usesTransaction
     }
 }
 

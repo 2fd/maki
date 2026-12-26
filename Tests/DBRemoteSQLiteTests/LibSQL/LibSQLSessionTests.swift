@@ -257,6 +257,19 @@ import Testing
         #expect(await eventually { libSQL.openTransactions == 0 })
     }
 
+    /// TX-1, also in a server that keeps nothing between requests.
+    @Test(arguments: [false, true]) func inATransactionItIsAllOrNothing(isSyncServer: Bool) async throws {
+        let libSQL = try await FakeLibSQL(rules: .init(isSyncServer: isSyncServer)), session = try await libSQL.connect(.agent(readOnly: false)), atomic = ExecuteOptions(isAtomic: true)
+        #expect(await failure { _ = try await session.execute("DELETE FROM orders; INSERT INTO nope VALUES (1)", options: atomic) }?.localizedDescription.contains("nope") == true)
+        #expect(await eventually { libSQL.openTransactions == 0 })
+        #expect(try libSQL.engine.texts("SELECT count(*) FROM orders") == ["3"])
+        #expect(await failure { _ = try await session.execute("DELETE FROM orders; COMMIT", options: atomic) }?.localizedDescription.hasSuffix("Nothing was run.") == true)
+        let results = try await session.execute("DELETE FROM orders WHERE id = 1; SELECT count(*) FROM orders", options: atomic)
+        #expect(results.last?.rows == [[.int(2)]] && results.count == 2)
+        #expect(try libSQL.engine.texts("SELECT count(*) FROM orders") == ["2"])
+        #expect(await eventually { libSQL.openTransactions == 0 })
+    }
+
     @Test func anAgentLeavesNoTransactionOpen() async throws {
         let libSQL = try await FakeLibSQL(), session = try await libSQL.connect(.agent(readOnly: false))
         #expect(await failure { _ = try await session.one("BEGIN; DELETE FROM orders") }?.localizedDescription.contains("It was rolled back") == true)

@@ -42,6 +42,21 @@ struct ContentTests {
         #expect(content("SELECT 1; SELECT 2").warnings.contains { $0.message.contains("2 statements") })
     }
 
+    /// TX-3: green when it is in a transaction, and red when it is not.
+    @Test func theTransactionHasAColor() {
+        func content(_ statement: String, _ use: TransactionUse?) -> ApprovalContent {
+            let request = makeRequest(.query(statement: statement), on: makeConnection(access: .readWrite))
+            return ApprovalContent(ApprovalRequest(receivedAt: request.receivedAt, expiresAt: request.expiresAt, peer: request.peer, connection: request.connection, database: nil, operation: request.operation,
+                                                   access: .readWrite, assessment: request.assessment, reason: nil, rowLimit: 1, transaction: use))
+        }
+        let inside = content("DELETE FROM a WHERE b = 1", .inside), outside = content("DELETE FROM a WHERE b = 1", .declined)
+        #expect(inside.transaction?.tone == .success && inside.transaction?.title == "In a transaction" && inside.announcement.contains("In a transaction."))
+        #expect(outside.transaction?.tone == .danger && outside.transaction?.title == "No transaction" && outside.announcement.contains("No transaction."))
+        #expect(outside.warnings.first?.severity == .danger && outside.warnings.first?.message.hasPrefix("Runs without a transaction") == true)
+        #expect(!inside.warnings.contains { $0.message.contains("transaction") } && !content("SELECT 1", .declined).warnings.contains { $0.message.contains("transaction") })
+        #expect(content("SELECT 1", .unavailable).transaction?.tone == .danger && content("SELECT 1", nil).transaction == nil)
+    }
+
     @Test func aStatementThatNobodyUnderstandsSaysSo() {
         let content = content("FROBNICATE everything")
         #expect(content.effect == .init(title: "Unknown effect", tone: .danger))

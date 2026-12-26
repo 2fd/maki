@@ -56,6 +56,7 @@ public actor StoreAuditSink: AuditSink {
         var details = ActivityDetails(kind: .query, peer: record.peer)
         details.usage = record.usage.map(Self.forTheDisk)
         details.service = connection?.serviceKind.rawValue
+        details.transaction = record.transaction
         // The requester writes this name.
         let database = record.database.map { StatementRedactor.redact($0, engine: nil).statement }
         let place = database.map { connection?.engine.databaseTitle($0) ?? $0 }
