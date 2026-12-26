@@ -89,8 +89,8 @@ Maki busca versiones nuevas al abrirse y una vez por día, y te avisa en la vent
 Para comprobar que el `.dmg` lo compiló GitHub a partir del código de ese tag, con [`gh`](https://cli.github.com):
 
 ```bash
-gh attestation verify maki-0.1.0-arm64.dmg --repo 2fd/maki \
-  --source-ref refs/tags/v0.1.0 \
+gh attestation verify maki-0.2.0-arm64.dmg --repo 2fd/maki \
+  --source-ref refs/tags/v0.2.0 \
   --signer-workflow 2fd/maki/.github/workflows/release.yml
 ```
 

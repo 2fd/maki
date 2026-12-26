@@ -17,7 +17,7 @@ public enum AppIdentity {
     public static let bundleIdentifier = "dev.frami.maki"
     public static let cliName = "makisql"
     #endif
-    public static let version = "0.1.0"
+    public static let version = "0.2.0"
     /// On GitHub. Its releases have the updates (UPD-1).
     public static let repository = "2fd/maki"
 
