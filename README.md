@@ -90,8 +90,8 @@ Maki looks for new versions when it opens and once a day, and tells you in the c
 To verify that GitHub built the `.dmg` from the code of that tag, with [`gh`](https://cli.github.com):
 
 ```bash
-gh attestation verify maki-0.2.0-arm64.dmg --repo 2fd/maki \
-  --source-ref refs/tags/v0.2.0 \
+gh attestation verify maki-0.3.0-arm64.dmg --repo 2fd/maki \
+  --source-ref refs/tags/v0.3.0 \
   --signer-workflow 2fd/maki/.github/workflows/release.yml
 ```
 
