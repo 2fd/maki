@@ -18,9 +18,9 @@ protocol ApprovalPresenter: AnyObject {
     func dismiss()
 }
 
-/// Asks the user about each request with a floating panel and Touch ID (APR-1…APR-8). One request at a time, in order.
+/// Asks the user about each request with a floating panel (APR-1…APR-8). One request at a time, in order.
 ///
-/// The only way to an approval is a successful authentication of macOS, and it is bound to the digest of the request that
+/// The only way to an approval is a successful authentication of macOS, or the button if the user chose it in the settings or this Mac has no Touch ID now. It is bound to the digest of the request that
 /// the panel was made from.
 @MainActor
 public final class ApprovalCoordinator: ApprovalAuthority {
@@ -30,7 +30,7 @@ public final class ApprovalCoordinator: ApprovalAuthority {
     private struct Entry {
         let id: Int
         let request: ApprovalRequest
-        let allowsPassword: Bool
+        let policy: AgentPolicy
         let continuation: CheckedContinuation<ApprovalDecision, Never>
     }
 
@@ -68,13 +68,13 @@ public final class ApprovalCoordinator: ApprovalAuthority {
     }
 
     public func requestApproval(for request: ApprovalRequest) async -> ApprovalDecision {
-        let allowsPassword = await policies.currentPolicy().allowsPasswordFallback
+        let policy = await policies.currentPolicy()
         lastID += 1
         let id = lastID
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 guard !Task.isCancelled else { return continuation.resume(returning: .denied(.requesterDisconnected)) }
-                entries.append(Entry(id: id, request: request, allowsPassword: allowsPassword, continuation: continuation))
+                entries.append(Entry(id: id, request: request, policy: policy, continuation: continuation))
                 showNext()
                 updateCount()
             }
@@ -88,7 +88,8 @@ public final class ApprovalCoordinator: ApprovalAuthority {
     private func showNext() {
         guard let next = entries.first, shown?.id != next.id else { return }
         let isReplacement = lastUnanswered.map { time.now().timeIntervalSince($0) < Self.replacementWindow } ?? false
-        let model = ApprovalModel(next.request, authenticator: authenticator, allowsPassword: next.allowsPassword, time: time, isReplacement: isReplacement,
+        let model = ApprovalModel(next.request, authenticator: authenticator, method: next.policy.approvalMethod,
+                                  standardDuration: next.policy.suggestedDuration, time: time, isReplacement: isReplacement,
                                   completion: { [weak self] in self?.answer(next.id, $0) })
         // It may have expired while it waited.
         guard entries.first?.id == next.id else { return }

@@ -213,22 +213,32 @@ public protocol ConnectionDirectory: Sendable {
     func allConnections() async throws -> [ConnectionConfig]
 }
 
+/// How the user says yes to a request (APR-5).
+public enum ApprovalMethod: String, Sendable, Hashable, Codable, CaseIterable {
+    case touchID
+    /// A click, which does not prove who makes it.
+    case button
+}
+
 public struct AgentPolicy: Sendable, Hashable, Codable {
     public var isPaused: Bool
     public var approvalTimeout: TimeInterval
-    /// Allows the macOS password when biometrics are unavailable (APR-5).
-    public var allowsPasswordFallback: Bool
     public var maximumRows: Int
     public var maximumResponseBytes: Int
     public var maximumQueueLength: Int
-    public init(isPaused: Bool = false, approvalTimeout: TimeInterval = 120, allowsPasswordFallback: Bool = true, maximumRows: Int = 10_000,
-                maximumResponseBytes: Int = 3_500_000, maximumQueueLength: Int = 20) {
+    /// With Touch ID, a Mac that does not have it at the moment uses the button (APR-5).
+    public var approvalMethod: ApprovalMethod
+    /// What the approval window has chosen for the connections that do not say it (APR-9).
+    public var suggestedDuration: ApprovalDuration
+    public init(isPaused: Bool = false, approvalTimeout: TimeInterval = 120, maximumRows: Int = 10_000,
+                maximumResponseBytes: Int = 3_500_000, maximumQueueLength: Int = 20, approvalMethod: ApprovalMethod = .touchID, suggestedDuration: ApprovalDuration = .once) {
         self.isPaused = isPaused
         self.approvalTimeout = approvalTimeout
-        self.allowsPasswordFallback = allowsPasswordFallback
         self.maximumRows = maximumRows
         self.maximumResponseBytes = maximumResponseBytes
         self.maximumQueueLength = maximumQueueLength
+        self.approvalMethod = approvalMethod
+        self.suggestedDuration = suggestedDuration
     }
 }
 

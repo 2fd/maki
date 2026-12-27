@@ -17,7 +17,7 @@ extension WindowTests {
         private let tables = ["public.orders", "public.order_items", "public.customers", "public.addresses", "public.payments", "public.refunds", "public.products", "public.product_images", "audit.events", "audit.sessions"]
 
         private func model(_ request: ApprovalRequest) -> ApprovalModel {
-            let model = ApprovalModel(request, authenticator: FakeDevice().authenticator(), allowsPassword: true, time: .system, completion: { _ in })
+            let model = ApprovalModel(request, authenticator: FakeDevice().authenticator(), time: .system, completion: { _ in })
             model.flow.frontChanged(true)
             model.visibilityChanged(true)
             return model
@@ -149,22 +149,23 @@ extension WindowTests {
             }
             func draw(_ name: String, _ prepare: (AgentSettingsModel) throws -> Void) async throws {
                 let (home, model) = try await model(prepare)
-                try await snapshot("settings-skill-\(name)", size: CGSize(width: 520, height: model.skillProblem == nil ? 170 : 220)) { Form { SkillSection(model: model) }.formStyle(.grouped) }
+                try await snapshot("settings-skill-\(name)", size: CGSize(width: 520, height: model.skillProblem == nil ? 240 : 290)) { Form { SkillSection(model: model) }.formStyle(.grouped) }
                 withExtendedLifetime(home) {}
             }
             try await draw("missing") { _ in }
-            try await draw("installed") { $0.installSkill() }
+            try await draw("installed") { for skill in $0.skills { $0.installSkill(at: skill.id) } }
+            try await draw("only-shared") { $0.installSkill(at: .shared) }
             try await draw("outdated") { model in
-                model.installSkill()
-                try FileManager.default.removeItem(at: #require(model.skill.link))
+                model.installSkill(at: model.places.all[1])
+                try Data(SealedSkill.seal("---\nname: old\n---\n\nOld\n").utf8).write(to: model.places.file)
             }
             try await draw("edited") { model in
-                model.installSkill()
-                let text = try String(contentsOf: model.skill.file, encoding: .utf8)
-                try Data((text + "Mine").utf8).write(to: model.skill.file)
-                model.removeSkill()
+                model.installSkill(at: model.places.all[1])
+                let text = try String(contentsOf: model.places.file, encoding: .utf8)
+                try Data((text + "Mine").utf8).write(to: model.places.file)
+                model.removeSkill(from: .shared)
             }
-            try await draw("blocked") { try makeFile(at: $0.skill.file, "of someone else") }
+            try await draw("blocked") { try makeFile(at: $0.places.file, "of someone else") }
         }
     }
 }

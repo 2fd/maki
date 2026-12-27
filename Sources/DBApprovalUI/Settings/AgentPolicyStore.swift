@@ -37,15 +37,16 @@ public final class AgentPolicyStore: AgentPolicyProviding {
     private struct Stored: Codable {
         var isPaused: Bool?
         var approvalTimeout: TimeInterval?
-        var allowsPasswordFallback: Bool?
         var maximumRows: Int?
         var maximumResponseBytes: Int?
         var maximumQueueLength: Int?
+        var approvalMethod: ApprovalMethod?
+        var suggestedDuration: ApprovalDuration?
         var alarm: AgentAlarm?
     }
 
     /// Paused until the vault is read: agents get nothing on a guess.
-    private static let closed = AgentPolicy(isPaused: true, allowsPasswordFallback: false)
+    private static let closed = AgentPolicy(isPaused: true)
 
     public private(set) var policy = AgentPolicyStore.closed
     /// Why the app itself paused the access (D1-2). It goes away when the user turns the access on again.
@@ -116,7 +117,7 @@ public final class AgentPolicyStore: AgentPolicyProviding {
         guard new != old else { return }
         let isRelaxed = Self.isRelaxed(old, to: new), oldAlarm = alarm
         if isRelaxed {
-            guard await authenticator.authorize(reason: "change what agents can do", allowsPassword: old.allowsPasswordFallback) else { throw .notConfirmed }
+            guard await authenticator.authorize(reason: "change what agents can do") else { throw .notConfirmed }
             // Also when it was paused already, and the user does not know about an alarm that just came.
             guard policy == old, alarm == oldAlarm else { throw .changedMeanwhile }
         }
@@ -142,9 +143,9 @@ public final class AgentPolicyStore: AgentPolicyProviding {
         }
     }
 
-    /// Asks the user to confirm something that gives more power to agents, under the current rules (SEC-2).
+    /// Asks the user to confirm something that gives more power to agents (SEC-2).
     public func authorize(reason: String) async -> Bool {
-        await authenticator.authorize(reason: reason, allowsPassword: await currentPolicy().allowsPasswordFallback)
+        await authenticator.authorize(reason: reason)
     }
 
     /// For `ConnectionRepository`, which asks before raising the access of a connection.
@@ -171,8 +172,9 @@ public final class AgentPolicyStore: AgentPolicyProviding {
 
     /// Whether anything lets agents do more, or makes an approval easier.
     static func isRelaxed(_ old: AgentPolicy, to new: AgentPolicy) -> Bool {
-        (old.isPaused && !new.isPaused) || (!old.allowsPasswordFallback && new.allowsPasswordFallback) || new.approvalTimeout > old.approvalTimeout
+        (old.isPaused && !new.isPaused) || new.approvalTimeout > old.approvalTimeout
             || new.maximumRows > old.maximumRows || new.maximumResponseBytes > old.maximumResponseBytes || new.maximumQueueLength > old.maximumQueueLength
+            || (old.approvalMethod == .touchID && new.approvalMethod != .touchID) || new.suggestedDuration > old.suggestedDuration
     }
 
     private static func inRange(_ policy: AgentPolicy) -> AgentPolicy {
@@ -184,8 +186,9 @@ public final class AgentPolicyStore: AgentPolicyProviding {
     }
 
     private static func stored(_ policy: AgentPolicy, _ alarm: AgentAlarm?) -> Stored {
-        Stored(isPaused: policy.isPaused, approvalTimeout: policy.approvalTimeout, allowsPasswordFallback: policy.allowsPasswordFallback,
-               maximumRows: policy.maximumRows, maximumResponseBytes: policy.maximumResponseBytes, maximumQueueLength: policy.maximumQueueLength, alarm: alarm)
+        Stored(isPaused: policy.isPaused, approvalTimeout: policy.approvalTimeout,
+               maximumRows: policy.maximumRows, maximumResponseBytes: policy.maximumResponseBytes, maximumQueueLength: policy.maximumQueueLength,
+               approvalMethod: policy.approvalMethod, suggestedDuration: policy.suggestedDuration, alarm: alarm)
     }
 
     /// A value that cannot be read pauses the access. The user can turn it on again.
@@ -194,8 +197,9 @@ public final class AgentPolicyStore: AgentPolicyProviding {
         let standard = AgentPolicy()
         return inRange(AgentPolicy(
             isPaused: stored.isPaused ?? standard.isPaused, approvalTimeout: stored.approvalTimeout ?? standard.approvalTimeout,
-            allowsPasswordFallback: stored.allowsPasswordFallback ?? standard.allowsPasswordFallback, maximumRows: stored.maximumRows ?? standard.maximumRows,
+            maximumRows: stored.maximumRows ?? standard.maximumRows,
             maximumResponseBytes: stored.maximumResponseBytes ?? standard.maximumResponseBytes,
-            maximumQueueLength: stored.maximumQueueLength ?? standard.maximumQueueLength))
+            maximumQueueLength: stored.maximumQueueLength ?? standard.maximumQueueLength,
+            approvalMethod: stored.approvalMethod ?? standard.approvalMethod, suggestedDuration: stored.suggestedDuration ?? standard.suggestedDuration))
     }
 }

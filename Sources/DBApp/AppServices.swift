@@ -33,7 +33,7 @@ final class AppServices {
 
     /// What may put a window on the screen by itself. Tests bring others.
     struct Panels {
-        var lock: @MainActor (ConnectionVault, AgentPolicyStore, BiometricAuthenticator) -> AppLock = { AppLock(vault: $0, policies: $1, authenticator: $2) }
+        var lock: @MainActor (ConnectionVault, BiometricAuthenticator) -> AppLock = { AppLock(vault: $0, authenticator: $1) }
         var approvals: @MainActor (AgentPolicyStore, BiometricAuthenticator) -> ApprovalCoordinator = { ApprovalCoordinator(authenticator: $1, policies: $0) }
         var saveLocation: any SaveLocationChooser = SavePanel()
         var restoreFiles: any RestoreFileChooser = OpenPanel()
@@ -79,8 +79,8 @@ final class AppServices {
         let schemas = SchemaCache(vault: vault, folder: surroundings.folder.appending(path: "schemas", directoryHint: .isDirectory))
         let settings = AppSettings(defaults: surroundings.defaults)
         let policies = AgentPolicyStore(vault: vault, authenticator: authenticator)
-        let lock = surroundings.panels.lock(vault, policies, authenticator)
-        let repository = ConnectionRepository(vault: vault, authorizer: policies.accessAuthorizer)
+        let lock = surroundings.panels.lock(vault, authenticator)
+        let repository = ConnectionRepository(vault: vault, standardDuration: { policies.policy.suggestedDuration }, authorizer: policies.accessAuthorizer)
         let windows = Windows(lock: lock)
         let editor = ConnectionEditor(windows: windows)
         // The same ones for the windows and for the agents. The sessions of a dump are in the registry too, so quitting waits for them.

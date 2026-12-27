@@ -2,7 +2,7 @@ import DBCore
 import DBDesign
 import SwiftUI
 
-/// The sensor, or why it cannot be used. The other ways to answer are over it, in `ApprovalChoice`.
+/// The sensor, or why it cannot be used. The other ways to answer are over it, in `ApprovalChoice`. When the button approves, it only has those.
 struct ApprovalFooter: View {
     let model: ApprovalModel
 
@@ -14,7 +14,10 @@ struct ApprovalFooter: View {
             } else {
                 if model.isReplacement { note("arrow.triangle.2.circlepath", ApprovalModel.replacementNote) }
                 if let text = model.longStatementNote { note("arrow.up.and.down.text.horizontal", text) }
-                SensorView(flow: model.flow, action: model.content.approvalAction)
+                switch model.method {
+                case .touchID: SensorView(flow: model.flow, action: model.content.approvalAction)
+                case .button: ApprovalChoice(model: model)
+                }
             }
         }
         .frame(maxWidth: .infinity)
@@ -33,7 +36,7 @@ struct ApprovalFooter: View {
 }
 
 /// What is approved (APR-10) and for how long (APR-9), which approve nothing by themselves, and at the other end the way to refuse. It goes over the
-/// line between what is asked and the sensor.
+/// line between what is asked and the sensor. The button to approve, when there is one, is the last.
 struct ApprovalChoice: View {
     static let height = LevelPicker.size.height
 
@@ -48,9 +51,22 @@ struct ApprovalChoice: View {
                 DurationMenu(durations: model.content.durations, duration: Binding { model.duration } set: { model.choose($0) }, explanation: explanation)
             }
             Spacer(minLength: 0)
-            deny
+            HStack(spacing: Spacing.small) {
+                deny
+                if model.method == .button { allow }
+            }
         }
         .frame(height: Self.height)
+    }
+
+    /// No key presses it, not even the space bar: the user may be typing for another app when the panel takes the keyboard (APR-5).
+    private var allow: some View {
+        Button("Allow", action: model.allow)
+            .buttonStyle(RaisedStyle(isApproval: true))
+            .focusable(false)
+            .disabled(!model.canAllow)
+            .help("Allow this request. \(explanation)")
+            .accessibilityHint(explanation)
     }
 
     /// Only this request. Then the next one comes to the screen.
@@ -66,15 +82,21 @@ struct ApprovalChoice: View {
 
 /// Like the controls next to it. The buttons of macOS let see what is behind them.
 private struct RaisedStyle: ButtonStyle {
+    var isApproval = false
+    @Environment(\.isEnabled) private var isEnabled
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(Palette.text)
+            .font(.system(size: 12, weight: isApproval ? .semibold : .medium))
+            .foregroundStyle(isApproval ? Palette.surface : Palette.text)
             .padding(.horizontal, Spacing.large)
             .frame(height: LevelPicker.size.height)
-            .background { RaisedFill(cornerRadius: LevelPicker.cornerRadius) }
-            .overlay { ControlOutline() }
+            .background {
+                if isApproval { RoundedRectangle(cornerRadius: LevelPicker.cornerRadius).fill(Palette.success) } else { RaisedFill(cornerRadius: LevelPicker.cornerRadius) }
+            }
+            .overlay { if !isApproval { ControlOutline() } }
             .overlay { RoundedRectangle(cornerRadius: LevelPicker.cornerRadius).fill(.black.opacity(configuration.isPressed ? 0.12 : 0)) }
+            .opacity(isEnabled ? 1 : 0.5)
             .contentShape(.rect)
     }
 }
@@ -103,7 +125,7 @@ private struct UnavailableNotice: View {
         VStack(spacing: Spacing.xSmall) {
             Image(systemName: "touchid").font(.system(size: 28, weight: .light)).foregroundStyle(Palette.textSecondary).accessibilityHidden(true)
             Text("Request denied").fontWeight(.semibold).foregroundStyle(Palette.text)
-            Text("\(problem.explanation) Using the macOS password instead is turned off in Settings > CLI mode.")
+            Text("\(problem.explanation) The macOS password isn’t available either.")
                 .font(.system(size: 12))
                 .foregroundStyle(Palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)

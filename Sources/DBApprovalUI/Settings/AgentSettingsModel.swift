@@ -30,12 +30,26 @@ public final class AgentSettingsModel {
     private(set) var isChangingPolicy = false
     /// What went wrong with the last change, and in which part of the screen.
     private(set) var policyProblem: (part: PolicyPart, text: String)?
+    /// Why this Mac has no Touch ID now, so a button approves.
+    private(set) var touchIDProblem: BiometryProblem?
     /// Where the CLI is installed, and whether the link still points to this copy of the app.
     private(set) var installation: (folder: URL, isOutdated: Bool)?
     private(set) var toolProblem: String?
-    let skill: SkillInstaller
-    private(set) var skillState: SkillInstaller.State
-    private(set) var skillProblem: String?
+    /// The skill in one of the places where agents look for it.
+    struct Skill: Identifiable, Equatable {
+        let id: SkillPlaces.Place
+        /// The agents that read it there.
+        let agents: String
+        let folder: String
+        let state: SkillInstaller.State
+        /// It is the shared folder under another name, so there is nothing to do in it.
+        let isJoined: Bool
+    }
+
+    let places: SkillPlaces
+    /// The shared one first.
+    private(set) var skills: [Skill] = []
+    private(set) var skillProblem: (place: SkillPlaces.Place, text: String)?
     /// The newest first.
     private(set) var standing: [StandingApproval] = []
     @ObservationIgnored private weak var keeper: (any StandingApprovalKeeping)?
@@ -56,12 +70,14 @@ public final class AgentSettingsModel {
         self.home = home.path(percentEncoded: false)
         suggestedFolder = home.appending(path: ".local/bin", directoryHint: .isDirectory)
         usualFolders = [suggestedFolder, home.appending(path: "bin", directoryHint: .isDirectory)] + otherFolders
-        skill = SkillInstaller(home: home)
-        skillState = skill.state
+        places = SkillPlaces(home: home)
+        lookAtSkills()
         findInstallation()
     }
 
     var policy: AgentPolicy { store.policy }
+    /// What happens now, and not what the user chose: that comes back with the sensor.
+    var approvesWithTouchID: Bool { policy.approvalMethod == .touchID && touchIDProblem == nil }
 
     public func connect(to keeper: some StandingApprovalKeeping) { self.keeper = keeper }
 
@@ -74,6 +90,7 @@ public final class AgentSettingsModel {
     }
 
     func load() async {
+        lookAtTouchID()
         await store.load()
         lookAtFiles()
     }
@@ -81,19 +98,18 @@ public final class AgentSettingsModel {
     /// Whether the tool and the skill are where they were.
     func lookAtFiles() {
         findInstallation()
-        let state = skill.state
+        let old = skills
+        lookAtSkills()
         // The user solved it in another app.
-        if state != skillState { skillProblem = nil }
-        skillState = state
+        if skills != old { skillProblem = nil }
     }
 
-    /// Without Touch ID the password is the only way to approve, and also to turn it on again.
-    func setAllowsPassword(_ isAllowed: Bool) async {
-        if !isAllowed, let problem = store.biometryProblem {
-            policyProblem = (.approval, "\(problem.explanation) Until it works, the password is the only way to approve, so it can’t be turned off.")
-            return
-        }
-        await change(.approval) { $0.allowsPasswordFallback = isAllowed }
+    func setApprovesWithTouchID(_ isOn: Bool) async { await change(.approval) { $0.approvalMethod = isOn ? .touchID : .button } }
+
+    /// It comes and goes, for example with the lid.
+    func lookAtTouchID() {
+        let problem = store.biometryProblem.flatMap { $0.leavesTheButton ? $0 : nil }
+        if problem != touchIDProblem { touchIDProblem = problem }
     }
 
     func change(_ part: PolicyPart, _ change: (inout AgentPolicy) -> Void) async {
@@ -123,13 +139,28 @@ public final class AgentSettingsModel {
 
     // MARK: Skill
 
-    func installSkill(replacingEdits: Bool = false) { changeSkill { () throws(SkillInstallerError) in try skill.install(replacingEdits: replacingEdits) } }
-    func removeSkill(discardingEdits: Bool = false) { changeSkill { () throws(SkillInstallerError) in try skill.remove(discardingEdits: discardingEdits) } }
+    func installSkill(at place: SkillPlaces.Place, replacingEdits: Bool = false) {
+        changeSkill(at: place) { () throws(SkillInstallerError) in try places.install(at: place, replacingEdits: replacingEdits) }
+    }
 
-    private func changeSkill(_ change: () throws(SkillInstallerError) -> Void) {
+    func removeSkill(from place: SkillPlaces.Place, discardingEdits: Bool = false) {
+        changeSkill(at: place) { () throws(SkillInstallerError) in try places.remove(from: place, discardingEdits: discardingEdits) }
+    }
+
+    private func changeSkill(at place: SkillPlaces.Place, _ change: () throws(SkillInstallerError) -> Void) {
         skillProblem = nil
-        do { try change() } catch { skillProblem = error.localizedDescription }
-        skillState = skill.state
+        do { try change() } catch { skillProblem = (place, error.localizedDescription) }
+        lookAtSkills()
+    }
+
+    private func lookAtSkills() {
+        skills = places.all.map { place in
+            let agents = switch place {
+            case .shared: places.readers.isEmpty ? "Codex, Cursor, Gemini CLI and others" : places.readers.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
+            case .link(let agent): agent.name
+            }
+            return Skill(id: place, agents: agents, folder: shown(places.folder(of: place)), state: places.state(of: place), isJoined: places.isJoined(place))
+        }
     }
 
     // MARK: -

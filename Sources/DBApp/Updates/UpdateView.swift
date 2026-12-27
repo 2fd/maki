@@ -118,7 +118,7 @@ struct UpdateBanner: View {
     }
 }
 
-/// Under About, in the menu of the app.
+/// Under About, in the menu of the app, and in its settings.
 struct UpdateItem: View {
     let services: AppServices
 
@@ -130,4 +130,29 @@ struct UpdateItem: View {
     }
 
     private func title(_ release: Release?) -> String { release.map { "Update to \(AppIdentity.appName) \($0.version)…" } ?? "Check for Updates…" }
+}
+
+/// In Settings > General. It does the same as the menu, so what it finds is in the window of the updates.
+struct UpdateRow: View {
+    let services: AppServices
+
+    var body: some View {
+        if let updater = services.updater {
+            LabeledContent {
+                UpdateItem(services: services)
+            } label: {
+                Text(verbatim: "\(AppIdentity.appName) \(updater.current)")
+                if let status = status(updater) { Text(verbatim: status) }
+            }
+        }
+    }
+
+    private func status(_ updater: Updater) -> String? {
+        switch updater.phase {
+        case .checking: "Checking for updates…"
+        case .upToDate: "It is the newest version."
+        case .failed(_, .check): "Could not check for updates."
+        case .idle, .available, .preparing, .quitting, .failed(_, .install): nil
+        }
+    }
 }

@@ -22,9 +22,9 @@ extension WindowTests {
         }
 
         /// The panel sizes itself, so the picture has the size that the user would see.
-        private func panel(_ name: String, _ request: ApprovalRequest, waiting: Int = 0, device: FakeDevice = FakeDevice(), allowsPassword: Bool = true,
+        private func panel(_ name: String, _ request: ApprovalRequest, waiting: Int = 0, device: FakeDevice = FakeDevice(), method: ApprovalMethod = .touchID,
                            height: CGFloat = 875, isInFront: Bool = true, isReplacement: Bool = false, prepare: (ApprovalModel) async throws -> Void = { _ in }) async throws {
-            let model = ApprovalModel(request, authenticator: device.authenticator(), allowsPassword: allowsPassword, time: .system, isReplacement: isReplacement, completion: { _ in })
+            let model = ApprovalModel(request, authenticator: device.authenticator(), method: method, time: .system, isReplacement: isReplacement, completion: { _ in })
             model.waitingCount = waiting
             model.flow.frontChanged(isInFront)
             model.visibilityChanged(true)
@@ -87,6 +87,18 @@ extension WindowTests {
             try await panel("duration-terminal", makeRequest(.query(statement: longQuery), on: connection, peer: peer), height: 700, prepare: untilSensing)
         }
 
+        /// The green button instead of the sensor (APR-5), in its widest row too.
+        @Test func button() async throws {
+            func isOn(_ model: ApprovalModel) async throws { try await eventually("the button is on") { model.canAllow } }
+            var peer = makePeer(), connection = writable
+            peer.anchor = lastingAgent
+            let read = AgentOperation.query(statement: "SELECT id, email FROM customers LIMIT 20;")
+            try await panel("button", makeRequest(read, on: connection, peer: peer, reason: "Looking for duplicated customers."), method: .button, prepare: isOn)
+            try await panel("button-settling", makeRequest(read, on: connection, peer: peer), method: .button)
+            connection.approvalDuration = .minutes30
+            try await panel("button-long-delete", makeRequest(.query(statement: longQuery), on: connection, peer: peer), method: .button, isReplacement: true) { try await isOn($0); $0.choose(.delete) }
+        }
+
         @Test func severalWaiting() async throws {
             try await panel("several-waiting", makeRequest(.query(statement: "SELECT id, email FROM customers LIMIT 20;")), waiting: 3, prepare: untilSensing)
         }
@@ -94,10 +106,19 @@ extension WindowTests {
         @Test func password() async throws {
             let request = makeRequest(.query(statement: "SELECT count(*) FROM orders;"))
             let closed = FakeDevice()
-            closed.problem = .notAvailable
+            closed.problem = .lockedOut
             try await panel("password", request, device: closed)
             try await panel("password-open", request, device: closed) { $0.usePassword() }
-            try await panel("unavailable", request, device: closed, allowsPassword: false)
+            let hopeless = FakeDevice()
+            hopeless.problem = .lockedOut
+            try await panel("unavailable", request, device: hopeless) { model in
+                model.usePassword()
+                try await eventually("macOS asks") { !hopeless.asking.isEmpty }
+                try hopeless.answer(.unavailable(.lockedOut))
+                try await eventually("it says why") { model.unavailableProblem != nil }
+            }
+            closed.problem = .notAvailable
+            try await panel("no-touch-id", request, device: closed) { model in try await eventually("the button is on") { model.canAllow } }
         }
 
         @Test func schema() async throws {
@@ -125,7 +146,7 @@ extension WindowTests {
         // MARK: What cannot be hidden
 
         private func picture(of request: ApprovalRequest) async -> Data {
-            let model = ApprovalModel(request, authenticator: FakeDevice().authenticator(), allowsPassword: true, time: .system, completion: { _ in })
+            let model = ApprovalModel(request, authenticator: FakeDevice().authenticator(), time: .system, completion: { _ in })
             return await SnapshotRenderer.png(of: ApprovalView(model, availableHeight: 875), size: CGSize(width: ApprovalView.width, height: 480), dark: false, after: .milliseconds(150))
         }
 
@@ -154,7 +175,7 @@ extension WindowTests {
                 let base = makeRequest(on: writable), warnings = (1...count).map { StatementWarning(severity: .danger, message: "Warning \($0)") }
                 let request = ApprovalRequest(receivedAt: base.receivedAt, expiresAt: base.expiresAt, peer: base.peer, connection: writable, database: "shop", operation: base.operation,
                                               access: .readWrite, assessment: StatementAssessment(kind: .write, statementCount: 1, isDestructive: true, warnings: warnings), reason: nil, rowLimit: 1)
-                let model = ApprovalModel(request, authenticator: FakeDevice().authenticator(), allowsPassword: true, time: .system, completion: { _ in })
+                let model = ApprovalModel(request, authenticator: FakeDevice().authenticator(), time: .system, completion: { _ in })
                 return fittingSize(of: ApprovalView(model, availableHeight: 875)).height
             }
             let line = height(2) - height(1)

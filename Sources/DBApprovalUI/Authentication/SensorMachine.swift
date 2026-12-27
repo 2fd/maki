@@ -68,7 +68,6 @@ struct SensorMachine: Sendable, Equatable {
         case evaluate(AuthenticationMethod)
     }
 
-    let allowsPassword: Bool
     /// Before the sensor turns on for the first time.
     private let firstPause: Duration
     private(set) var phase = Phase.hidden
@@ -84,8 +83,7 @@ struct SensorMachine: Sendable, Equatable {
     private var hasSensed = false
     private var cancellations = 0
 
-    init(allowsPassword: Bool, firstPause: Duration = SensorMachine.pause) {
-        self.allowsPassword = allowsPassword
+    init(firstPause: Duration = SensorMachine.pause) {
         self.firstPause = firstPause
     }
 
@@ -153,7 +151,6 @@ struct SensorMachine: Sendable, Equatable {
             guard isInFront || mayOpenDialog else { return move(to: .away, [.discard]) }
             return move(to: .settling, [.renew, .wait(hasSensed ? Self.pause : firstPause)])
         case .unavailable(let problem):
-            guard allowsPassword else { return move(to: .ended(.unavailable(problem)), [.discard]) }
             return move(to: .passwordOffered(problem), [.discard, .wait(Self.recheck)])
         }
     }

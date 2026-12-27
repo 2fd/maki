@@ -4,8 +4,8 @@ import Testing
 
 /// When the sensor is on, and when the password can replace it (APR-5, APR-7).
 struct SensorMachineTests {
-    private func sensing(allowsPassword: Bool = true) -> SensorMachine {
-        var machine = SensorMachine(allowsPassword: allowsPassword)
+    private func sensing() -> SensorMachine {
+        var machine = SensorMachine()
         #expect(machine.handle(.frontChanged(isInFront: true, .ready)) == [])
         _ = machine.handle(.appeared(.ready))
         _ = machine.handle(.waited(round: machine.round, .ready))
@@ -14,7 +14,7 @@ struct SensorMachineTests {
     }
 
     @Test func theSensorWaitsAfterTheContentAppears() {
-        var machine = SensorMachine(allowsPassword: true)
+        var machine = SensorMachine()
         #expect(machine.phase == .hidden)
         #expect(machine.handle(.appeared(.ready)) == [.renew, .wait(.milliseconds(600))])
         #expect(machine.phase == .settling)
@@ -36,7 +36,7 @@ struct SensorMachineTests {
     }
 
     @Test func aWaitOfAnEarlierRoundIsIgnored() {
-        var machine = SensorMachine(allowsPassword: true)
+        var machine = SensorMachine()
         _ = machine.handle(.appeared(.ready))
         let old = machine.round
         _ = machine.handle(.disappeared)
@@ -46,7 +46,7 @@ struct SensorMachineTests {
     }
 
     @Test func anotherQuestionDelaysTheSensorByAFullPause() {
-        var machine = SensorMachine(allowsPassword: true)
+        var machine = SensorMachine()
         _ = machine.handle(.appeared(.busy))
         for _ in 0..<3 { #expect(machine.handle(.waited(round: machine.round, .busy)) == [.wait(.milliseconds(600))]) }
         #expect(machine.phase == .settling)
@@ -63,21 +63,18 @@ struct SensorMachineTests {
     }
 
     @Test(arguments: BiometryProblem.allCases)
-    func withoutBiometryThePolicyDecides(_ problem: BiometryProblem) {
-        var open = SensorMachine(allowsPassword: true)
+    func withoutBiometryThePasswordIsOffered(_ problem: BiometryProblem) {
+        var open = SensorMachine()
         #expect(open.handle(.appeared(.unavailable(problem))) == [.discard, .wait(.seconds(1))])
         #expect(open.phase == .passwordOffered(problem))
-        var strict = SensorMachine(allowsPassword: false)
-        #expect(strict.handle(.appeared(.unavailable(problem))) == [.discard])
-        #expect(strict.phase == .ended(.unavailable(problem)))
         // Also when it stops working halfway, for example after too many wrong fingers.
-        var locked = sensing(allowsPassword: false)
+        var locked = sensing()
         _ = locked.handle(.answered(round: locked.round, .unavailable(.lockedOut)))
-        #expect(locked.phase == .ended(.unavailable(.lockedOut)))
+        #expect(locked.phase == .passwordOffered(.lockedOut))
     }
 
     @Test func thePasswordIsNeverOfferedWhileTouchIDWorks() {
-        for var machine in [SensorMachine(allowsPassword: true), sensing()] {
+        for var machine in [SensorMachine(), sensing()] {
             let phase = machine.phase
             #expect(machine.handle(.passwordChosen) == [])
             #expect(machine.phase == phase)
@@ -85,7 +82,7 @@ struct SensorMachineTests {
     }
 
     @Test func thePasswordCanBeTriedAgain() {
-        var machine = SensorMachine(allowsPassword: true)
+        var machine = SensorMachine()
         _ = machine.handle(.appeared(.unavailable(.notEnrolled)))
         #expect(machine.handle(.passwordChosen) == [.renew, .evaluate(.password)])
         _ = machine.handle(.answered(round: machine.round, .cancelled))
@@ -118,7 +115,7 @@ struct SensorMachineTests {
     }
 
     @Test func openingTheLidBringsTheSensorBack() {
-        var machine = SensorMachine(allowsPassword: true)
+        var machine = SensorMachine()
         _ = machine.handle(.appeared(.unavailable(.notAvailable)))
         #expect(machine.handle(.waited(round: machine.round, .unavailable(.disconnected))) == [.discard, .wait(.seconds(1))])
         #expect(machine.phase == .passwordOffered(.disconnected))
@@ -128,7 +125,7 @@ struct SensorMachineTests {
     }
 
     @Test func thePasswordDialogMayCoverTheWindow() {
-        var machine = SensorMachine(allowsPassword: true)
+        var machine = SensorMachine()
         _ = machine.handle(.appeared(.unavailable(.notAvailable)))
         _ = machine.handle(.passwordChosen)
         #expect(machine.handle(.disappeared) == [])
@@ -139,23 +136,21 @@ struct SensorMachineTests {
     }
 
     @Test func aSensorThatKeepsStoppingIsGivenUp() {
-        for allowsPassword in [true, false] {
-            var machine = sensing(allowsPassword: allowsPassword)
-            for _ in 1..<SensorMachine.maximumCancellations {
-                #expect(machine.handle(.answered(round: machine.round, .cancelled)) == [.renew, .wait(.milliseconds(600))])
-                _ = machine.handle(.waited(round: machine.round, .ready))
-            }
-            _ = machine.handle(.answered(round: machine.round, .cancelled))
-            #expect(machine.phase == (allowsPassword ? .passwordOffered(.notAvailable) : .ended(.unavailable(.notAvailable))))
+        var machine = sensing()
+        for _ in 1..<SensorMachine.maximumCancellations {
+            #expect(machine.handle(.answered(round: machine.round, .cancelled)) == [.renew, .wait(.milliseconds(600))])
             _ = machine.handle(.waited(round: machine.round, .ready))
-            #expect(machine.phase != .settling)
         }
+        _ = machine.handle(.answered(round: machine.round, .cancelled))
+        #expect(machine.phase == .passwordOffered(.notAvailable))
+        _ = machine.handle(.waited(round: machine.round, .ready))
+        #expect(machine.phase != .settling)
     }
 
     // MARK: Surfaces
 
     @Test func theSensorFollowsTheKeyboard() {
-        var machine = SensorMachine(allowsPassword: true)
+        var machine = SensorMachine()
         _ = machine.handle(.appeared(.ready))
         // Behind another app since the start: macOS asks in a dialog.
         _ = machine.handle(.waited(round: machine.round, .ready))
@@ -178,7 +173,7 @@ struct SensorMachineTests {
 
     @Test func aClosedOrCoveredDialogStaysClosed() {
         func inDialog() -> SensorMachine {
-            var machine = SensorMachine(allowsPassword: true)
+            var machine = SensorMachine()
             _ = machine.handle(.appeared(.ready))
             _ = machine.handle(.waited(round: machine.round, .ready))
             return machine
@@ -211,7 +206,7 @@ struct SensorMachineTests {
     }
 
     @Test func theFirstPauseCanBeLonger() {
-        var machine = SensorMachine(allowsPassword: true, firstPause: .seconds(2))
+        var machine = SensorMachine(firstPause: .seconds(2))
         #expect(machine.handle(.appeared(.ready)) == [.renew, .wait(.seconds(2))])
         #expect(machine.handle(.waited(round: machine.round, .busy)) == [.wait(.seconds(2))])
         // Hiding the panel, or moving to it, does not shorten it.
@@ -227,7 +222,7 @@ struct SensorMachineTests {
     @Test func noOrderOfEventsOpensAShortcut() {
         var random = SplitMix(state: 42)
         for _ in 0..<4_000 {
-            var machine = SensorMachine(allowsPassword: random.next(2) == 0)
+            var machine = SensorMachine()
             var isVisible = false, isInFront = false, mayOpenDialog = true
             for _ in 0..<30 {
                 let before = machine
@@ -251,7 +246,7 @@ struct SensorMachineTests {
                     #expect(before.phase == .settling && isVisible && event == .waited(round: before.round, .ready))
                     #expect(isInFront ? !machine.hasDialog : machine.hasDialog && mayOpenDialog)
                 }
-                if effects.contains(.evaluate(.password)) { #expect(machine.allowsPassword && event == .passwordChosen) }
+                if effects.contains(.evaluate(.password)) { #expect(event == .passwordChosen) }
                 if machine.phase == .ended(.authenticated), before.phase != machine.phase {
                     #expect(before.phase == .sensing || before.phase.isPassword)
                     #expect(event == .answered(round: before.round, .succeeded))

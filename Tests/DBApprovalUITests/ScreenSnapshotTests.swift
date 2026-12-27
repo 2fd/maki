@@ -14,11 +14,11 @@ extension WindowTests {
     struct ScreenSnapshotTests {
         // MARK: Lock
 
-        private func lockPicture(_ name: String, device: FakeDevice = FakeDevice(), backend: any VaultBackend = InMemoryVaultBackend(), policy: AgentPolicy = AgentPolicy(),
+        private func lockPicture(_ name: String, device: FakeDevice = FakeDevice(), backend: any VaultBackend = InMemoryVaultBackend(),
                                  prepare: (AppLock) async throws -> Void = { _ in }) async throws {
             let vault = ConnectionVault(backend: backend)
             if backend is InMemoryVaultBackend { try await vault.setSetting(Data(#"{"isEnabled":true}"#.utf8), for: AppLock.settingKey) }
-            let lock = AppLock(vault: vault, policies: StubPolicies(policy), authenticator: device.authenticator(), curtain: FakeCurtain(), time: .system)
+            let lock = AppLock(vault: vault, authenticator: device.authenticator(), curtain: FakeCurtain(), time: .system)
             await lock.start()
             lock.windowFrontChanged(true)
             try await prepare(lock)
@@ -57,11 +57,16 @@ extension WindowTests {
             waiting?.cancel()
             let closed = FakeDevice()
             closed.problem = .notAvailable
-            for allowsPassword in [true, false] {
-                try await lockPicture(allowsPassword ? "password" : "unavailable", device: closed, policy: AgentPolicy(allowsPasswordFallback: allowsPassword)) { lock in
+            for hasPassword in [true, false] {
+                try await lockPicture(hasPassword ? "password" : "unavailable", device: closed) { lock in
                     lock.windowVisibilityChanged(true)
                     lock.beginUnlocking()
                     try await eventually("it says why") { lock.flow != nil && lock.flow?.phase != .hidden }
+                    guard !hasPassword else { return }
+                    lock.flow?.usePassword()
+                    try await eventually("macOS asks") { !closed.asking.isEmpty }
+                    try closed.answer(.unavailable(.notAvailable))
+                    try await eventually("it gives up") { lock.flow?.phase == .ended(.unavailable(.notAvailable)) }
                 }
             }
             try await lockPicture("unreadable", backend: BrokenBackend(error: .accessDenied))
@@ -83,7 +88,7 @@ extension WindowTests {
         }
 
         @Test func agentSettings() async throws {
-            let size = CGSize(width: 520, height: 920)
+            let size = CGSize(width: 520, height: 1_120)
             let folder = try TemporaryFolder()
             let model = try await settings(folder.url)
             try await snapshot("settings", size: size) { AgentSettingsView(model) {} }
@@ -95,14 +100,16 @@ extension WindowTests {
             model.connect(to: keeper)
             model.lookAtStanding()
             #expect(model.standing.map(\.end) == ["42 min left", "until it closes"] && model.standing.map(\.what) == ["Can read, update and delete", "Can read"] && model.standing.map(\.who) == ["claude (3998)", "A terminal (zsh 3999)"])
-            try await snapshot("settings-standing", size: CGSize(width: 520, height: 1_060)) { AgentSettingsView(model) {} }
+            try await snapshot("settings-standing", size: CGSize(width: 520, height: 1_260)) { AgentSettingsView(model) {} }
             model.endStanding(model.standing[1].id)
             model.endStanding(model.standing[0].id)
             #expect(model.standing.isEmpty)
 
             model.install(in: model.suggestedFolder)
-            model.installSkill()
+            for skill in model.skills { model.installSkill(at: skill.id) }
             model.store.connect(to: FakePending())
+            for name in [".codex", ".cursor", ".gemini", ".config/opencode", ".cline"] { try FileManager.default.createDirectory(at: folder.url.appending(path: name), withIntermediateDirectories: true) }
+            model.lookAtFiles()
             await model.change(.pause) { $0.isPaused = true }
             await model.change(.approval) { $0.approvalTimeout = 60 }
             try await snapshot("settings-paused-installed", size: size) { AgentSettingsView(model) {} }
@@ -112,8 +119,8 @@ extension WindowTests {
             let blocked = try await settings(other.url, device: closed)
             try makeFile(at: blocked.suggestedFolder.appending(path: AppIdentity.cliName), "of someone else")
             blocked.install(in: blocked.suggestedFolder)
-            await blocked.setAllowsPassword(false)
-            try await snapshot("settings-problems", size: CGSize(width: 520, height: 1_020)) { AgentSettingsView(blocked) {} }
+            #expect(!blocked.approvesWithTouchID)
+            try await snapshot("settings-problems", size: CGSize(width: 520, height: 1_220)) { AgentSettingsView(blocked) {} }
 
             let unreadable = try await settings(other.url, backend: BrokenBackend(error: .accessDenied))
             try await snapshot("settings-unreadable", size: size) { AgentSettingsView(unreadable) {} }
@@ -121,7 +128,7 @@ extension WindowTests {
 
         @Test func lockSettings() async throws {
             let vault = ConnectionVault(backend: InMemoryVaultBackend())
-            let lock = AppLock(vault: vault, policies: StubPolicies(), authenticator: FakeDevice().authenticator(), curtain: FakeCurtain(), time: .system)
+            let lock = AppLock(vault: vault, authenticator: FakeDevice().authenticator(), curtain: FakeCurtain(), time: .system)
             await lock.start()
             try await snapshot("settings-lock", size: CGSize(width: 520, height: 150)) { Form { Section("Lock") { AppLockSettings(lock) } }.formStyle(.grouped) }
         }

@@ -38,13 +38,13 @@ func drawConnections(in studio: Studio) async throws {
         let vault = ConnectionVault(backend: InMemoryVaultBackend()), authenticator = BiometricAuthenticator { StillContext() }
         let policies = AgentPolicyStore(vault: vault, authenticator: authenticator)
         await policies.load()
-        let lock = AppLock(vault: vault, policies: policies, authenticator: authenticator), settings = makeSettings()
+        let lock = AppLock(vault: vault, authenticator: authenticator), settings = makeSettings()
         let agents = AgentSettingsModel(store: policies, tool: CommandLineTool(executable: URL(filePath: "/Applications/\(AppIdentity.appName).app/Contents/Helpers/\(AppIdentity.cliName)")))
-        try await studio.draw("settings-general", size: CGSize(width: 540, height: 460)) { GeneralSettings(settings) { AppLockSettings(lock) } }
+        try await studio.draw("settings-general", size: CGSize(width: 540, height: 640)) { GeneralSettings(settings) { AppLockSettings(lock) } updates: {} }
         try await studio.draw("settings-editor", size: CGSize(width: 540, height: 460)) { EditorSettings(settings) }
-        try await studio.draw("settings-agents", size: CGSize(width: 540, height: 920)) { AgentSettingsView(agents) {} }
+        try await studio.draw("settings-agents", size: CGSize(width: 540, height: 1_120)) { AgentSettingsView(agents) {} }
         await policies.pause(because: AgentAlarm(.readChangedDatabase, connectionName: "Shop storefront", requestID: UUID()))
-        try await studio.draw("settings-agents-alarm", size: CGSize(width: 540, height: 1_000)) { AgentSettingsView(agents) {} }
+        try await studio.draw("settings-agents-alarm", size: CGSize(width: 540, height: 1_200)) { AgentSettingsView(agents) {} }
     }
 }
 

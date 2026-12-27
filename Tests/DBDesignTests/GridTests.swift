@@ -57,6 +57,25 @@ extension WindowTests {
             #expect(grid.host.selection.cell == GridCell(row: 0, column: 0))
         }
 
+        /// DAT-8. What is edited and copied is the value.
+        @Test func theFormatOnlyChangesHowValuesLook() async throws {
+            var content = GridContent.sample(rows: 1, columns: 3)
+            (content.columns[0].kind, content.columns[1].kind, content.columns[1].typeName) = (.integer, .temporal, "timestamp")
+            content.rows = [[.int(1_234_567), .temporal("2026-01-31 14:30:05.123"), .text("2026-01-31")]]
+            let grid = try GridHarness(content), width = grid.table.tableColumns[1].width
+            #expect(grid.cellText(row: 0, column: 0) == "1234567" && grid.cellText(row: 0, column: 1) == "2026-01-31 14:30:05.123")
+            grid.host.format = ValueFormat(date: .dayMonthYear, time: .hours24, number: .comma)
+            await grid.settle()
+            #expect((0..<3).map { grid.cellText(row: 0, column: $0) } == ["1,234,567", "31/01/2026 14:30", "2026-01-31"])
+            #expect(grid.table.tableColumns[1].width < width, "The column follows the text")
+            #expect(content.copiedText(for: GridSelection(rows: [0], cell: GridCell(row: 0, column: 0))) == "1234567")
+            grid.press(.downArrow)
+            grid.press(.rightArrow)
+            grid.press(.carriageReturn)
+            await grid.settle()
+            #expect(grid.editorView?.string == "2026-01-31 14:30:05.123")
+        }
+
         // MARK: Updates
 
         @Test func onlyChangedCellsAreDrawnAgain() async throws {

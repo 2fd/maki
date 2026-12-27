@@ -11,7 +11,8 @@ struct GridCellText: Equatable {
     /// More than any column shows. Longer values end in an ellipsis and are read in the inspector.
     static let maximumLength = 400
 
-    init(_ value: DBValue?, isServerDefault: Bool = false) {
+    /// - Parameter formatted: what the user chose to see instead of the text of the value (DAT-8).
+    init(_ value: DBValue?, isServerDefault: Bool = false, formatted: String? = nil) {
         switch value {
         case nil: (text, style) = ("", .value)
         case .null?: (text, style) = isServerDefault ? ("DEFAULT", .serverDefault) : ("NULL", .null)
@@ -19,7 +20,7 @@ struct GridCellText: Equatable {
             let shown = data.prefix(Self.maximumLength / 2)
             let digits = shown.map { ($0 < 16 ? "0" : "") + String($0, radix: 16) }.joined()
             (text, style) = ("0x" + digits + (shown.count < data.count ? "…" : ""), .value)
-        case let value?: (text, style) = (Self.singleLine(value.displayText ?? ""), .value)
+        case let value?: (text, style) = (formatted ?? Self.singleLine(value.displayText ?? ""), .value)
         }
     }
 
@@ -56,8 +57,9 @@ extension GridContent {
             && rowStatus == other.rowStatus && editedCells == other.editedCells && columns == other.columns
     }
 
-    func cellText(at cell: GridCell) -> GridCellText {
-        GridCellText(value(at: cell), isServerDefault: rowStatus[cell.row] == .inserted && !editedCells.contains(cell))
+    func cellText(at cell: GridCell, in format: ValueFormat = .init()) -> GridCellText {
+        let value = value(at: cell), formatted = value.flatMap { format.text(for: $0, kind: columns[cell.column].kind, typeName: columns[cell.column].typeName) }
+        return GridCellText(value, isServerDefault: rowStatus[cell.row] == .inserted && !editedCells.contains(cell), formatted: formatted)
     }
 
     func isRightAligned(_ cell: GridCell) -> Bool {

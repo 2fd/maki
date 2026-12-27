@@ -287,7 +287,7 @@ final class AppFixture {
             vault: vault, sessions: sessions ?? server, closeTunnels: { journal.add("tunnels closed") }, authenticator: BiometricAuthenticator { WillingContext() },
             folder: folder.url, defaults: defaults, commandLineTool: URL(filePath: "/nowhere/makisql"), patience: patience, updates: updates,
             panels: AppServices.Panels(
-                lock: { AppLock(vault: $0, policies: $1, authenticator: $2, curtain: curtain, time: .system, focus: FocusKeeper(.nobody), workspace: NotificationCenter()) },
+                lock: { AppLock(vault: $0, authenticator: $1, curtain: curtain, time: .system, focus: FocusKeeper(.nobody), workspace: NotificationCenter()) },
                 approvals: { ApprovalCoordinator(authenticator: $1, policies: $0, time: .system, presenter: presenter) },
                 saveLocation: panels, restoreFiles: panels, notice: { panels.read($0) }, question: question)))
     }

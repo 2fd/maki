@@ -31,11 +31,12 @@ struct AgentFields: View {
     private var duration: some View {
         FormRow("Approve") {
             Picker("Approve", selection: $model.fields.approvalDuration) {
-                ForEach(ApprovalDuration.groups, id: \.self) { group in Section { ForEach(group, id: \.self) { Text($0.displayName).tag($0) } } }
+                Text("Default (\(model.standardDuration.displayName))").tag(ApprovalDuration?.none)
+                ForEach(ApprovalDuration.groups, id: \.self) { group in Section { ForEach(group, id: \.self) { Text($0.displayName).tag(ApprovalDuration?.some($0)) } } }
             }
             .labelsHidden()
             .fixedSize()
-            HintText("What the approval window suggests, for any action that asks. You can change it there each time. \(model.fields.approvalDuration.explanation)")
+            HintText("What the approval window suggests, for any action that asks. You can change it there each time, and the default in Settings > CLI mode. \(model.duration.explanation)")
             if model.raisesDuration { InlineMessage("macOS will ask you to confirm this when you save.", tone: .info) }
         }
     }

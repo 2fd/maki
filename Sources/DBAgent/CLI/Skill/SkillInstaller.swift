@@ -38,16 +38,19 @@ public struct SkillInstaller: Sendable {
 
     /// What agents read.
     public let file: URL
-    /// The link for Claude Code. `nil` when the user chose the folder.
+    /// The link for an agent that looks in another folder. `nil` when there is none, as in a folder that the user chose.
     public let link: URL?
 
     private let folder: URL
     private let linkFolder: URL?
 
     /// In `~/.agents/skills`, which several agents read, with a link in `~/.claude/skills`.
-    public init(home: URL = .homeDirectory) {
+    public init(home: URL = .homeDirectory) { self.init(home: home, agent: .claudeCode) }
+
+    /// - Parameter agent: the one of the link. `nil` for the file alone.
+    init(home: URL, agent: SkillAgent?) {
         self.init(folder: home.appending(path: ".agents/skills", directoryHint: .isDirectory),
-                  linkFolder: home.appending(path: ".claude/skills", directoryHint: .isDirectory))
+                  linkFolder: agent?.skills.map { home.appending(path: $0, directoryHint: .isDirectory) })
     }
 
     /// - Parameter folder: the one that has a folder for each skill, such as `.claude/skills` in a project.
@@ -69,10 +72,28 @@ public struct SkillInstaller: Sendable {
             case .otherVersion: .outdated
             case .current: found.link == .missing ? .outdated : .installed
             }
-        } catch {
-            return switch error {
-            case .edited(let path), .blocked(let path), .failed(let path, _): .blocked(path: path)
+        } catch { return Self.state(error) }
+    }
+
+    /// For the agent of the link, which has nothing without it.
+    var linkState: State {
+        do {
+            let found = try inspect()
+            guard let origin = found.origin, found.link != .missing else { return .notInstalled }
+            return switch origin {
+            case .edited: .edited
+            case .otherVersion: .outdated
+            case .current: .installed
             }
+        } catch { return Self.state(error) }
+    }
+
+    /// Both folders are the same one.
+    var isJoined: Bool { linkFolder != nil && (try? inspect())?.link == .notNeeded }
+
+    private static func state(_ error: SkillInstallerError) -> State {
+        switch error {
+        case .edited(let path), .blocked(let path), .failed(let path, _): .blocked(path: path)
         }
     }
 
@@ -83,13 +104,27 @@ public struct SkillInstaller: Sendable {
         if found.origin == .edited, !replacingEdits { throw .edited(path: SkillFolder.path(file)) }
         guard found.origin != .current || found.link == .missing else { return .unchanged }
 
-        let place = try SkillFolder(creating: folder)
-        let links: SkillFolder? = if let linkFolder { try SkillFolder(creating: linkFolder) } else { nil }
+        let place = try SkillFolder(creating: folder), links = try createLinkFolder()
         if found.origin != .current { try place.write(SealedSkill.seal(AgentSkill.text), replacing: found.origin != nil) }
-        // Asked again, because the first folder may have completed a link of the user to it.
-        if let links, try links.link(to: place, at: folder) == .missing { try links.createLink(to: place) }
+        if let links { try makeLink(in: links, to: place) }
         return found.origin == nil ? .installed : .updated
     }
+
+    /// The link needs the file, but an edited one is as good as any other.
+    func installLink() throws(SkillInstallerError) {
+        guard try inspect().origin == .edited else {
+            try install()
+            return
+        }
+        if let links = try createLinkFolder() { try makeLink(in: links, to: try SkillFolder(creating: folder)) }
+    }
+
+    func removeLink() throws(SkillInstallerError) { if try inspect().link == .ours, let linkFolder { try SkillFolder(linkFolder)?.removeLink() } }
+
+    private func createLinkFolder() throws(SkillInstallerError) -> SkillFolder? { if let linkFolder { try SkillFolder(creating: linkFolder) } else { nil } }
+
+    /// It looks first, because creating the folders may have completed a link of the user.
+    private func makeLink(in links: SkillFolder, to place: SkillFolder) throws(SkillInstallerError) { if try links.link(to: place, at: folder) == .missing { try links.createLink(to: place) } }
 
     /// Leaves the files that somebody else put in the folder of the skill.
     public func remove(discardingEdits: Bool = false) throws(SkillInstallerError) {

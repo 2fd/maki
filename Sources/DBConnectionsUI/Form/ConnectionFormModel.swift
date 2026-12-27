@@ -90,7 +90,10 @@ public final class ConnectionFormModel: Identifiable {
     /// The user will have to confirm it with Touch ID on save (SEC-2).
     var raisesAgentAccess: Bool { agentAccess.exceeds(original?.agentAccess ?? .readOnly) }
     /// So does suggesting to approve for longer (APR-9).
-    var raisesDuration: Bool { fields.approvalDuration > original?.suggestedDuration ?? .once }
+    var raisesDuration: Bool { duration > original?.approvalDuration ?? standardDuration }
+    /// The one of the settings, for the connections that do not say it.
+    var standardDuration: ApprovalDuration { repository.standardDuration() }
+    var duration: ApprovalDuration { fields.approvalDuration ?? standardDuration }
     /// Only what asks can be approved for a while.
     var hasDuration: Bool { agentAccess.canAsk && kind != .bigquery }
     /// Why the user cannot change anything here, so agents cannot either (MODE-8).

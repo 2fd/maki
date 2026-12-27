@@ -34,9 +34,9 @@ struct ApprovalHarness {
     let authenticator: BiometricAuthenticator
     let coordinator: ApprovalCoordinator
 
-    init(allowsPassword: Bool = true) {
+    init(method: ApprovalMethod = .touchID, duration: ApprovalDuration = .once) {
         authenticator = device.authenticator()
-        coordinator = ApprovalCoordinator(authenticator: authenticator, policies: StubPolicies(AgentPolicy(allowsPasswordFallback: allowsPassword)),
+        coordinator = ApprovalCoordinator(authenticator: authenticator, policies: StubPolicies(AgentPolicy(approvalMethod: method, suggestedDuration: duration)),
                                           time: clock.time, presenter: presenter)
     }
 
@@ -342,9 +342,9 @@ struct ApprovalTests {
 
     // MARK: Password
 
-    @Test func thePasswordReplacesAMissingSensor() async throws {
+    @Test func thePasswordReplacesALockedSensor() async throws {
         let harness = ApprovalHarness()
-        harness.device.problem = .notAvailable
+        harness.device.problem = .lockedOut
         let request = harness.request()
         let answer = await harness.ask(request)
         await harness.clock.advance(.seconds(3))
@@ -357,24 +357,32 @@ struct ApprovalTests {
         #expect(await answer.value == .approved(digest: request.digest))
     }
 
-    @Test func withoutPasswordNorSensorItIsDeniedAndExplained() async {
-        let harness = ApprovalHarness(allowsPassword: false)
-        harness.device.problem = .notAvailable
+    /// The user of macOS may have no password.
+    @Test func withoutPasswordNorSensorItIsDeniedAndExplained() async throws {
+        let harness = ApprovalHarness()
+        harness.device.problem = .lockedOut
         let answer = await harness.ask(harness.request())
+        harness.presenter.current?.usePassword()
+        await settle()
+        try harness.device.answer(.unavailable(.lockedOut))
         #expect(await answer.value == .denied(.authenticationUnavailable))
         // The requester has its answer, and the panel goes on saying why.
         let notice = harness.presenter.current
-        #expect(notice?.unavailableProblem == .notAvailable)
+        #expect(notice?.unavailableProblem == .lockedOut)
         notice?.usePassword()
-        #expect(harness.device.methods.isEmpty)
+        #expect(harness.device.methods == [.password])
         notice?.deny()
         #expect(harness.presenter.current == nil)
     }
 
-    @Test func theNextRequestReplacesTheNotice() async {
-        let harness = ApprovalHarness(allowsPassword: false)
+    @Test func theNextRequestReplacesTheNotice() async throws {
+        let harness = ApprovalHarness()
         harness.device.problem = .lockedOut
-        _ = await harness.ask(harness.request()).value
+        let first = await harness.ask(harness.request())
+        harness.presenter.current?.usePassword()
+        await settle()
+        try harness.device.answer(.unavailable(.lockedOut))
+        _ = await first.value
         let notice = harness.presenter.current
         harness.device.problem = nil
         let next = await harness.ask(harness.request("SELECT 2"))
@@ -400,6 +408,10 @@ struct ApprovalTests {
         try harness.device.answer(.unavailable(.lockedOut))
         await settle()
         #expect(harness.presenter.current?.flow.phase == .passwordOffered(.lockedOut))
+        // Otherwise anybody could lock the sensor to approve with a click.
+        await harness.clock.advance(.seconds(3))
+        harness.presenter.current?.allow()
+        #expect(harness.presenter.current?.method == .touchID && harness.presenter.current?.decision == nil)
         harness.presenter.current?.deny()
         #expect(await answer.value == .denied(.deniedByUser))
     }
@@ -412,7 +424,7 @@ struct ApprovalTests {
         let answer = await harness.ask(harness.request())
         await harness.clock.advance(.milliseconds(600))
         #expect(harness.device.isSensorOn)
-        let setting = Task { await harness.authenticator.authorize(reason: "change a setting", allowsPassword: true) }
+        let setting = Task { await harness.authenticator.authorize(reason: "change a setting") }
         await settle()
         #expect(harness.device.asking.map(\.reason) == ["change a setting"])
         await harness.clock.advance(.seconds(3))

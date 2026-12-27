@@ -32,7 +32,7 @@ func drawAgents(in studio: Studio) async throws {
     if studio.wants("lock") {
         // Never started: that would hide the windows of this process and draw over the screen of the user.
         let vault = ConnectionVault(backend: InMemoryVaultBackend()), authenticator = BiometricAuthenticator { StillContext() }
-        let lock = AppLock(vault: vault, policies: AgentPolicyStore(vault: vault, authenticator: authenticator), authenticator: authenticator)
+        let lock = AppLock(vault: vault, authenticator: authenticator)
         try await studio.draw("lock") { LockView(lock) }
     }
     if studio.wants("activity") {
@@ -75,7 +75,8 @@ private func drawApprovals(in studio: Studio) async throws {
         ("long", makeRequest(long, on: local, reason: "Weekly revenue."), 0, nil),
         ("hidden-characters", makeRequest("SELECT * FROM users WHERE role = 'admin\u{202E}' -- only guests\u{2066}", on: local), 0, nil),
         ("redis", makeRequest("HGETALL user:42:profile", on: cache), 0, nil),
-        ("password", makeRequest("SELECT count(*) FROM orders;", on: production), 0, .notAvailable),
+        ("password", makeRequest("SELECT count(*) FROM orders;", on: production), 0, .lockedOut),
+        ("button", makeRequest("SELECT count(*) FROM orders;", on: production), 0, .notAvailable),
     ]
     for (name, request, waiting, problem) in requests {
         let authenticator = BiometricAuthenticator { StillContext(problem: problem) }

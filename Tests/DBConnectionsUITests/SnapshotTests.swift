@@ -131,11 +131,11 @@ extension WindowTests {
         @Test func settings() async throws {
             let temporary = try TemporarySettings()
             let settings = temporary.settings
-            try await snapshot("settings-general", size: CGSize(width: 520, height: 540)) {
-                GeneralSettings(settings) { Toggle("Lock with Touch ID", isOn: .constant(false)) }
+            try await snapshot("settings-general", size: CGSize(width: 520, height: 790)) {
+                GeneralSettings(settings) { Toggle("Lock with Touch ID", isOn: .constant(false)) } updates: { LabeledContent("Maki 0.2.0") { Button("Check for Updates…") {} } }
             }
             try await snapshot("settings-window", size: CGSize(width: 540, height: 480)) {
-                SettingsView(settings) { Toggle("Lock with Touch ID", isOn: .constant(false)) } agents: { Text("Agents") }
+                SettingsView(settings) { Toggle("Lock with Touch ID", isOn: .constant(false)) } updates: { LabeledContent("Maki 0.2.0") { Button("Check for Updates…") {} } } agents: { Text("Agents") }
             }
             try await snapshot("settings-editor", size: CGSize(width: 520, height: 420)) { EditorSettings(settings) }
             settings.editorFontName = "Gone Mono"

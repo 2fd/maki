@@ -105,10 +105,10 @@ extension WindowTests {
         /// Next to "Deny", the way to go on has to be the one that stands out. It still only opens the dialog of macOS (APR-5).
         @Test func thePasswordButtonStandsOut() async throws {
             let device = FakeDevice()
-            device.problem = .notAvailable
-            let model = ApprovalModel(makeRequest(), authenticator: device.authenticator(), allowsPassword: true, time: .system, completion: { _ in })
+            device.problem = .lockedOut
+            let model = ApprovalModel(makeRequest(), authenticator: device.authenticator(), time: .system, completion: { _ in })
             model.visibilityChanged(true)
-            #expect(model.flow.phase == .passwordOffered(.notAvailable))
+            #expect(model.flow.phase == .passwordOffered(.lockedOut))
             // A window without the keyboard draws all its buttons grey.
             let panel = KeyPanel(title: "Test", content: ApprovalView(model, availableHeight: 800).environment(\.controlActiveState, .key), focus: foreground.focus, onCancel: {}, onVisibilityChange: { _ in })
             panel.appearance = NSAppearance(named: .aqua)

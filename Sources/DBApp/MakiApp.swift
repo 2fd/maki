@@ -59,6 +59,8 @@ struct MakiApp: App {
         Settings {
             SettingsView(services.settings) {
                 AppLockSettings(services.lock)
+            } updates: {
+                UpdateRow(services: services)
             } agents: {
                 AgentsTab(services: services)
             }

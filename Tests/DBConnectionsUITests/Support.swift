@@ -121,9 +121,9 @@ final class Fixture {
     var confirms = true
     var authorizations: [AgentAccessIncrease] = []
 
-    init(_ connections: [ConnectionConfig] = []) async throws {
+    init(_ connections: [ConnectionConfig] = [], standardDuration: ApprovalDuration = .once) async throws {
         let door = Door()
-        repository = ConnectionRepository(vault: ConnectionVault(backend: vault)) { door.authorize($0) }
+        repository = ConnectionRepository(vault: ConnectionVault(backend: vault), standardDuration: { standardDuration }) { door.authorize($0) }
         for connection in connections { try await repository.add(connection) }
         door.authorize = { [unowned self] increase in
             authorizations.append(increase)

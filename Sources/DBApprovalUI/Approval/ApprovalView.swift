@@ -3,7 +3,7 @@ import DBCore
 import DBDesign
 import SwiftUI
 
-/// The content of the approval panel (APR-2, APR-3, APR-4). Nothing in it approves: only the sensor or the password do.
+/// The content of the approval panel (APR-2, APR-3, APR-4). What approves is the sensor or the password, or the button if the settings say so.
 ///
 /// It takes the height it needs, up to the one available. Then the statement scrolls, and on small screens the notes too: who
 /// asks, the target and the answers are always in view.
@@ -25,8 +25,8 @@ public struct ApprovalView: View {
     }
 
     /// A panel that answers nothing, for screenshots.
-    public init(previewing request: ApprovalRequest, waitingRequests: Int = 0, authenticator: BiometricAuthenticator, allowsPassword: Bool = true) {
-        let model = ApprovalModel(request, authenticator: authenticator, allowsPassword: allowsPassword, time: .system, completion: { _ in })
+    public init(previewing request: ApprovalRequest, waitingRequests: Int = 0, authenticator: BiometricAuthenticator, method: ApprovalMethod = .touchID) {
+        let model = ApprovalModel(request, authenticator: authenticator, method: method, time: .system, completion: { _ in })
         model.waitingCount = waitingRequests
         model.flow.frontChanged(true)
         model.visibilityChanged(true)
@@ -35,7 +35,9 @@ public struct ApprovalView: View {
 
     private var content: ApprovalContent { model.content }
     /// What the controls over the line take of each side.
-    private var choiceRoom: CGFloat { model.unavailableProblem == nil ? ApprovalChoice.height / 2 : 0 }
+    private var choiceRoom: CGFloat { isChoiceOverLine ? ApprovalChoice.height / 2 : 0 }
+    /// Without the sensor there is nothing under the line but the answers.
+    private var isChoiceOverLine: Bool { model.unavailableProblem == nil && model.method == .touchID }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -66,7 +68,7 @@ public struct ApprovalView: View {
             .background(Palette.surfaceSubject)
             .layoutPriority(-1)
             Divider()
-                .overlay { if model.unavailableProblem == nil { ApprovalChoice(model: model).padding(.horizontal, Spacing.large) } }
+                .overlay { if isChoiceOverLine { ApprovalChoice(model: model).padding(.horizontal, Spacing.large) } }
                 .zIndex(1)
             ApprovalFooter(model: model).padding(.top, choiceRoom)
         }

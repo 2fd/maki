@@ -89,7 +89,7 @@ public struct ConnectionConfig: Codable, Sendable, Hashable, Identifiable {
     /// `nil` when agents log in as the user does.
     public var agentCredentials: AgentCredentials?
     public var limits: QueryLimits?
-    /// `nil` is `.once`. See `suggestedDuration`.
+    /// `nil` follows the settings. See `suggestedDuration`.
     public var approvalDuration: ApprovalDuration?
 
     public init(id: UUID = UUID(), name: String, engine: Engine, hosts: [HostPort] = [], usesSRV: Bool = false, username: String? = nil,

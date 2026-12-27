@@ -148,7 +148,7 @@ struct ActivityItem: Identifiable, Hashable, Sendable {
         case .requesterDisconnected: "The requester left before you answered."
         case .queueFull: "Too many requests were waiting."
         case .connectionChanged: "The connection changed while it waited."
-        case .authenticationUnavailable: "Touch ID wasn’t available, and the macOS password isn’t allowed."
+        case .authenticationUnavailable: "Neither Touch ID nor the macOS password were available."
         case .agentAccessPaused: "The CLI mode was paused."
         case .appLocked: "\(AppIdentity.appName) was locked."
         case .approvalMismatch: "The approval was for another request."

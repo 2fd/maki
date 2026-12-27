@@ -59,7 +59,7 @@ public final class DeviceAuthenticationContext: AuthenticationContext {
     public var sensorView: NSView? { embeddedView }
 
     public func evaluate(_ method: AuthenticationMethod, reason: String) async -> AuthenticationOutcome {
-        // The password is offered by the app, and only when the policy allows it (APR-5).
+        // The password is offered by the app, and only without Touch ID (APR-5).
         if method == .biometrics { context.localizedFallbackTitle = "" }
         let policy: LAPolicy = method == .biometrics ? .deviceOwnerAuthenticationWithBiometrics : .deviceOwnerAuthentication
         return await withCheckedContinuation { continuation in
@@ -96,6 +96,9 @@ public final class DeviceAuthenticationContext: AuthenticationContext {
 }
 
 extension BiometryProblem {
+    /// Whether requests are approved with the button meanwhile. Not when the sensor is locked: whoever has the wrong finger could lock it, and then click.
+    var leavesTheButton: Bool { self != .lockedOut }
+
     /// One sentence for the user.
     public var explanation: String {
         switch self {

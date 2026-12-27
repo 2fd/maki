@@ -5,14 +5,18 @@ import DBStore
 import SwiftUI
 
 /// Settings > General (SET-1).
-public struct GeneralSettings<Lock: View>: View {
+public struct GeneralSettings<Lock: View, Updates: View>: View {
     @Bindable private var settings: AppSettings
     private let lock: Lock
+    private let updates: Updates
 
-    /// - Parameter lock: rows about locking the app (LOCK-1), shown in a section of their own.
-    public init(_ settings: AppSettings, @ViewBuilder lock: () -> Lock) {
+    /// - Parameters:
+    ///   - lock: rows about locking the app (LOCK-1), shown in a section of their own.
+    ///   - updates: the row to look for a new version now (UPD-1). Only prod shows it.
+    public init(_ settings: AppSettings, @ViewBuilder lock: () -> Lock, @ViewBuilder updates: () -> Updates) {
         self.settings = settings
         self.lock = lock()
+        self.updates = updates()
     }
 
     public var body: some View {
@@ -28,6 +32,15 @@ public struct GeneralSettings<Lock: View>: View {
             } footer: {
                 SectionNote("Bigger pages take longer to load. From \(AppSettings.rowsPerPageRange.lowerBound) to \(AppSettings.rowsPerPageRange.upperBound.formatted()).")
             }
+            Section {
+                Picker("Dates", selection: $settings.dateFormat) { ForEach(ValueFormat.Date.allCases, id: \.self) { Text($0.displayName).tag($0) } }
+                Picker("Times", selection: $settings.timeFormat) { ForEach(ValueFormat.Time.allCases, id: \.self) { Text($0.displayName).tag($0) } }
+                Picker("Numbers", selection: $settings.numberFormat) { ForEach(ValueFormat.Number.allCases, id: \.self) { Text($0.displayName).tag($0) } }
+            } header: {
+                Text("Dates and numbers in tables")
+            } footer: {
+                SectionNote("Only how tables show them. The inspector has the whole value, and what you edit, copy or export is always as in the database.")
+            }
             Section("Ask for confirmation") {
                 Toggle("Before discarding unsaved row changes", isOn: $settings.confirmsDiscardingChanges)
                 Toggle("Before closing something while its query runs", isOn: $settings.confirmsStoppingQueries)
@@ -40,6 +53,7 @@ public struct GeneralSettings<Lock: View>: View {
                         Text("Check for updates automatically")
                         Text("Asks GitHub once a day, without data about you or your connections. Nothing is installed until you choose it.")
                     }
+                    updates
                 }
             }
         }

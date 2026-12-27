@@ -29,23 +29,44 @@ import Testing
 
     // MARK: Approval for a while (APR-9)
 
+    /// A connection without a time of its own has the one of the settings, so leaving its own can be more or less than before.
+    @Test func theDefaultCountsAsTheOldAndTheNewTime() async throws {
+        let authorizer = Authorizer(allows: true)
+        let repository = ConnectionRepository(vault: ConnectionVault(backend: backend), standardDuration: { .minutes30 }, authorizer: authorizer.authorize)
+        var saved = try await repository.add(makeConnection())
+        #expect(authorizer.requests.isEmpty && saved.approvalDuration == nil)
+        for (duration, suggested) in [(.once, nil), (nil, .minutes30), (.minutes30, nil), (.minutes15, nil), (nil, .minutes30), (.hour1, .hour1), (nil, nil)] as [(ApprovalDuration?, ApprovalDuration?)] {
+            authorizer.requests = []
+            saved.approvalDuration = duration
+            saved = try await repository.update(saved)
+            #expect(authorizer.requests.map(\.duration) == [suggested].compactMap(\.self) && saved.approvalDuration == duration)
+        }
+        // A copy is a new connection, unless the original asks for less.
+        for (duration, copied) in [(.once, .once), (.untilQuit, nil), (nil, nil)] as [(ApprovalDuration?, ApprovalDuration?)] {
+            saved.approvalDuration = duration
+            saved = try await repository.update(saved)
+            authorizer.requests = []
+            #expect(try await repository.duplicate(saved.id).approvalDuration == copied && authorizer.requests.isEmpty)
+        }
+    }
+
     @Test func suggestingALongerTimeNeedsTheUser() async throws {
         let authorizer = Authorizer(), repository = repository(authorizer)
         var saved = try await repository.add(makeConnection())
         var raised = saved
-        raised.suggestedDuration = .hour1
+        raised.approvalDuration = .hour1
         await #expect(throws: ConnectionRepositoryError.accessNotAuthorized) { try await repository.update(raised) }
         authorizer.allows = true
         saved = try await repository.update(raised)
-        #expect(authorizer.requests.map(\.parts) == [[.duration], [.duration]] && saved.suggestedDuration == .hour1)
+        #expect(authorizer.requests.map(\.parts) == [[.duration], [.duration]] && saved.approvalDuration == .hour1)
         for (duration, asks) in [(ApprovalDuration.minutes15, false), (.once, false), (.untilQuit, true)] {
             let count = authorizer.requests.count
-            saved.suggestedDuration = duration
+            saved.approvalDuration = duration
             saved = try await repository.update(saved)
             #expect(authorizer.requests.count == count + (asks ? 1 : 0), "\(duration)")
         }
         let count = authorizer.requests.count
-        #expect(try await repository.duplicate(saved.id).suggestedDuration == .once && authorizer.requests.count == count)
+        #expect(try await repository.duplicate(saved.id).approvalDuration == nil && authorizer.requests.count == count)
     }
 
     // MARK: Limit

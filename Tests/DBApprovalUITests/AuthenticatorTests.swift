@@ -8,8 +8,8 @@ import Testing
 struct AuthenticatorTests {
     private let device = FakeDevice()
 
-    private func authorize(allowsPassword: Bool = true, _ authenticator: BiometricAuthenticator) async -> Task<Bool, Never> {
-        let task = Task { await authenticator.authorize(reason: "do something", allowsPassword: allowsPassword) }
+    private func authorize(_ authenticator: BiometricAuthenticator) async -> Task<Bool, Never> {
+        let task = Task { await authenticator.authorize(reason: "do something") }
         await settle()
         return task
     }
@@ -25,8 +25,6 @@ struct AuthenticatorTests {
 
     @Test func thePasswordIsForMacsWithoutTouchID() async throws {
         device.problem = .notEnrolled
-        #expect(await authorize(allowsPassword: false, device.authenticator()).value == false)
-        #expect(device.methods.isEmpty)
         let answer = await authorize(device.authenticator())
         #expect(device.methods == [.password])
         try device.answer(.succeeded)
@@ -40,9 +38,6 @@ struct AuthenticatorTests {
         #expect(device.methods == [.biometrics, .password])
         try device.answer(.succeeded)
         #expect(await answer.value)
-        let strict = await authorize(allowsPassword: false, device.authenticator())
-        try device.answer(.unavailable(.lockedOut))
-        #expect(await strict.value == false)
     }
 
     @Test func aNewQuestionEndsTheOneBefore() async throws {

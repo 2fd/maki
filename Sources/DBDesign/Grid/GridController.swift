@@ -66,7 +66,8 @@ final class GridController: NSObject {
         }
         table.setAccessibilityLabel(new.label)
         if table.numberOfRows != new.content.rows.count { table.noteNumberOfRowsChanged() }
-        if hasProvisionalWidths, !new.content.rows.isEmpty { setInitialWidths() }
+        let isNewFormat = new.format != old.format
+        if isNewFormat || hasProvisionalWidths && !new.content.rows.isEmpty { setInitialWidths() }
         if let layout = new.layout?.wrappedValue, layout != currentLayout { apply(layout) }
         if new.content.loadID != old.content.loadID {
             reachedCount = nil
@@ -74,7 +75,7 @@ final class GridController: NSObject {
         }
         showSort()
         applySelection()
-        if !new.content.isSame(as: old.content) {
+        if isNewFormat || !new.content.isSame(as: old.content) {
             refreshVisibleCells()
             updateGutter()
         }
@@ -103,7 +104,7 @@ final class GridController: NSObject {
     private func cellModel(_ cell: GridCell) -> GridCellView.Model {
         let status = content.rowStatus[cell.row]
         return GridCellView.Model(
-            content: content.cellText(at: cell), columnName: content.columns[cell.column].name, isRightAligned: content.isRightAligned(cell),
+            content: content.cellText(at: cell, in: input.format), columnName: content.columns[cell.column].name, isRightAligned: content.isRightAligned(cell),
             isEdited: status != .inserted && content.editedCells.contains(cell), isDeleted: status == .deleted, isFocused: focus == cell)
     }
 
@@ -150,7 +151,7 @@ final class GridController: NSObject {
 
     /// Width for the title and the longest of some rows.
     private func contentWidth(of column: Int, rows: Range<Int>) -> CGFloat {
-        let texts = rows.clamped(to: content.rows.indices).map { content.cellText(at: GridCell(row: $0, column: column)) }
+        let texts = rows.clamped(to: content.rows.indices).map { content.cellText(at: GridCell(row: $0, column: column), in: input.format) }
         let longest = texts.max { $0.text.utf16.count < $1.text.utf16.count }
         return max(GridHeaderCell.width(for: content.columns[column]), longest.map(GridCellView.width) ?? 0)
     }

@@ -19,21 +19,26 @@ public struct AgentAccessIncrease: Sendable, Hashable {
     public var current: AgentAccess
     /// Never empty when somebody is asked to confirm it.
     public var parts: Set<Part>
+    /// What the approval window will suggest.
+    public var duration: ApprovalDuration
 
-    /// - Parameter old: `nil` for a new connection.
-    init(from old: ConnectionConfig?, to new: ConnectionConfig) {
+    /// - Parameters:
+    ///   - old: `nil` for a new connection.
+    ///   - standard: what the approval window suggests for a connection that does not say it.
+    init(from old: ConnectionConfig?, to new: ConnectionConfig, standard: ApprovalDuration) {
         connection = new
         current = Self.access(of: old)
-        parts = Self.parts(from: old, to: new)
+        parts = Self.parts(from: old, to: new, standard: standard)
+        duration = new.suggestedDuration(standard: standard)
     }
 
     /// The form of the connection tells the user about the same ones.
-    static func parts(from old: ConnectionConfig?, to new: ConnectionConfig) -> Set<Part> {
+    static func parts(from old: ConnectionConfig?, to new: ConnectionConfig, standard: ApprovalDuration) -> Set<Part> {
         var parts: Set<Part> = []
         if new.agentAccess.exceeds(access(of: old)) { parts.insert(.access) }
         // Only BigQuery has the limit. What another kind of connection says about it was never in use.
         if new.serviceKind == .bigquery, new.maximumBytesPerQuery > (old?.serviceKind == .bigquery ? old?.maximumBytesPerQuery : nil) ?? QueryLimits.defaultBytesPerQuery { parts.insert(.byteLimit) }
-        if new.suggestedDuration > old?.suggestedDuration ?? .once { parts.insert(.duration) }
+        if new.suggestedDuration(standard: standard) > old?.approvalDuration ?? standard { parts.insert(.duration) }
         if let known = old?.agentCredentials, known != new.agentCredentials { parts.insert(.login) }
         return parts
     }

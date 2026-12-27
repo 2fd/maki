@@ -265,6 +265,27 @@ struct UpdaterTests {
         await app.services.stop()
     }
 
+    // MARK: Settings
+
+    /// The same item as in the menu, with what is known next to it. It is where the user turns off the automatic check, so it works without it.
+    @Test func theRowOfTheSettings() async throws {
+        let world = try UpdateWorld(), (app, updater) = try await launch(world, checks: false), services = app.services
+        var opened: [WindowID] = []
+        services.windows.connect { opened.append($0) }
+        func draw(_ name: String) async throws { try await self.draw("settings-updates-\(name)", Form { Section("Updates") { UpdateRow(services: services) } }.formStyle(.grouped).frame(width: 520, height: 130)) }
+        try await draw("idle")
+        #expect(world.checks.withLock { $0 } == 0)
+        updater.checkNow()
+        try await eventually("it looks") { updater.phase == .upToDate }
+        #expect(opened == [.updates] && world.checks.withLock { $0 } == 1)
+        try await draw("up-to-date")
+        world.list.withLock { $0 = .success(["0.2.0"]) }
+        updater.checkNow()
+        try await eventually("it finds it") { updater.release != nil }
+        try await draw("available")
+        await services.stop()
+    }
+
     // MARK: Pictures
 
     @Test func pictures() async throws {

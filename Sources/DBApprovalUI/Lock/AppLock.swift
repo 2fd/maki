@@ -50,7 +50,6 @@ public final class AppLock: AppLockGate {
     private(set) var requester: Requester?
 
     @ObservationIgnored private let vault: ConnectionVault
-    @ObservationIgnored private let policies: any AgentPolicyProviding
     @ObservationIgnored private let authenticator: BiometricAuthenticator
     @ObservationIgnored private let curtain: any LockCurtain
     @ObservationIgnored private let focus: FocusKeeper
@@ -65,14 +64,13 @@ public final class AppLock: AppLockGate {
     @ObservationIgnored private var isAppActive = false
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
 
-    public convenience init(vault: ConnectionVault, policies: any AgentPolicyProviding, authenticator: BiometricAuthenticator) {
-        self.init(vault: vault, policies: policies, authenticator: authenticator, curtain: WindowCurtain(), time: .system)
+    public convenience init(vault: ConnectionVault, authenticator: BiometricAuthenticator) {
+        self.init(vault: vault, authenticator: authenticator, curtain: WindowCurtain(), time: .system)
     }
 
-    init(vault: ConnectionVault, policies: any AgentPolicyProviding, authenticator: BiometricAuthenticator, curtain: any LockCurtain, time: Timekeeper,
+    init(vault: ConnectionVault, authenticator: BiometricAuthenticator, curtain: any LockCurtain, time: Timekeeper,
          focus: FocusKeeper = .shared, workspace: NotificationCenter = NSWorkspace.shared.notificationCenter) {
         self.vault = vault
-        self.policies = policies
         self.authenticator = authenticator
         self.curtain = curtain
         self.focus = focus
@@ -113,8 +111,7 @@ public final class AppLock: AppLockGate {
     public func setEnabled(_ isEnabled: Bool) async throws(AppLockError) {
         guard !machine.isLocked else { throw .notConfirmed }
         guard isEnabled != machine.isEnabled else { return }
-        let allowsPassword = await policies.currentPolicy().allowsPasswordFallback
-        let isConfirmed = await authenticator.authorize(reason: isEnabled ? "turn on its lock" : "turn off its lock", allowsPassword: allowsPassword)
+        let isConfirmed = await authenticator.authorize(reason: isEnabled ? "turn on its lock" : "turn off its lock")
         // It may have locked while the dialog was open.
         guard isConfirmed, !machine.isLocked else { throw .notConfirmed }
         do { try await vault.setSetting(try JSONEncoder().encode(Setting(isEnabled: isEnabled)), for: Self.settingKey) } catch {
@@ -152,10 +149,9 @@ public final class AppLock: AppLockGate {
         // One that ended without unlocking gets another chance.
         if case .ended = flow?.phase { flow = nil }
         guard machine.state == .locked, flow == nil else { return }
-        Task { [weak self, policies] in
-            let allowsPassword = await policies.currentPolicy().allowsPasswordFallback
+        Task { [weak self] in
             guard let self, machine.state == .locked, flow == nil else { return }
-            let flow = AuthenticationFlow(authenticator: authenticator, time: time, reason: "unlock its windows", allowsPassword: allowsPassword) { [weak self] in
+            let flow = AuthenticationFlow(authenticator: authenticator, time: time, reason: "unlock its windows") { [weak self] in
                 self?.authenticationEnded($0)
             }
             flow.comeToFront = { [focus] in focus.activate() }

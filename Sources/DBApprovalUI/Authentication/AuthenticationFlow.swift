@@ -19,6 +19,8 @@ final class AuthenticationFlow {
     private(set) var sensorView: NSView?
     /// Asks macOS to put the app in front, where the sensor of the window works.
     @ObservationIgnored var comeToFront: (@MainActor () -> Void)?
+    /// After anything that may have changed `phase`.
+    @ObservationIgnored var onChange: (@MainActor () -> Void)?
 
     @ObservationIgnored private let authenticator: BiometricAuthenticator
     @ObservationIgnored private let time: Timekeeper
@@ -30,9 +32,8 @@ final class AuthenticationFlow {
     ///   - reason: for the dialogs of macOS. It completes “Maki is trying to …”.
     ///   - firstPause: before the sensor turns on for the first time.
     ///   - completion: runs once.
-    init(authenticator: BiometricAuthenticator, time: Timekeeper, reason: String, allowsPassword: Bool,
-         firstPause: Duration = SensorMachine.pause, completion: @escaping @MainActor (SensorMachine.Ending) -> Void) {
-        machine = SensorMachine(allowsPassword: allowsPassword, firstPause: firstPause)
+    init(authenticator: BiometricAuthenticator, time: Timekeeper, reason: String, firstPause: Duration = SensorMachine.pause, completion: @escaping @MainActor (SensorMachine.Ending) -> Void) {
+        machine = SensorMachine(firstPause: firstPause)
         self.authenticator = authenticator
         self.time = time
         self.reason = reason
@@ -64,6 +65,7 @@ final class AuthenticationFlow {
 
     private func send(_ event: SensorMachine.Event) {
         for effect in machine.handle(event) { perform(effect) }
+        onChange?()
         guard case .ended(let ending) = machine.phase, let completion else { return }
         self.completion = nil
         completion(ending)

@@ -348,11 +348,11 @@ struct FormModelTests {
     /// What the approval window suggests (APR-9).
     @Test func theDurationIsSavedAndALongerOneIsConfirmed() async throws {
         let fixture = try await Fixture([makeConnection("Shop", access: .readOnly)]), form = try fixture.form(editing: "Shop")
-        #expect(form.hasDuration && !form.raisesDuration && form.fields.approvalDuration == .once)
+        #expect(form.hasDuration && !form.raisesDuration && form.fields.approvalDuration == nil)
         form.fields.approvalDuration = .minutes30
         #expect(form.raisesDuration)
         await form.save().value
-        #expect(fixture.repository.all.first?.suggestedDuration == .minutes30 && fixture.authorizations.map(\.parts) == [[.duration]])
+        #expect(fixture.repository.all.first?.approvalDuration == .minutes30 && fixture.authorizations.map(\.parts) == [[.duration]])
         let again = try fixture.form(editing: "Shop")
         #expect(again.fields.approvalDuration == .minutes30 && !again.raisesDuration)
         // Nothing asks then, so the form does not show it, and what it hides does not change.
@@ -360,7 +360,21 @@ struct FormModelTests {
         again.agentAccess = AgentAccess(read: .allow)
         #expect(!again.hasDuration)
         await again.save().value
-        #expect(fixture.repository.all.first?.suggestedDuration == .minutes30 && fixture.authorizations.last?.parts == [.access])
+        #expect(fixture.repository.all.first?.approvalDuration == .minutes30 && fixture.authorizations.last?.parts == [.access])
+    }
+
+    @Test func theDefaultDurationComesFromTheSettings() async throws {
+        let fixture = try await Fixture([makeConnection("Shop", access: .readOnly)], standardDuration: .minutes30), form = try fixture.form(editing: "Shop")
+        #expect(form.duration == .minutes30 && !form.raisesDuration)
+        form.fields.approvalDuration = .once
+        #expect(form.duration == .once && !form.raisesDuration)
+        await form.save().value
+        #expect(fixture.repository.all.first?.approvalDuration == .once && fixture.authorizations.isEmpty)
+        let again = try fixture.form(editing: "Shop")
+        again.fields.approvalDuration = nil
+        #expect(again.raisesDuration)
+        await again.save().value
+        #expect(fixture.repository.all.first?.approvalDuration == nil && fixture.authorizations.map(\.parts) == [[.duration]])
     }
 
     @Test func aNewConnectionAboveReadOnlyNeedsConfirmationToo() async throws {

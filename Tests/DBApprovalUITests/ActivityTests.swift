@@ -140,7 +140,7 @@ struct ActivityTests {
         backend.loadError.withLock { $0 = .accessDenied }
         let vault = ConnectionVault(backend: backend), directory = VaultDirectory(vault: vault)
         let policies = AgentPolicyStore(vault: vault, authenticator: device.authenticator())
-        let lock = AppLock(vault: vault, policies: policies, authenticator: device.authenticator(), curtain: FakeCurtain(), time: .system,
+        let lock = AppLock(vault: vault, authenticator: device.authenticator(), curtain: FakeCurtain(), time: .system,
                            focus: FakeForeground().focus, workspace: NotificationCenter())
         let coordinator = ApprovalCoordinator(authenticator: device.authenticator(), policies: policies, time: .system, presenter: FakePresenter())
         let broker = AgentBroker(connections: directory, policies: policies, authority: coordinator, lock: lock, sessions: NoServer(), dumps: StubDumps(), copies: .unused,

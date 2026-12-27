@@ -19,7 +19,7 @@ final class ApprovalModel {
     /// It took the place of a request that closed while the user could be about to approve it. The requester chooses that moment.
     let isReplacement: Bool
     @ObservationIgnored private(set) lazy var flow = AuthenticationFlow(
-        authenticator: authenticator, time: time, reason: content.authenticationReason, allowsPassword: allowsPassword,
+        authenticator: authenticator, time: time, reason: content.authenticationReason,
         firstPause: isReplacement ? SensorMachine.replacementPause : SensorMachine.pause
     ) { [weak self] ending in
         switch ending {
@@ -35,6 +35,10 @@ final class ApprovalModel {
     /// For how long the user approves it, and up to what.
     private(set) var duration: ApprovalDuration
     private(set) var level: AgentAction
+    /// What the user approves with now. If they chose Touch ID, it is the button only while this Mac does not have it.
+    private(set) var method: ApprovalMethod
+    /// The button waits as the sensor does, so that a click for something else does not approve (APR-7).
+    private(set) var canAllow = false
     /// Requests behind this one.
     var waitingCount = 0
     /// Runs when the user closes a panel whose request is already answered.
@@ -42,24 +46,30 @@ final class ApprovalModel {
 
     @ObservationIgnored private var machine: ApprovalMachine
     @ObservationIgnored private let authenticator: BiometricAuthenticator
-    @ObservationIgnored private let allowsPassword: Bool
+    @ObservationIgnored private let chosenMethod: ApprovalMethod
     @ObservationIgnored private let time: Timekeeper
     @ObservationIgnored private var completion: (@MainActor (ApprovalDecision) -> Void)?
     @ObservationIgnored private var isOnScreen = false
     @ObservationIgnored private var work: [Task<Void, Never>] = []
+    @ObservationIgnored private var settling: Task<Void, Never>?
 
-    /// - Parameter completion: runs once, with the answer.
-    init(_ request: ApprovalRequest, authenticator: BiometricAuthenticator, allowsPassword: Bool, time: Timekeeper,
-         isReplacement: Bool = false, completion: @escaping @MainActor (ApprovalDecision) -> Void) {
+    /// - Parameters:
+    ///   - standardDuration: what is chosen for the connections that do not say it.
+    ///   - completion: runs once, with the answer.
+    init(_ request: ApprovalRequest, authenticator: BiometricAuthenticator, method: ApprovalMethod = .touchID,
+         standardDuration: ApprovalDuration = .once, time: Timekeeper, isReplacement: Bool = false, completion: @escaping @MainActor (ApprovalDecision) -> Void) {
         content = ApprovalContent(request)
         self.isReplacement = isReplacement
         self.authenticator = authenticator
-        self.allowsPassword = allowsPassword
-        machine = ApprovalMachine(request)
+        chosenMethod = method
+        // Already here, so that the panel opens with the size that it will have.
+        self.method = authenticator.biometryProblem?.leavesTheButton == true ? .button : method
+        machine = ApprovalMachine(request, standardDuration: standardDuration)
         secondsLeft = machine.secondsLeft(at: time.now())
         (duration, level) = (machine.duration, machine.level)
         self.time = time
         self.completion = completion
+        flow.onChange = { [weak self] in self?.sensorChanged() }
         work.append(Task { [weak self, time] in
             while (try? await time.sleep(.seconds(1))) != nil {
                 guard let self, self.decision == nil else { return }
@@ -78,7 +88,7 @@ final class ApprovalModel {
     /// About how many rows it takes, with its long lines folded. None until it is ready.
     var statementRows: Int { statement.map { $0.lineCount + $0.revealed.text.utf16.count / Self.charactersPerRow } ?? 0 }
 
-    /// What to say next to the sensor when the statement surely does not fit in the panel (APR-3).
+    /// What to say next to the answers when the statement surely does not fit in the panel (APR-3).
     var longStatementNote: String? {
         guard let statement else { return nil }
         return statementRows > Self.visibleRows ? "Long statement: \(statement.sizeDescription). Read all of it first." : nil
@@ -110,18 +120,47 @@ final class ApprovalModel {
         (duration, self.level) = (machine.duration, machine.level)
     }
 
+    /// The button. It does nothing while Touch ID approves.
+    func allow() { if canAllow { send(.allowedByUser) } }
+
     /// Also what Esc does.
     func deny() {
         if decision == nil { send(.deniedByUser) } else { onClose?() }
     }
-
 
     func withdraw() { send(.withdrawn) }
 
     // MARK: -
 
     private func updateFlow() {
-        if isOnScreen, isReady { flow.appeared() } else { flow.disappeared() }
+        if chosenMethod == .touchID { if isOnScreen, isReady { flow.appeared() } else { flow.disappeared() } }
+        updateButton()
+    }
+
+    /// The lid was closed or opened, for example. The flow looks from time to time whether the sensor is back.
+    private func sensorChanged() {
+        guard chosenMethod == .touchID, decision == nil else { return }
+        let new: ApprovalMethod
+        switch flow.phase {
+        case .hidden, .ended: return
+        // macOS is asked again: it can also stop a sensor that works, and that must not lead to an approval without the user.
+        case .passwordOffered: new = authenticator.biometryProblem?.leavesTheButton == true ? .button : .touchID
+        case .settling, .sensing, .away, .enteringPassword: new = .touchID
+        }
+        guard new != method else { return }
+        method = new
+        updateButton()
+    }
+
+    /// The pause starts again each time that the user sees the button.
+    private func updateButton() {
+        settling?.cancel()
+        canAllow = false
+        guard method == .button, isOnScreen, isReady, decision == nil else { return }
+        settling = Task { [weak self, time, pause = isReplacement ? SensorMachine.replacementPause : SensorMachine.pause] in
+            guard (try? await time.sleep(pause)) != nil, !Task.isCancelled else { return }
+            self?.canAllow = true
+        }
     }
 
     private func timePassed() {
@@ -135,6 +174,8 @@ final class ApprovalModel {
         self.decision = decision
         self.completion = nil
         flow.stop()
+        settling?.cancel()
+        canAllow = false
         for task in work { task.cancel() }
         completion(decision)
     }

@@ -66,9 +66,9 @@ struct LockTests {
         authenticator = device.authenticator()
     }
 
-    private func makeLock(isEnabled: Bool? = true, allowsPassword: Bool = true) async throws -> AppLock {
+    private func makeLock(isEnabled: Bool? = true) async throws -> AppLock {
         if let isEnabled { try await vault.setSetting(Data("{\"isEnabled\":\(isEnabled)}".utf8), for: AppLock.settingKey) }
-        let lock = AppLock(vault: vault, policies: StubPolicies(AgentPolicy(allowsPasswordFallback: allowsPassword)), authenticator: authenticator,
+        let lock = AppLock(vault: vault, authenticator: authenticator,
                            curtain: curtain, time: clock.time, focus: foreground.focus, workspace: workspace)
         lock.connect(to: broker)
         await lock.start()
@@ -164,12 +164,17 @@ struct LockTests {
     }
 
     @Test func aFailedAuthenticationStaysLocked() async throws {
-        let lock = try await makeLock(allowsPassword: false)
+        let lock = try await makeLock()
         lock.beginUnlocking()
         for outcome in [AuthenticationOutcome.rejected, .cancelled, .interrupted, .unavailable(.lockedOut)] {
             try await answer(outcome)
             #expect(lock.isContentHidden)
         }
+        // The password is what is left, and it can fail too.
+        #expect(lock.flow?.phase == .passwordOffered(.lockedOut))
+        lock.flow?.usePassword()
+        try await answer(.unavailable(.lockedOut))
+        #expect(lock.isContentHidden)
         #expect(lock.flow?.phase == .ended(.unavailable(.lockedOut)))
         // Trying again works once the sensor does.
         lock.beginUnlocking()
@@ -220,9 +225,12 @@ struct LockTests {
     }
 
     @Test func aLockThatNobodyCouldOpenIsNotTurnedOn() async throws {
-        let lock = try await makeLock(isEnabled: false, allowsPassword: false)
+        let lock = try await makeLock(isEnabled: false)
         device.problem = .notAvailable
-        await #expect(throws: AppLockError.notConfirmed) { try await lock.setEnabled(true) }
+        let change = Task { try await lock.setEnabled(true) }
+        try await eventually("macOS asks for the password") { device.asking.first?.method == .password }
+        try device.answer(.unavailable(.notAvailable))
+        await #expect(throws: AppLockError.notConfirmed) { try await change.value }
         #expect(!lock.isEnabled)
     }
 
@@ -358,8 +366,10 @@ struct LockTests {
 
     @Test func anAgentGetsAnAnswerWhenNobodyCanUnlock() async throws {
         device.problem = .notAvailable
-        let lock = try await makeLock(allowsPassword: false)
+        let lock = try await makeLock()
         let waiting = await request(lock)
+        lock.flow?.usePassword()
+        try await answer(.unavailable(.notAvailable))
         #expect(await waiting.value == .authenticationUnavailable)
         #expect(lock.isContentHidden)
     }

@@ -9,6 +9,7 @@ import SwiftUI
 /// ⌥Return adds a line. Taking the focus away from the grid also saves.
 public struct DataGrid: View {
     private let input: GridInputs
+    @Environment(\.valueFormat) private var format
 
     /// - Parameters:
     ///   - label: what the rows are, for VoiceOver.
@@ -19,7 +20,7 @@ public struct DataGrid: View {
         input = GridInputs(label: label, content: content, selection: selection, sort: sort, layout: layout, actions: actions)
     }
 
-    public var body: some View { GridRepresentable(input: input) }
+    public var body: some View { GridRepresentable(input: input.showing(format)) }
 }
 
 struct GridInputs {
@@ -29,6 +30,7 @@ struct GridInputs {
     var sort: [SortOrder]
     var layout: Binding<GridLayout>?
     var actions: GridActions
+    var format = ValueFormat()
 
     init(label: String, content: GridContent, selection: Binding<GridSelection>, sort: [SortOrder], layout: Binding<GridLayout>?, actions: GridActions) {
         self.label = label
@@ -38,6 +40,17 @@ struct GridInputs {
         self.layout = layout
         self.actions = actions
     }
+
+    func showing(_ format: ValueFormat) -> GridInputs {
+        var copy = self
+        copy.format = format
+        return copy
+    }
+}
+
+extension EnvironmentValues {
+    /// How every `DataGrid` inside shows dates, times and numbers (DAT-8).
+    @Entry public var valueFormat = ValueFormat()
 }
 
 private struct GridRepresentable: NSViewRepresentable {

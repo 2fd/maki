@@ -6,7 +6,7 @@ public enum Appearance: String, CaseIterable, Sendable {
     case system, light, dark
 }
 
-/// Preferences that do not affect security (SET-1, SET-2). They live in `UserDefaults`, which any process of the user can
+/// Preferences that do not affect security (SET-1, SET-2, DAT-8). They live in `UserDefaults`, which any process of the user can
 /// change: every value is brought into range when it is read. The agent settings (SET-3) belong in `ConnectionVault`.
 @MainActor @Observable
 public final class AppSettings {
@@ -23,6 +23,7 @@ public final class AppSettings {
         var editorFontName: String?
         var editorFontSize = 13.0
         var tabWidth = 4
+        var valueFormat = ValueFormat()
     }
 
     private var values: Values
@@ -41,6 +42,9 @@ public final class AppSettings {
             values.editorFontSize = size.clamped(to: Self.editorFontSizeRange)
         }
         if let width = defaults.object(forKey: "tabWidth") as? Int { values.tabWidth = width.clamped(to: Self.tabWidthRange) }
+        if let format = defaults.string(forKey: "dateFormat").flatMap(ValueFormat.Date.init) { values.valueFormat.date = format }
+        if let format = defaults.string(forKey: "timeFormat").flatMap(ValueFormat.Time.init) { values.valueFormat.time = format }
+        if let format = defaults.string(forKey: "numberFormat").flatMap(ValueFormat.Number.init) { values.valueFormat.number = format }
         self.values = values
     }
 
@@ -71,6 +75,23 @@ public final class AppSettings {
     public var checksForUpdates: Bool {
         get { values.checksForUpdates }
         set { set(\.checksForUpdates, to: newValue, key: "checksForUpdates", stored: newValue) }
+    }
+
+    // MARK: Tables
+
+    /// How the tables show dates, times and numbers (DAT-8).
+    public var valueFormat: ValueFormat { values.valueFormat }
+    public var dateFormat: ValueFormat.Date {
+        get { values.valueFormat.date }
+        set { set(\.valueFormat.date, to: newValue, key: "dateFormat", stored: newValue.rawValue) }
+    }
+    public var timeFormat: ValueFormat.Time {
+        get { values.valueFormat.time }
+        set { set(\.valueFormat.time, to: newValue, key: "timeFormat", stored: newValue.rawValue) }
+    }
+    public var numberFormat: ValueFormat.Number {
+        get { values.valueFormat.number }
+        set { set(\.valueFormat.number, to: newValue, key: "numberFormat", stored: newValue.rawValue) }
     }
 
     // MARK: Editor

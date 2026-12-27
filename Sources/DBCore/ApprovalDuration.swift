@@ -39,11 +39,9 @@ public enum ApprovalDuration: String, Codable, CaseIterable, Sendable, Comparabl
 
 extension ConnectionConfig {
     /// The one that the approval window has chosen when it opens.
-    public var suggestedDuration: ApprovalDuration {
-        get { approvalDuration ?? .once }
-        // A connection that never changed it is stored as before (SVC-4).
-        set { approvalDuration = newValue == .once ? nil : newValue }
-    }
+    ///
+    /// - Parameter standard: the one of Settings > CLI mode, for the connections without one of their own.
+    public func suggestedDuration(standard: ApprovalDuration) -> ApprovalDuration { approvalDuration ?? standard }
 
     /// Where each query has a price, the user sees it before each one (BQ-2).
     public var canApproveForLonger: Bool { serviceKind != .bigquery }

@@ -30,7 +30,7 @@ public struct AgentSettingsView: View {
         .formStyle(.grouped)
         .task { await model.load() }
         .task {
-            repeat { model.lookAtStanding() } while (try? await Task.sleep(for: .seconds(2))) != nil
+            repeat { model.lookAtStanding(); model.lookAtTouchID() } while (try? await Task.sleep(for: .seconds(2))) != nil
         }
         // The files may have changed meanwhile, for example to make place for the skill.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.lookAtFiles() }
@@ -83,6 +83,12 @@ public struct AgentSettingsView: View {
 
     private var approval: some View {
         Section {
+            Picker(selection: Binding(get: { model.policy.suggestedDuration }, set: { duration in change(.approval) { $0.suggestedDuration = duration } })) {
+                ForEach(ApprovalDuration.groups, id: \.self) { group in Section { ForEach(group, id: \.self) { Text($0.displayName).tag($0) } } }
+            } label: {
+                Text("Default duration")
+                Text("What the approval window suggests. A connection can have its own.")
+            }
             Picker("Requests expire after", selection: Binding(get: { model.policy.approvalTimeout }, set: { limit in change(.approval) { $0.approvalTimeout = limit } })) {
                 ForEach(options(AgentSettingsModel.timeouts, model.policy.approvalTimeout), id: \.self) {
                     Text(Duration.seconds($0), format: .units(allowed: [.minutes, .seconds], width: .wide)).tag($0)
@@ -94,15 +100,20 @@ public struct AgentSettingsView: View {
                 Text("Most rows per request")
                 Text("Agents can ask for fewer. Extra rows are left out.")
             }
-            Toggle(isOn: Binding(get: { model.policy.allowsPasswordFallback }, set: { isAllowed in Task { await model.setAllowsPassword(isAllowed) } })) {
-                Text("Use macOS password if Touch ID isn’t available")
-                Text("For example, with the lid closed. If it’s off, those requests are denied.")
+            Toggle(isOn: Binding(get: { model.approvesWithTouchID }, set: { isOn in Task { await model.setApprovesWithTouchID(isOn) } })) {
+                Text("Approve with Touch ID")
+                if let problem = model.touchIDProblem {
+                    Text("\(problem.explanation) Until it is, an Allow button approves.")
+                } else {
+                    Text("If it’s off, an Allow button approves. A program that can control your Mac can click it too.")
+                }
             }
+            .disabled(model.touchIDProblem != nil)
             problem(of: .approval)
         } header: {
             Text("Approval")
         } footer: {
-            SettingsFootnote("You approve each request, one by one, unless the CLI mode of its connection allows it or you approved it for a while. Changes that give agents more freedom need Touch ID.")
+            SettingsFootnote("You approve each request, one by one, unless the CLI mode of its connection allows it or you approved it for a while. Changes that give agents more freedom need Touch ID, or your macOS password without it.")
         }
         .disabled(model.isChangingPolicy || model.store.loadProblem != nil)
     }

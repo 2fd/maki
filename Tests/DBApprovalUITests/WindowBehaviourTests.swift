@@ -28,7 +28,7 @@ extension WindowTests {
         @Test func noKeyApprovesAndEscDenies() async throws {
             let device = FakeDevice()
             var decisions: [ApprovalDecision] = []
-            let model = ApprovalModel(makeRequest(.query(statement: "SELECT 1;\nSELECT 2;")), authenticator: device.authenticator(), allowsPassword: true, time: .system,
+            let model = ApprovalModel(makeRequest(.query(statement: "SELECT 1;\nSELECT 2;")), authenticator: device.authenticator(), time: .system,
                                       completion: { decisions.append($0) })
             let panel = panel(for: model)
             #expect(panel.makeFirstResponder(try #require(panel.contentView?.firstTextView)))
@@ -47,7 +47,7 @@ extension WindowTests {
         @Test(arguments: [(13, "w", true), (47, ".", true), (13, "ς", true), (12, "q", false), (45, "n", false)] as [(UInt16, String, Bool)])
         func closingTheWindowDenies(_ code: UInt16, _ character: String, _ denies: Bool) throws {
             var decisions: [ApprovalDecision] = []
-            let model = ApprovalModel(makeRequest(), authenticator: FakeDevice().authenticator(), allowsPassword: true, time: .system, completion: { decisions.append($0) })
+            let model = ApprovalModel(makeRequest(), authenticator: FakeDevice().authenticator(), time: .system, completion: { decisions.append($0) })
             let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil, characters: character,
                                                       charactersIgnoringModifiers: character, isARepeat: false, keyCode: code))
             #expect(panel(for: model).performKeyEquivalent(with: event))
@@ -58,7 +58,7 @@ extension WindowTests {
         @Test func noKeyApprovesARestore() async throws {
             let device = FakeDevice()
             var decisions: [ApprovalDecision] = []
-            let model = ApprovalModel(makeRequest(makeRestore(), on: makeConnection(access: .readWrite)), authenticator: device.authenticator(), allowsPassword: true, time: .system,
+            let model = ApprovalModel(makeRequest(makeRestore(), on: makeConnection(access: .readWrite)), authenticator: device.authenticator(), time: .system,
                                       completion: { decisions.append($0) })
             let panel = panel(for: model)
             #expect(panel.contentView?.firstTextView == nil && panel.makeFirstResponder(nil))
@@ -73,7 +73,7 @@ extension WindowTests {
         }
 
         @Test func thePanelIsOverEverythingAndDoesNotActivateTheApp() {
-            let panel = panel(for: ApprovalModel(makeRequest(), authenticator: FakeDevice().authenticator(), allowsPassword: true, time: .system, completion: { _ in }))
+            let panel = panel(for: ApprovalModel(makeRequest(), authenticator: FakeDevice().authenticator(), time: .system, completion: { _ in }))
             #expect(panel.styleMask.contains(.nonactivatingPanel) && !panel.styleMask.contains(.closable))
             #expect(panel.level > .floating && !panel.hidesOnDeactivate && panel.canBecomeKey && !panel.canBecomeMain)
             #expect(panel.collectionBehavior.isSuperset(of: [.canJoinAllSpaces, .fullScreenAuxiliary]))
@@ -105,7 +105,7 @@ extension WindowTests {
         /// The top moves only if the panel would not fit under it.
         @Test(arguments: [false, true]) func thePanelFollowsItsContentAndKeepsItsTop(_ isAtTheBottom: Bool) async throws {
             let device = FakeDevice()
-            let model = ApprovalModel(makeRequest(), authenticator: device.authenticator(), allowsPassword: true, time: .system, completion: { _ in })
+            let model = ApprovalModel(makeRequest(), authenticator: device.authenticator(), time: .system, completion: { _ in })
             let panel = panel(for: model)
             #expect(panel.frame.width == ApprovalView.width && panel.frame.height > 250)
             panel.setFrameOrigin(isAtTheBottom ? CGPoint(x: 300, y: 0) : PanelPlacement.origin(for: panel.frame.size, in: Self.screen))
@@ -121,7 +121,7 @@ extension WindowTests {
         /// The title bar takes no space: the content starts at the top of the window.
         @Test func theContentFillsTheWindow() async throws {
             let model = ApprovalModel(makeRequest(on: makeConnection("Shop production", environment: .production), reason: "Counting."), authenticator: FakeDevice().authenticator(),
-                                      allowsPassword: true, time: .system, completion: { _ in })
+                                      time: .system, completion: { _ in })
             let panel = panel(for: model)
             panel.appearance = NSAppearance(named: .aqua)
             try await Task.sleep(for: .milliseconds(100))
@@ -154,7 +154,7 @@ extension WindowTests {
             let vault = ConnectionVault(backend: InMemoryVaultBackend())
             try await vault.setSetting(Data(#"{"isEnabled":true}"#.utf8), for: AppLock.settingKey)
             let device = FakeDevice()
-            let lock = AppLock(vault: vault, policies: StubPolicies(), authenticator: device.authenticator(), curtain: curtain, time: .system)
+            let lock = AppLock(vault: vault, authenticator: device.authenticator(), curtain: curtain, time: .system)
             await lock.start()
             #expect(windows.allSatisfy { !$0.isVisible && $0.alphaValue == 0 })
 

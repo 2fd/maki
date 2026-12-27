@@ -15,6 +15,7 @@ It needs macOS 26 or later and uses a single third-party library, which reads SQ
 One window per connection: the tables on the left, the data and the queries in the center, the selected row on the right. The layout is the same for every engine.
 
 - **You always know where you are.** The environment, your permissions and the state of the connection are in view, and `Production` is shown in red.
+- **Dates and numbers as you read them.** Settings > General has their formats for all the tables. What you copy, edit or export does not change.
 - **Nothing is saved without you seeing it.** You edit in the grid, and ⌘S shows the exact statements before it applies them.
 - **What you use most is on the keyboard.** ⌘⇧O opens any table or saved query, ⌘K changes the database and ⌘↩ runs.
 
@@ -61,7 +62,7 @@ Maki shows you who asks for it, in which database, why, and the full statement. 
 
 - **Only reads, by default.** In each connection, the CLI mode says if reading, updating and deleting is denied, asked about or allowed. Giving agents more permission requires Touch ID.
 - **What you allow without asking is easy to notice.** A connection where agents can change or delete data without your approval has the `Dangerous` badge.
-- **No click approves.** If the Mac has no Touch ID available, Maki asks for your macOS password. You can turn off that alternative.
+- **Your finger, or a click.** With Touch ID, no click approves. In Settings > CLI mode you can change it for a green `Allow` button, which is faster and proves less: a program that can control your Mac can click it too. The button is also what you get while the Mac has no Touch ID, for example with the lid closed.
 - **Everything is logged,** without the returned data, and "Pause CLI mode" cuts off access for all of them.
 
 What this covers and what it does not is in [Security model](#security-model).
@@ -84,7 +85,7 @@ With a certificate, macOS recognizes each new version and does not ask for the K
 
 Each [release](https://github.com/2fd/maki/releases) has `maki-<version>-arm64.dmg`, signed, and notarized by Apple, for Macs with Apple silicon. Open it and drag Maki to Applications before you use it: if you open it from the `.dmg`, macOS runs it from a temporary copy and `makisql` cannot be installed.
 
-Maki looks for new versions when it opens and once a day, and tells you in the connections window. When you choose "Install and Relaunch", it downloads the new version, checks that the same developer signed it and that Apple notarized it, and quits as ⌘Q does: if you cancel, nothing changes. You can also use "Check for Updates…" in the app menu, or turn off the check in Settings > General. It asks GitHub, without sending any data about you or your connections. Nightly does not update itself.
+Maki looks for new versions when it opens and once a day, and tells you in the connections window. When you choose "Install and Relaunch", it downloads the new version, checks that the same developer signed it and that Apple notarized it, and quits as ⌘Q does: if you cancel, nothing changes. You can also use "Check for Updates…" in the app menu or in Settings > General, or turn off the check in Settings > General. It asks GitHub, without sending any data about you or your connections. Nightly does not update itself.
 
 To verify that GitHub built the `.dmg` from the code of that tag, with [`gh`](https://cli.github.com):
 
@@ -158,7 +159,7 @@ The approval window says which case applies, and states that the server enforces
 
 1. Create a connection.
 2. Install `makisql` from Settings > CLI mode. The folder that you choose has to be in your `PATH`.
-3. Install the [skill for agents](skills/makisql/SKILL.md) from Settings > CLI mode, or with `makisql skill install`. It goes in `~/.agents/skills/makisql`, with a link in `~/.claude/skills` for Claude Code. With `--dir .claude/skills` it goes in a single project. Install it again after you update the app. If your agent does not use skills, ask it to read `makisql guide`: it is the same text.
+3. Install the [skill for agents](skills/makisql/SKILL.md) from Settings > CLI mode, which has a row for each place where your agents look for it, or with `makisql skill install`. It goes in `~/.agents/skills/makisql`, which Codex, Cursor, Gemini CLI, OpenCode and others read, with a link in `~/.claude/skills` for Claude Code. With `--dir .claude/skills` it goes in a single project. Install it again after you update the app. If your agent does not use skills, ask it to read `makisql guide`: it is the same text.
 
 ```sh
 makisql connections
@@ -191,13 +192,13 @@ What was left out appears as a warning at the end. Before a restore, the app sho
 ## Security model
 
 1. The connections are stored in a single Keychain item. The key that encrypts the schema cache on disk is there too. `makisql` talks to the app through a local socket and never receives credentials.
-2. Each request of an agent is approved with Touch ID, and exactly the statement or the file that was shown is what runs. You can also approve, for a while or until it quits, what that agent or that terminal asks for next: only reading, also updating, or also deleting.
+2. Each request of an agent is approved with Touch ID, or with a button if you choose it in the settings or the Mac has no Touch ID at that moment, and exactly the statement or the file that was shown is what runs. You can also approve, for a while or until it quits, what that agent or that terminal asks for next: only reading, also updating, or also deleting. Settings > CLI mode says which duration appears chosen, and each connection can have its own.
 3. The CLI mode is chosen per connection: `Read`, `Update` and `Delete` can be `Deny`, `Ask` or `Allow`. None has more permission than the one before it. The initial value is `Read` in `Ask` and the rest in `Deny`. Raising any of them requires Touch ID. If you can only read in that connection, `Update` and `Delete` stay in `Deny`.
 4. What each statement does is decided by a classifier of our own. When in doubt, it asks for `Delete`. Depending on the connection, [the server](#who-enforces-read-only) also guarantees that a read changes nothing.
 5. Every request stays in the activity log, without the returned data. "Pause CLI mode" rejects them all.
 6. An update is installed only if the team that signed the app that you have also signed it, if Apple notarized it and if it is newer.
 
-**Limits.** With `Allow`, nobody looks at the request before it runs. Only the app tells `Update` and `Delete` apart: an `UPDATE` can fire a trigger that deletes. The CLI mode does not replace the permissions of the server: for production, also use a read-only user. What an approved query returns is in the hands of the agent. None of this protects against a program that already controls your macOS session. The app lock hides the windows, but does not encrypt anything.
+**Limits.** With `Allow`, nobody looks at the request before it runs. With the `Allow` button instead of Touch ID, also when the lid is closed, a program that can click on your screen can approve. Only the app tells `Update` and `Delete` apart: an `UPDATE` can fire a trigger that deletes. The CLI mode does not replace the permissions of the server: for production, also use a read-only user. What an approved query returns is in the hands of the agent. None of this protects against a program that already controls your macOS session. The app lock hides the windows, but does not encrypt anything.
 
 ## Development
 

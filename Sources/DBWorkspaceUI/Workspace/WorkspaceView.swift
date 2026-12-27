@@ -35,6 +35,7 @@ public struct WorkspaceView: View {
         .focusedSceneValue(\.workspace, workspace)
         .background { WindowReader(context: workspace.context) }
         .environment(workspace)
+        .environment(\.valueFormat, workspace.context.services.settings.valueFormat)
         .onChange(of: undoManager, initial: true) { workspace.context.undoManager = undoManager }
         .task { workspace.start() }
     }

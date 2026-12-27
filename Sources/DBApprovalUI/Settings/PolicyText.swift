@@ -13,7 +13,7 @@ extension AgentAccessIncrease {
             switch part {
             case .access: "change the CLI mode (\(connection.agentAccess.summary))"
             case .byteLimit: "let each query read up to \(ByteText.size(connection.maximumBytesPerQuery))"
-            case .duration: "suggest approving “\(connection.suggestedDuration.displayName)”"
+            case .duration: "suggest approving “\(duration.displayName)”"
             case .login: connection.agentCredentials == nil ? "let agents log in as you do" : "change the login of agents"
             }
         }

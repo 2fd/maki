@@ -61,23 +61,22 @@ struct PolicyStoreTests {
         try await update(answering: nil) {
             $0.isPaused = true
             $0.approvalTimeout = 30
-            $0.allowsPasswordFallback = false
             $0.maximumRows = 100
         }
-        let expected = AgentPolicy(isPaused: true, approvalTimeout: 30, allowsPasswordFallback: false, maximumRows: 100)
+        let expected = AgentPolicy(isPaused: true, approvalTimeout: 30, maximumRows: 100)
         #expect(store.policy == expected)
         #expect(await stored() == expected)
         #expect(device.methods.isEmpty)
     }
 
     @Test(arguments: [
-        { $0.isPaused = false }, { $0.approvalTimeout = 60 }, { $0.allowsPasswordFallback = true }, { $0.maximumRows = 101 },
-        { $0.maximumResponseBytes += 1 }, { $0.maximumQueueLength += 1 },
+        { $0.isPaused = false }, { $0.approvalTimeout = 60 }, { $0.maximumRows = 101 },
+        { $0.maximumResponseBytes += 1 }, { $0.maximumQueueLength += 1 }, { $0.approvalMethod = .button }, { $0.suggestedDuration = .minutes15 },
         // One step back does not pay for one step forward.
         { ($0.maximumRows, $0.approvalTimeout) = (50, 31) },
     ] as [@MainActor @Sendable (inout AgentPolicy) -> Void])
     func relaxingAsksFirst(_ change: @escaping @MainActor @Sendable (inout AgentPolicy) -> Void) async throws {
-        try await write(#"{"isPaused":true,"approvalTimeout":30,"allowsPasswordFallback":false,"maximumRows":100}"#)
+        try await write(#"{"isPaused":true,"approvalTimeout":30,"maximumRows":100}"#)
         let strict = await store.currentPolicy()
         var relaxed = strict
         change(&relaxed)
@@ -91,13 +90,30 @@ struct PolicyStoreTests {
         #expect(await stored() == relaxed)
     }
 
-    /// Otherwise a process that knows the password could turn the password on.
-    @Test func thePasswordCannotAllowItself() async throws {
-        try await write(#"{"allowsPasswordFallback":false}"#)
+    @Test func goingBackToTouchIDDoesNotAsk() async throws {
+        try await write(#"{"approvalMethod":"button","suggestedDuration":"untilQuit"}"#)
+        #expect(await store.currentPolicy() == AgentPolicy(approvalMethod: .button, suggestedDuration: .untilQuit))
+        try await update(answering: nil) { ($0.approvalMethod, $0.suggestedDuration) = (.touchID, .hour1) }
+        #expect(await stored() == AgentPolicy(suggestedDuration: .hour1) && device.methods.isEmpty)
+    }
+
+    /// A way to approve that this version does not know is no way at all.
+    @Test func anUnknownMethodPauses() async throws {
+        try await write(#"{"approvalMethod":"telepathy"}"#)
+        #expect(await store.currentPolicy() == AgentPolicy(isPaused: true))
+    }
+
+    /// An option of the versions before 0.3, which Touch ID or the button replaced.
+    @Test func theOldOptionOfThePasswordIsIgnored() async throws {
+        try await write(#"{"allowsPasswordFallback":false,"maximumRows":100}"#)
+        #expect(await store.currentPolicy() == AgentPolicy(maximumRows: 100))
+    }
+
+    /// Without the sensor, turning it off for good still needs the user.
+    @Test func withoutTouchIDThePasswordRelaxes() async throws {
         device.problem = .notAvailable
-        await #expect(throws: AgentPolicyError.notConfirmed) { try await store.update { $0.allowsPasswordFallback = true } }
-        #expect(device.methods.isEmpty)
-        #expect(!store.policy.allowsPasswordFallback)
+        try await update(answering: .succeeded) { $0.approvalMethod = .button }
+        #expect(device.methods == [.password] && store.policy.approvalMethod == .button)
     }
 
     @Test func pausingWhileMacOSAsksWins() async throws {
@@ -162,7 +178,7 @@ struct PolicyStoreTests {
         let policy = await stored()
         #expect(policy.approvalTimeout == AgentPolicyStore.timeoutRange.upperBound)
         #expect(policy.maximumRows == 1)
-        #expect(!policy.isPaused && policy.allowsPasswordFallback)
+        #expect(!policy.isPaused)
     }
 
     @Test func valuesOutOfRangeAreBroughtIn() async throws {
@@ -194,17 +210,27 @@ struct PolicyStoreTests {
         return AgentSettingsModel(store: store, tool: CommandLineTool(executable: URL(filePath: "/nowhere/makisql")), home: URL(filePath: "/nowhere"), otherFolders: [], defaults: defaults)
     }
 
-    @Test func theOnlyWayToApproveCannotBeTurnedOff() async throws {
+    /// It turns itself off, and back on with the sensor. What the user chose stays.
+    @Test func theSwitchOfTouchIDFollowsTheSensor() async throws {
         let model = try settings()
-        await model.load()
         device.problem = .notAvailable
-        await model.setAllowsPassword(false)
-        #expect(model.policy.allowsPasswordFallback)
-        #expect(model.policyProblem?.text.contains("only way to approve") == true)
+        await model.load()
+        #expect(!model.approvesWithTouchID && model.touchIDProblem == .notAvailable && model.policy.approvalMethod == .touchID)
         device.problem = nil
-        await model.setAllowsPassword(false)
-        #expect(!model.policy.allowsPasswordFallback)
-        #expect(model.policyProblem == nil)
+        model.lookAtTouchID()
+        #expect(model.approvesWithTouchID && model.touchIDProblem == nil)
+        // It is still there: only the password can unlock it.
+        device.problem = .lockedOut
+        model.lookAtTouchID()
+        #expect(model.approvesWithTouchID && model.touchIDProblem == nil)
+        device.problem = nil
+        let change = Task { await model.setApprovesWithTouchID(false) }
+        try await eventually("macOS asks") { !device.asking.isEmpty }
+        try device.answer(.succeeded)
+        await change.value
+        #expect(!model.approvesWithTouchID && model.touchIDProblem == nil && model.policyProblem == nil)
+        await model.setApprovesWithTouchID(true)
+        #expect(model.approvesWithTouchID)
     }
 
     @Test func aRefusalIsShown() async throws {

@@ -7,7 +7,7 @@ description: Reads, changes, backs up and restores the user's databases (Postgre
 
 `makisql` reaches the databases of the user through the Maki app on this Mac, which keeps the credentials and runs the
 statements. Unless the connection allows it, or the user approved it for a while, they read each request on screen and
-approve it with Touch ID, so **each request interrupts a person**: send few, and make each one good.
+approve it, so **each request interrupts a person**: send few, and make each one good.
 
 ## Steps
 

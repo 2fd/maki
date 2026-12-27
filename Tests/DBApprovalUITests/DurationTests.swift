@@ -16,10 +16,10 @@ final class FakeKeeper: StandingApprovalKeeping {
 /// For how long the user approves (APR-9), and up to what (APR-10).
 @MainActor
 struct DurationTests {
-    private func request(_ statement: String = "SELECT 1", _ suggested: ApprovalDuration = .once, access: AgentAccess = .readOnly, anchor: PeerAnchor? = lastingAgent, on harness: ApprovalHarness) -> ApprovalRequest {
+    private func request(_ statement: String = "SELECT 1", _ suggested: ApprovalDuration? = nil, access: AgentAccess = .readOnly, anchor: PeerAnchor? = lastingAgent, on harness: ApprovalHarness) -> ApprovalRequest {
         var peer = makePeer(), connection = makeConnection(access: access)
         peer.anchor = anchor
-        connection.suggestedDuration = suggested
+        connection.approvalDuration = suggested
         return makeRequest(.query(statement: statement), on: connection, peer: peer, now: harness.clock.now)
     }
 
@@ -37,6 +37,17 @@ struct DurationTests {
     func theConnectionSaysWhichOneIsChosen(_ duration: ApprovalDuration) async throws {
         let harness = ApprovalHarness(), request = request("SELECT 1", duration, on: harness)
         #expect(try await answer(request, on: harness) == .approved(digest: request.digest, duration: duration))
+    }
+
+    /// Settings > CLI mode, unless the connection says something else, also if it is less.
+    @Test func theSettingsSayItForTheOthers() async throws {
+        let harness = ApprovalHarness(duration: .minutes30)
+        for (own, expected) in [(nil, ApprovalDuration.minutes30), (.once, .once), (.untilQuit, .untilQuit)] as [(ApprovalDuration?, ApprovalDuration)] {
+            let request = request("SELECT 1", own, on: harness)
+            #expect(try await answer(request, on: harness) == .approved(digest: request.digest, duration: expected))
+        }
+        let unknown = request(anchor: nil, on: harness)
+        #expect(try await answer(unknown, on: harness) == .approved(digest: unknown.digest))
     }
 
     @Test func theUserCanChooseAnother() async throws {
@@ -138,7 +149,7 @@ extension WindowTests {
         private func panel(_ statement: String, _ access: AgentAccess) async throws -> (PromptPanel, ApprovalModel) {
             var peer = makePeer()
             peer.anchor = lastingAgent
-            let model = ApprovalModel(makeRequest(.query(statement: statement), on: makeConnection(access: access), peer: peer), authenticator: FakeDevice().authenticator(), allowsPassword: true,
+            let model = ApprovalModel(makeRequest(.query(statement: statement), on: makeConnection(access: access), peer: peer), authenticator: FakeDevice().authenticator(),
                                       time: .system, completion: { _ in })
             let panel = PromptPanel(title: "Test", content: ApprovalView(model, availableHeight: 875), onCancel: {}, onVisibilityChange: { _ in })
             _ = NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true, with: "AXEnhancedUserInterface")

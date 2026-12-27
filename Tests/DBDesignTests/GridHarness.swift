@@ -16,13 +16,14 @@ final class GridHarness {
         var deleted: [IndexSet] = []
         var endCount = 0
         var actions = GridActions()
+        var format = ValueFormat()
         init(content: GridContent) { self.content = content }
     }
 
     private struct Root: View {
         @Bindable var host: Host
         var body: some View {
-            DataGrid("Rows", content: host.content, selection: $host.selection, sort: host.sort, layout: $host.layout, actions: host.actions)
+            DataGrid("Rows", content: host.content, selection: $host.selection, sort: host.sort, layout: $host.layout, actions: host.actions).environment(\.valueFormat, host.format)
         }
     }
 

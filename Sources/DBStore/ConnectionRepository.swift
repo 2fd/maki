@@ -43,9 +43,12 @@ public final class ConnectionRepository {
     @ObservationIgnored private let vault: ConnectionVault
     @ObservationIgnored private let authorize: AgentAccessAuthorizer
     @ObservationIgnored private var revision = 0
+    /// What the approval window suggests for a connection that does not say it (APR-9).
+    @ObservationIgnored public let standardDuration: @MainActor () -> ApprovalDuration
 
-    public init(vault: ConnectionVault, authorizer: @escaping AgentAccessAuthorizer) {
+    public init(vault: ConnectionVault, standardDuration: @escaping @MainActor () -> ApprovalDuration = { .once }, authorizer: @escaping AgentAccessAuthorizer) {
         self.vault = vault
+        self.standardDuration = standardDuration
         authorize = authorizer
     }
 
@@ -67,10 +70,10 @@ public final class ConnectionRepository {
         guard connection(config.id) == nil else { throw ConnectionRepositoryError.alreadyExists }
         let config = config.withAgentsLimited
         _ = try Self.prepared(config, among: all)
-        let confirmed = try await confirmIncrease(to: config, from: nil)
+        let standard = standardDuration(), confirmed = try await confirmIncrease(to: config, from: nil, standard: standard)
         return try await save(config) { stored, contents in
             guard !contents.connections.contains(where: { $0.id == stored.id }) else { throw ConnectionRepositoryError.alreadyExists }
-            guard AgentAccessIncrease.parts(from: nil, to: stored).isSubset(of: confirmed) else { throw ConnectionRepositoryError.accessNotAuthorized }
+            guard AgentAccessIncrease.parts(from: nil, to: stored, standard: standard).isSubset(of: confirmed) else { throw ConnectionRepositoryError.accessNotAuthorized }
             contents.connections.append(stored)
         }
     }
@@ -83,11 +86,11 @@ public final class ConnectionRepository {
         guard let current = connection(config.id) else { throw ConnectionRepositoryError.notFound }
         let config = config.withAgentsLimited
         _ = try Self.prepared(config, among: all)
-        let confirmed = try await confirmIncrease(to: config, from: current)
+        let standard = standardDuration(), confirmed = try await confirmIncrease(to: config, from: current, standard: standard)
         return try await save(config) { stored, contents in
             guard let index = contents.connections.firstIndex(where: { $0.id == stored.id }) else { throw ConnectionRepositoryError.notFound }
             // The access or the limit may have been lowered after `current` was read. Only what the user confirmed can raise them.
-            guard AgentAccessIncrease.parts(from: contents.connections[index], to: stored).isSubset(of: confirmed) else {
+            guard AgentAccessIncrease.parts(from: contents.connections[index], to: stored, standard: standard).isSubset(of: confirmed) else {
                 throw ConnectionRepositoryError.accessNotAuthorized
             }
             contents.connections[index] = stored
@@ -102,7 +105,7 @@ public final class ConnectionRepository {
         }
     }
 
-    /// The copy is a new connection, so agents can only read, and only after asking (D3), each time (APR-9), and its queries the usual limit (BQ-3).
+    /// The copy is a new connection, so agents can only read, and only after asking (D3), and for no longer (APR-9) nor for more data (BQ-3) than usual.
     @discardableResult
     public func duplicate(_ id: ConnectionConfig.ID) async throws -> ConnectionConfig {
         try await loadIfNeeded()
@@ -111,7 +114,7 @@ public final class ConnectionRepository {
         copy.name += " copy"
         copy.alias = ConnectionAlias.unique(copy.alias, among: all.map(\.alias))
         copy.agentAccess = copy.agentAccess.limited(to: .readOnly)
-        copy.approvalDuration = nil
+        if let duration = copy.approvalDuration, duration > standardDuration() { copy.approvalDuration = nil }
         if copy.maximumBytesPerQuery > QueryLimits.defaultBytesPerQuery { copy.limits = nil }
         return try await add(copy)
     }
@@ -141,8 +144,8 @@ public final class ConnectionRepository {
     // MARK: -
 
     /// Returns what the user confirmed. Throws when the user refuses it.
-    private func confirmIncrease(to config: ConnectionConfig, from current: ConnectionConfig?) async throws -> Set<AgentAccessIncrease.Part> {
-        let increase = AgentAccessIncrease(from: current, to: config)
+    private func confirmIncrease(to config: ConnectionConfig, from current: ConnectionConfig?, standard: ApprovalDuration) async throws -> Set<AgentAccessIncrease.Part> {
+        let increase = AgentAccessIncrease(from: current, to: config, standard: standard)
         guard !increase.parts.isEmpty else { return [] }
         guard await authorize(increase) else { throw ConnectionRepositoryError.accessNotAuthorized }
         return increase.parts
