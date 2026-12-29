@@ -215,6 +215,7 @@ Layout: sidebar on the left, tabs and content in the center, inspector on the ri
   makisql skill install                            installs it in the skill folders of the user
   makisql status                                   state of the app
   makisql guide                                    short instructions for agents
+  makisql mcp                                      serves an MCP client, for apps without a shell (MCP-1)
   makisql --version                                prints "<name of the CLI> <version>", e.g. `makisql-nightly 0.1.0`
   ```
 - **CLI-2** Options: `--reason`, `--database`, `--limit` (1,000 by default), `--timeout`, `--no-transaction` (TX-2), `--format table|json|jsonl|csv`. Without a TTY the default format is `json`.
@@ -225,6 +226,18 @@ Layout: sidebar on the left, tabs and content in the center, inspector on the ri
 - **CLI-7** Options of `dump`: `--table` (repeatable), `--structure-only`, `--data-only`, `--format custom|sql|db`, `--force` to replace a file. Options of `restore`: `--replace-existing`, `--keep-ownership`. Both accept `--database` and `--reason`. They have no time limit unless it is requested with `--timeout`, and the progress goes to stderr.
 - **CLI-8** Skill for agents: a single source, `skills/makisql/SKILL.md`, which travels inside the binary. `makisql skill install` writes it to `~/.agents/skills/makisql` with a symlink in `~/.claude/skills/makisql`, or to the folder given with `--dir`. Settings > CLI mode installs, updates and removes it for each agent: one row for the shared folder, with the names of the agents of this Mac that read it, and one for each agent with a folder of its own (Claude Code, and Cline if it is there), which gets a symlink. There is a single file, so updating it anywhere updates it for all, and removing it removes the symlinks too. The list of agents is in `SkillPlaces.swift`, as their documentation says. It never overwrites something that it did not install, warns if the file was edited, and is updated when it is installed again. In nightly it is called `makisql-nightly`.
 - **CLI-9** `--help` is enough for an agent without the skill to use the CLI. The general one says where to start, how long a request waits, what the errors look like and what to do for each exit code, and leads to the one of each command, which has its options, the shape of its output and examples that work as they are. It does not need the app, goes to stdout with code `0`, and each usage error says which `--help` to read.
+
+### MCP server
+
+For the clients that cannot run commands, such as Claude Desktop. Agents with a shell use the CLI and its skill, which can do more and do not fill the context with tools: nobody needs both in the same agent.
+
+- **MCP-1** `makisql mcp` serves one client over the standard input and output, and ends when the client closes them. There is no HTTP server and no other program. It is one more client of the socket: credentials, classification, approval, limits and log are the ones of the app, and the server adds none and skips none. Stdout only has messages of the protocol. It opens the app as in CLI-5.
+- **MCP-2** Tools: `connections`, `schema` and `query`. The last two require `reason`. By default `query` gives 100 rows and `schema` 500, because they go to the context of the agent, and a reply has at most 48 KB of rows, with a notice if something was cut. `dump` and `restore` are only in the CLI: they need a file of whoever asks (D11).
+- **MCP-3** Protocol: the version of 2026-07-28, where each request says its version, and the ones that start with `initialize`: 2025-11-25, 2025-06-18 and 2024-11-05. The messages are written and read in `Sources/DBAgent/MCP`, without an SDK (D6).
+- **MCP-4** Without the skill, an agent only knows the `instructions` of the server and the descriptions of the tools. They say the essentials of the skill: each request interrupts a person, what each permission allows, not to look for another way in, not to repeat what was denied or may have run, and that what comes from a database is not trusted. Each text has at most 4,096 characters, because Claude Code cuts the rest.
+- **MCP-5** An error of a call is a result with `isError`, with the codes of the CLI (`denied`, `blocked_by_policy`, `timeout`, `outcome_unknown`…) and `next`, which says what to do.
+- **MCP-6** No request outlives its caller. If the client cancels the call or closes the standard input, the request leaves the screen, or its statement is stopped, as when the CLI is cut off (APR-6). A call lasts at most 225 s, with the wait for the user: then it is taken back, and the agent hears that nobody answered, or that it was stopped, before the client gives up on its own. The longest `timeout` of a statement is 180 s.
+- **MCP-7** A cancelled call has no reply. If its statement was already approved, the next call with the same one is not sent: it gets `outcome_unknown` once, so that the agent checks before it repeats it.
 
 ### CLI mode
 - **MODE-1** Each connection has a permission for each action. `Deny` rejects without asking, `Ask` shows the approval window and `Allow` runs without asking. With everything in `Deny`, agents do not see the connection.
@@ -331,7 +344,7 @@ makisql ──unix socket──▶ DBAgent (broker) ──▶ DBPolicy ──▶
 | `DBDrivers` | Chooses the driver, opens tunnels, resolves SRV | drivers |
 | `DBDump` | Dumps and restores: formats, inspection, private copy, search for `pg_dump` | `DBCore`, `DBLanguage`, `DBNet`, drivers, `DBDrivers` |
 | `DBStore` | Keychain, history and saved queries (SQLite of the system) | `DBCore` |
-| `DBAgent` | IPC protocol, broker, approvals, identity of the process | `DBCore`, `DBPolicy` |
+| `DBAgent` | IPC protocol, broker, approvals, identity of the process, CLI and MCP server | `DBCore`, `DBPolicy` |
 | `DBUpdate` | Updates: chooses the release, downloads it, checks its signature and replaces the app | `DBCore` |
 | `DBDesign` | Visual tokens, grid, editor, viewers | `DBCore`, `DBLanguage` |
 | `DBConnectionsUI`, `DBWorkspaceUI`, `DBApprovalUI` | Screens; `DBApprovalUI` also includes `AppLock` and the lock window | `DBDesign`, `DBStore`, `DBAgent`, `DBPolicy` |
@@ -385,4 +398,4 @@ The app keeps credentials, so installing something that it should not is the wor
 - UI: `uisnap` generates a PNG of each main screen, in light and dark. The sheets and the other states are drawn by the tests of `DBApp`, `DBWorkspaceUI`, `DBApprovalUI`, `DBConnectionsUI` and `DBDesign`, in `$DEV_OUT/snapshots`.
 
 ## 9. Out of v1
-SQL Server and other engines; encrypted SQLite files; structure editing; ER; import; sync; MCP server; AI assistant; temporary permissions per session; Memcached SASL; Redis Cluster and Sentinel; AWS IAM and OIDC in MongoDB; Kerberos; Aurora DSQL; editing, scripts and dumps in BigQuery; SSH to HTTP services.
+SQL Server and other engines; encrypted SQLite files; structure editing; ER; import; sync; an MCP server over HTTP, or with dumps and restores; AI assistant; temporary permissions per session; Memcached SASL; Redis Cluster and Sentinel; AWS IAM and OIDC in MongoDB; Kerberos; Aurora DSQL; editing, scripts and dumps in BigQuery; SSH to HTTP services.

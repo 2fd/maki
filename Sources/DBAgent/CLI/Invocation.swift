@@ -7,6 +7,8 @@ struct Invocation: Sendable, Hashable {
         case help(CommandName?)
         case version
         case guide
+        /// Serves an MCP client until it closes the standard input (MCP-1).
+        case mcp
         /// Prints it.
         case skill
         case installSkill(SkillOptions)
@@ -24,7 +26,7 @@ struct Invocation: Sendable, Hashable {
 }
 
 enum CommandName: String, Sendable, CaseIterable {
-    case connections, query, schema, dump, restore, status, guide, skill
+    case connections, query, schema, dump, restore, status, guide, skill, mcp
 }
 
 enum StatementSource: Sendable, Hashable {

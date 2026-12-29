@@ -172,6 +172,27 @@ The `Read` permission is enough for a dump, and afterwards the agent can read th
 
 If the agent runs in a sandbox, it has to be able to use the socket that Settings > CLI mode shows.
 
+### Connect an app without a shell
+
+Claude Desktop and other apps cannot run commands, so for them `makisql mcp` is an [MCP](https://modelcontextprotocol.io) server. It has three tools: `connections`, `schema` and `query`. You approve each request in Maki in the same way. Dumps and restores are only in the command line.
+
+If your agent has a shell, use the skill instead of this one, and not both.
+
+In Claude Desktop, open Settings > Developer > Edit Config, add this to `claude_desktop_config.json` and restart it. You do not need to install `makisql` first, but the path has to be whole: apps do not have the `PATH` of your terminal.
+
+```json
+{
+  "mcpServers": {
+    "makisql": {
+      "command": "/Applications/Maki.app/Contents/Helpers/makisql",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Other clients ask for the same command and argument. A call ends after 225 seconds, with the time that you take to approve it, and then the request leaves the screen. If your client gives up earlier, raise its limit. In Codex it is `tool_timeout_sec`, 60 seconds by default. Restart the client after you update Maki.
+
 ## Dumps and restores
 
 In the app, they are in the File menu and in the context menu of the sidebar. A dump copies a whole database, or only some tables or collections, to a single file. It does not need write permission.
