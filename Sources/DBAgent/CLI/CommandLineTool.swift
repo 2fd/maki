@@ -10,8 +10,8 @@ public struct CommandLineTool: Sendable {
     struct Surroundings: Sendable {
         var client = AgentClient()
         /// Opens the app without taking the focus from the user, and tells if it could (CLI-5).
-        var openApp: @Sendable () async -> Bool = { await AppLauncher.run("/usr/bin/open", ["-g", "-b", AppIdentity.bundleIdentifier]) }
-        var openLimit = Duration.seconds(10)
+        var openApp = AppCaller().openApp
+        var openLimit = AppCaller().openLimit
         var home = URL.homeDirectory
         var standardInput = STDIN_FILENO
         var standardOutput = STDOUT_FILENO
@@ -55,6 +55,9 @@ public struct CommandLineTool: Sendable {
         case .help(let command): try write(HelpText.text(for: command))
         case .version: try write("\(AppIdentity.cliName) \(AppIdentity.version)\n")
         case .guide: try write(AgentSkill.guide)
+        case .mcp:
+            if isatty(surroundings.standardInput) == 1 { say("This is for MCP clients, which start it by themselves. “\(AppIdentity.cliName) mcp --help” has the steps.") }
+            await MCPServer(caller: caller, input: surroundings.standardInput, output: surroundings.standardOutput, say: { say($0) }).run()
         case .skill: try write(AgentSkill.text)
         case .installSkill(let options): try installSkill(options)
         case .status:
@@ -125,7 +128,7 @@ public struct CommandLineTool: Sendable {
         let progress = ProgressReport(of: operation, on: status)
         let rendering: Rendering?
         do {
-            let reply = try await interruptible(by: surroundings.signals) { try await send(request, with: file, opensApp: opensApp, progress) }
+            let reply = try await interruptible(by: surroundings.signals) { try await caller.perform(request, with: file, opensApp: opensApp, say: { say($0) }, onProgress: progress.add) }
             status.clear()
             rendering = try render(reply)
         } catch let error as Failure {
@@ -144,28 +147,6 @@ public struct CommandLineTool: Sendable {
         for remark in rendering.remarks { say(remark) }
     }
 
-    /// Only `app_not_running` is tried again: it means that nothing was sent.
-    private func send(_ request: AgentRequest, with file: FileDescriptor?, opensApp: Bool, _ progress: ProgressReport) async throws -> AgentReply {
-        let app = AppIdentity.appName
-        do { return try await surroundings.client.perform(request, with: file, onProgress: progress.add) } catch let error as AgentError {
-            guard opensApp, error.code == .appNotRunning else { throw error }
-        }
-        say("Opening \(app)…")
-        let deadline = ContinuousClock.now + surroundings.openLimit
-        let isOpen = try await withDeadline(surroundings.openLimit) { await surroundings.openApp() }
-        try Task.checkCancellation()
-        guard isOpen else { throw AgentError(.appNotRunning, "\(app) is not running and could not be opened. Open it and try again.") }
-        while true {
-            do { return try await surroundings.client.perform(request, with: file, onProgress: progress.add) } catch let error as AgentError {
-                guard error.code == .appNotRunning else { throw error }
-            }
-            guard ContinuousClock.now < deadline else {
-                throw AgentError(.appNotRunning, "\(app) was opened but it does not answer yet. Try again when it is ready.")
-            }
-            try await Task.sleep(for: .milliseconds(100))
-        }
-    }
-
     // MARK: Output
 
     /// - Parameter operation: what was done already, although nobody can read how it went.
@@ -175,6 +156,8 @@ public struct CommandLineTool: Sendable {
             throw Failure(AgentError(.internalError, "The output could not be written: \(error.message).\(consequence)"))
         }
     }
+
+    private var caller: AppCaller { AppCaller(client: surroundings.client, openApp: surroundings.openApp, openLimit: surroundings.openLimit) }
 
     private func say(_ line: String) { status.say(TerminalText.escaped(line)) }
 

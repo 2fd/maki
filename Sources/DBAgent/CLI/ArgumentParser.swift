@@ -100,7 +100,7 @@ struct ArgumentParser {
 
     private var options: [Option] {
         switch command {
-        case .guide: []
+        case .guide, .mcp: []
         case .connections, .status: [.format]
         case .schema: [.reason, .database, .limit, .timeout, .format]
         case .query: [.reason, .database, .limit, .timeout, .format, .file, .noTransaction]
@@ -130,11 +130,16 @@ struct ArgumentParser {
 
     private func action() throws(UsageError) -> Invocation.Action {
         switch command {
-        case .connections, .status, .guide:
+        case .connections, .status, .guide, .mcp:
             guard positionals.isEmpty else {
                 throw UsageError(message: "“\(AppIdentity.cliName) \(command.rawValue)” takes no arguments, only options.")
             }
-            return command == .guide ? .guide : command == .status ? .status : .connections
+            switch command {
+            case .guide: return .guide
+            case .mcp: return .mcp
+            case .status: return .status
+            default: return .connections
+            }
         case .skill: return try skill()
         case .schema:
             let options = try jobOptions()
@@ -229,7 +234,7 @@ struct ArgumentParser {
     }
 
     /// Connection strings of any kind, also without a scheme: `user:password@host`, `host=db password = …`.
-    private static func mayHaveCredentials(_ text: String) -> Bool { text.contains { "@=:/".contains($0) } }
+    static func mayHaveCredentials(_ text: String) -> Bool { text.contains { "@=:/".contains($0) } }
 
     private static func shown(_ text: String) -> String { UntrustedText.singleLine(text, limit: 40) }
 }

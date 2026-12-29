@@ -71,17 +71,21 @@ extension Failure {
         return lines.map(TerminalText.escaped)
     }
 
-    private var json: String {
+    private var json: String { json() }
+
+    /// - Parameter next: what an agent has to do about it, for a reader without exit codes.
+    func json(next: String? = nil) -> String {
         struct Document: Encodable {
             struct Server: Encodable { var message: String; var code: String?; var detail: String?; var hint: String?; var line: Int?; var column: Int? }
-            struct Body: Encodable { var code: String; var exitCode: Int32; var message: String; var reasons: [String]?; var server: Server? }
+            struct Body: Encodable { var code: String; var exitCode: Int32?; var message: String; var reasons: [String]?; var server: Server? }
             var error: Body
+            var next: String?
         }
         let server = server.map {
             Document.Server(message: $0.message, code: $0.code, detail: $0.detail, hint: $0.hint, line: place?.line, column: place?.column)
         }
-        return JSONFragment.encode(Document(error: .init(code: code, exitCode: exitCode, message: message, reasons: reasons.isEmpty ? nil : reasons,
-                                                         server: server)))
+        return JSONFragment.encode(Document(error: .init(code: code, exitCode: next == nil ? exitCode : nil, message: message, reasons: reasons.isEmpty ? nil : reasons,
+                                                         server: server), next: next))
     }
 }
 

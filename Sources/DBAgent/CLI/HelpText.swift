@@ -17,6 +17,7 @@ enum HelpText {
         case .status: status
         case .guide: guide
         case .skill: skill
+        case .mcp: mcp
         }
     }
 
@@ -36,6 +37,7 @@ enum HelpText {
           status                            Show the state of the app. It needs no approval
           guide                             Print instructions for AI agents
           skill [install]                   Print the same as a skill, or install it for them
+          mcp                               Serve the connections to an app that has no shell, as an MCP server
 
         “\(cli) <command> --help” has the arguments, options, output and examples of a command. AI agents: read “\(cli) guide” once before
         the first request, unless you have the skill \(AgentSkill.name). None of them needs the app to be open.
@@ -287,6 +289,35 @@ enum HelpText {
         Examples:
           \(cli) skill install
           \(cli) skill install --dir .claude/skills
+
+        """
+
+    private static let mcp = """
+        Serve the connections to an MCP client over the standard input and output, for apps that cannot run commands, such as Claude Desktop. The
+        client starts it, and it ends with the client. Agents with a shell need the skill instead: “\(cli) skill --help”.
+
+        Usage: \(cli) mcp
+
+        It takes no options. The tools are connections, schema and query, and the user approves each request in \(app) as with any other
+        command. Dumps and restores are not there.
+
+        A call ends after \(seconds(MCPServer.Limits().call)) seconds, with the wait for the user. Then the request is taken back, and the agent hears why. If your client has a
+        shorter limit, raise it: when a client gives up, the request leaves the screen.
+
+        Set it up with the whole path of the command, because apps do not have the PATH of the terminal. In the claude_desktop_config.json
+        of Claude Desktop, from Settings > Developer > Edit Config:
+
+        {
+          "mcpServers": {
+            "\(cli)": {
+              "command": "/Applications/\(app).app/Contents/Helpers/\(cli)",
+              "args": ["mcp"]
+            }
+          }
+        }
+
+        Examples:
+          \(cli) mcp
 
         """
 
